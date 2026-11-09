@@ -287,11 +287,20 @@
   tbody tr:last-child td { border-bottom: 0; }
   tbody tr:hover { background: var(--hover); }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .name-cell { min-width: 220px; }
-  .file-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+  .name-cell { min-width: 300px; }
+  .file-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; }
   .file-sub { color: var(--faint); font-size: 10px; margin-top: 2px; }
   .mono { font-family: var(--mono); font-size: 10px; color: var(--muted); }
-  .actions { display: flex; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+  .actions { text-align: right; white-space: nowrap; }
+  .actions > * { vertical-align: middle; }
+  .actions > * + * { margin-left: 6px; }
+  th[data-sort] { cursor: pointer; user-select: none; }
+  th[data-sort]::after { content: "↕"; opacity: .3; margin-left: 4px; font-size: 9px; }
+  th[data-sort].asc::after { content: "↑"; opacity: 1; }
+  th[data-sort].desc::after { content: "↓"; opacity: 1; }
+  .pager { display: flex; align-items: center; gap: 6px; }
+  .pager select { width: auto; min-height: 30px; padding: 4px 8px; }
+  .pager .btn { min-width: 30px; padding: 4px 8px; }
 
   .progress {
     width: 150px; height: 8px;

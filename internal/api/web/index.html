@@ -158,11 +158,20 @@
         <div class="panel section-gap">
           <div class="toolbar">
             <div class="toolbar-left"><strong style="font-size:12px">Resultados</strong><span class="hint" id="search-count">0 resultados</span></div>
-            <div class="toolbar-right"><span class="status info">UDP global</span><button class="btn small ghost"><svg class="icon"><use href="#i-refresh"/></svg>Actualizar</button></div>
+            <div class="toolbar-right">
+              <div class="pager">
+                <label class="hint" for="search-page-size">Por página</label>
+                <select id="search-page-size"><option>25</option><option selected>50</option><option>100</option></select>
+                <button class="btn small ghost" id="search-prev" title="Página anterior">‹</button>
+                <span class="hint" id="search-page-info">0–0 de 0</span>
+                <button class="btn small ghost" id="search-next" title="Página siguiente">›</button>
+              </div>
+              <span class="status info">UDP global</span><button class="btn small ghost" id="search-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Actualizar</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th class="num">Fuentes</th><th>Tipo</th><th>Hash</th><th></th></tr></thead>
+              <thead><tr><th data-sort="name">Archivo</th><th class="num" data-sort="size">Tamaño</th><th class="num" data-sort="sources">Fuentes</th><th data-sort="type">Tipo</th><th>Hash</th><th></th></tr></thead>
               <tbody id="search-results"><tr class="empty"><td colspan="6">Busca un archivo para ver resultados.</td></tr></tbody>
             </table>
           </div>

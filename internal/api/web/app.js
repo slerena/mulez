@@ -12,6 +12,10 @@ const state = {
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
+  searchSortKey: "sources",
+  searchSortDir: -1,
+  searchPage: 1,
+  searchPageSize: 50,
   _downloadStates: new Map(),
 };
 
@@ -288,25 +292,91 @@ function renderStatus() {
   }
 }
 
+function sizeFromOption(value) {
+  const text = String(value || "").toUpperCase().replace(",", ".");
+  const match = text.match(/([0-9.]+)\s*(KB|MB|GB|TB)?/);
+  if (!match) return 0;
+  const n = Number(match[1]) || 0;
+  const unit = match[2] || "B";
+  const mult = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit] || 1;
+  return Math.round(n * mult);
+}
+
+function filteredResults() {
+  const type = ($("type") && $("type").value) || "Todos";
+  const minSize = sizeFromOption(($("min") && $("min").value) || "Cualquiera");
+  const minSources = Number(($("src") && $("src").value) || 0) || 0;
+  return (state.results || []).filter((r) => {
+    if (type !== "Todos" && (r.type || "Otro") !== type) return false;
+    if (minSize && (r.size || 0) < minSize) return false;
+    if (minSources && (r.sources || 0) < minSources) return false;
+    return true;
+  });
+}
+
+function sortedResults(list) {
+  const key = state.searchSortKey;
+  const dir = state.searchSortDir;
+  const copy = list.slice();
+  copy.sort((a, b) => {
+    let cmp = 0;
+    if (key === "size") cmp = (a.size || 0) - (b.size || 0);
+    else if (key === "sources") cmp = (a.sources || 0) - (b.sources || 0);
+    else cmp = String(a[key] || "").localeCompare(String(b[key] || ""), "es", { numeric: true, sensitivity: "base" });
+    if (cmp === 0) cmp = String(a.name || "").localeCompare(String(b.name || ""), "es", { numeric: true, sensitivity: "base" });
+    return cmp * dir;
+  });
+  return copy;
+}
+
 function renderResults() {
-  const results = state.results || [];
-  $("search-count").textContent = `${results.length} resultado${results.length === 1 ? "" : "s"}`;
+  const all = filteredResults();
+  const results = sortedResults(all);
+  const pageSize = state.searchPageSize || 50;
+  const pages = Math.max(1, Math.ceil(results.length / pageSize));
+  if (state.searchPage > pages) state.searchPage = pages;
+  if (state.searchPage < 1) state.searchPage = 1;
+  const start = (state.searchPage - 1) * pageSize;
+  const page = results.slice(start, start + pageSize);
+
+  const suffix = all.length !== (state.results || []).length ? ` de ${state.results.length}` : "";
+  $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix}`;
+  $("search-page-info").textContent = results.length ? `${start + 1}–${Math.min(start + pageSize, results.length)} de ${results.length}` : "0–0 de 0";
+  $("search-prev").disabled = state.searchPage <= 1;
+  $("search-next").disabled = state.searchPage >= pages;
+
+  document.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.classList.toggle("asc", th.dataset.sort === state.searchSortKey && state.searchSortDir > 0);
+    th.classList.toggle("desc", th.dataset.sort === state.searchSortKey && state.searchSortDir < 0);
+  });
+
   const body = $("search-results");
   if (!body) return;
-  body.innerHTML = results.length
-    ? results.map((r, i) => `
+  body.innerHTML = page.length
+    ? page.map((r) => `
       <tr>
         <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(shortHash(r.hash))}${r.type ? " · " + escapeHTML(r.type) : ""}</div></td>
         <td class="num">${formatBytes(r.size)}</td>
         <td class="num">${r.sources > 0 ? formatInt(r.sources) : "—"}</td>
         <td>${escapeHTML(r.type || "Otro")}</td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
-        <td class="actions"><button class="btn small primary" data-download="${i}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
+        <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
       </tr>`).join("")
-    : `<tr class="empty"><td colspan="6">Busca un archivo para ver resultados.</td></tr>`;
+    : `<tr class="empty"><td colspan="6">${(state.results || []).length ? "No hay resultados con estos filtros." : "Busca un archivo para ver resultados."}</td></tr>`;
   body.querySelectorAll("[data-download]").forEach((btn) => {
-    btn.addEventListener("click", () => addResultDownload(Number(btn.dataset.download)));
+    btn.addEventListener("click", () => addResultDownload(btn.dataset.download));
   });
+}
+
+function sortResults(key) {
+  if (state.searchSortKey === key) {
+    state.searchSortDir *= -1;
+  } else {
+    state.searchSortKey = key;
+    state.searchSortDir = (key === "size" || key === "sources") ? -1 : 1;
+  }
+  state.searchPage = 1;
+  renderResults();
 }
 
 function renderServers() {
@@ -461,14 +531,15 @@ async function search(event) {
   const query = $("q").value.trim();
   if (!query) { toast("Escribe algo que buscar."); return; }
   try {
+    state.searchPage = 1;
     await api("/api/search", { method: "POST", body: JSON.stringify({ query }) });
     toast("Búsqueda iniciada");
     setTimeout(refreshResults, 1500);
   } catch (err) { toast(err.message); }
 }
 
-async function addResultDownload(index) {
-  const r = state.results[index];
+async function addResultDownload(hash) {
+  const r = state.results.find((x) => x.hash === hash);
   if (!r) return;
   try {
     await api("/api/downloads", {
@@ -660,6 +731,14 @@ $("auth-change").addEventListener("click", changePassword);
 $("logout-btn").addEventListener("click", logout);
 $("mobile-menu").addEventListener("click", () => toast("Usa la navegación lateral en pantallas grandes"));
 $("search-form").addEventListener("submit", search);
+$("type").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
+$("min").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
+$("src").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
+$("search-page-size").addEventListener("change", (e) => { state.searchPageSize = Number(e.target.value) || 50; state.searchPage = 1; renderResults(); });
+$("search-prev").addEventListener("click", () => { if (state.searchPage > 1) { state.searchPage--; renderResults(); } });
+$("search-next").addEventListener("click", () => { state.searchPage++; renderResults(); });
+$("search-refresh").addEventListener("click", () => { refreshResults().catch((err) => toast(err.message)); });
+document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => sortResults(th.dataset.sort)));
 $("open-add").addEventListener("click", openAdd);
 $("add-close").addEventListener("click", closeAdd);
 $("add-cancel").addEventListener("click", closeAdd);
