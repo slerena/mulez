@@ -258,6 +258,9 @@ Para pedir fuentes de varios archivos a la vez por UDP:
 - `OP_GLOBGETSOURCES` (`0x9A`): `hash16` (una o varias).
 - `OP_GLOBGETSOURCES2` (`0x94`): `hash16` + `uint32 tamaño` (o 0 + uint64).
 - Respuesta `OP_GLOBFOUNDSOURCES` (`0x9B`): pares hash + lista de fuentes.
+- `OP_GLOBSEARCHREQ` (`0x98`) lleva el árbol de búsqueda; `OP_GLOBSEARCHRES`
+  (`0x99`) devuelve **un** resultado (hash16 + ID4 + puerto2 + tags).
+- Se envían al puerto UDP del servidor, normalmente TCP+4.
 
 ### 5.4 Publicar archivos
 
@@ -302,6 +305,10 @@ uint16 puerto TCP
 uint32 número de tags
 tags
 ```
+
+El `OP_HELLO` lleva además, al final, `uint32 serverIP` + `uint16 serverPort`
+(la dirección del servidor al que está conectado el emisor; 0.0.0.0:0 si no
+tiene servidor).
 
 El receptor responde `OP_HELLOANSWER` (`0x4C`, protocolo `0xE3`):
 
@@ -348,9 +355,11 @@ Respuesta `OP_REQFILENAMEANSWER` (`0x59`):
 
 ```
 hash16
-uint32 tamaño
 string nombre (uint16 len)
 ```
+
+No lleva el tamaño: el tamaño se conoce por el link o por la búsqueda. Incluir
+4 bytes de tamaño aquí rompe la compatibilidad con aMule/eMule.
 
 `OP_SETREQFILEID` (`0x4F`): `hash16`. Respuesta `OP_FILESTATUS` (`0x50`):
 
@@ -383,8 +392,10 @@ Respuestas posibles:
 - `OP_CANCELTRANSFER` (`0x56`): cancelado.
 
 Mientras se espera, se puede enviar un “reask” por UDP al puerto del peer:
-`OP_REASKFILEPING` (`0x90`) con `hash16`; respuestas `OP_REASKACK` (`0x91`),
-`OP_FILENOTFOUND` (`0x92`), `OP_QUEUEFULL` (`0x93`).
+`OP_REASKFILEPING` (`0x90`, protocolo eMule `0xC5`) con `hash16` y, según la
+versión UDP del peer, el estado de partes y el número de fuentes completas.
+Respuestas `OP_REASKACK` (`0x91`, `uint16 rank`), `OP_FILENOTFOUND` (`0x92`),
+`OP_QUEUEFULL` (`0x93`).
 
 ### 6.4 Transferencia
 
@@ -393,7 +404,7 @@ Mientras se espera, se puede enviar un “reask” por UDP al puerto del peer:
 ```
 hash16
 uint32 start[3]
-uint32 end[3]     // inclusive
+uint32 end[3]     // exclusivo en el cable
 ```
 
 `OP_SENDINGPART` (`0x46`):
@@ -401,9 +412,14 @@ uint32 end[3]     // inclusive
 ```
 hash16
 uint32 start
-uint32 end       // inclusive
-bytes  data      // end - start + 1
+uint32 end       // exclusivo en el cable
+bytes  data      // end - start
 ```
+
+El `end` del cable es **exclusivo**: pedir `0..65535` significa 65536 bytes.
+Un peer puede partir el bloque pedido en varios `OP_SENDINGPART`; hay que
+acumular trozos hasta cubrir el bloque solicitado. Internamente MuleZ usa
+`end` inclusivo y convierte en el codec.
 
 Para archivos grandes:
 

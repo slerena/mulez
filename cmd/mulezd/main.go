@@ -29,6 +29,7 @@ func main() {
 		name       = flag.String("name", "MuleZ", "client name shown to other peers")
 		dataDir    = flag.String("data", "./data", "data directory")
 		logLevel   = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		forceID    = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
 	)
 	flag.Parse()
 
@@ -51,27 +52,33 @@ func main() {
 	_ = host
 
 	e := engine.New(engine.Config{
-		ClientName:  *name,
-		ListenAddr:  *listenAddr,
-		ListenPort:  uint16(port),
-		DownloadDir: filepath.Join(*dataDir, "downloads"),
-		Logger:      log,
+		ClientName:    *name,
+		ListenAddr:    *listenAddr,
+		ListenPort:    uint16(port),
+		DownloadDir:   filepath.Join(*dataDir, "downloads"),
+		StatePath:     filepath.Join(*dataDir, "state.json"),
+		ForceClientID: uint32(*forceID),
+		Logger:        log,
 	})
+	e.StartPersistence()
 	if _, err := e.Start(); err != nil {
 		log.Error("cannot start peer listener", "addr", *listenAddr, "err", err)
 		os.Exit(1)
 	}
 	defer e.Close()
 
-	if *server == "" && *serverMet != "" {
+	if *serverMet != "" {
 		entries, err := loadServerMet(*serverMet)
 		if err != nil {
 			log.Warn("cannot load server.met", "path", *serverMet, "err", err)
 		} else if len(entries) == 0 {
 			log.Warn("server.met is empty", "path", *serverMet)
 		} else {
-			*server = net.JoinHostPort(entries[0].IP.String(), strconv.Itoa(int(entries[0].Port)))
-			log.Info("using server from server.met", "name", entries[0].Name, "addr", *server)
+			e.RememberServers(entries)
+			if *server == "" {
+				*server = net.JoinHostPort(entries[0].IP.String(), strconv.Itoa(int(entries[0].Port)))
+				log.Info("using server from server.met", "name", entries[0].Name, "addr", *server)
+			}
 		}
 	}
 

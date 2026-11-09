@@ -24,6 +24,10 @@ type PeerConfig struct {
 	UserHash   hash.Hash
 	PartHashes []hash.Hash
 	Data       []byte
+	UDPPort    uint16
+	QueueRank  uint16
+	QueueDelay time.Duration
+	Barrier    <-chan struct{}
 	Logger     *slog.Logger
 }
 
@@ -106,15 +110,22 @@ func (p *Peer) sendHello(c net.Conn) error {
 	if tcp, ok := p.ln.Addr().(*net.TCPAddr); ok {
 		port = tcp.Port
 	}
+	serverHost, serverPortStr, _ := net.SplitHostPort(p.cfg.ServerAddr)
+	serverPort := 0
+	if serverPortStr != "" {
+		fmt.Sscanf(serverPortStr, "%d", &serverPort)
+	}
 	payload, err := ed2k.Hello{
-		UserHash: p.cfg.UserHash,
-		ClientID: p.cfg.ClientID,
-		Port:     uint16(port),
+		UserHash:   p.cfg.UserHash,
+		ClientID:   p.cfg.ClientID,
+		Port:       uint16(port),
+		ServerIP:   net.ParseIP(serverHost),
+		ServerPort: uint16(serverPort),
 		Tags: []wire.Tag{
 			wire.NewTagString(ed2k.TagClientName, "MuleZ fake peer"),
 			wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
-			wire.NewTagUint32(ed2k.TagClientUDPPorts, 0),
-			wire.NewTagUint32(ed2k.TagClientMisc1, 0),
+			wire.NewTagUint32(ed2k.TagClientUDPPorts, uint32(p.cfg.UDPPort)),
+			wire.NewTagUint32(ed2k.TagClientMisc1, 0x04000000),
 			wire.NewTagUint32(ed2k.TagClientMisc2, 0),
 			wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareEMule)<<24)|0x00010000),
 		},
@@ -297,6 +308,18 @@ func (p *Peer) dispatch(c net.Conn, packet *wire.Packet) error {
 		return p.send(c, wire.ProtocolED2K, ed2k.OpHashSetAnswer, ed2k.HashSet{Hash: hashBytes, Hashes: hashes}.Marshal())
 
 	case ed2k.OpStartUploadReq:
+		if p.cfg.Barrier != nil {
+			<-p.cfg.Barrier
+		}
+		if p.cfg.QueueRank > 0 {
+			payload := ed2k.QueueRanking{Rank: p.cfg.QueueRank}.Marshal()
+			if err := p.send(c, wire.ProtocolEMule, ed2k.OpQueueRanking, payload); err != nil {
+				return err
+			}
+			if p.cfg.QueueDelay > 0 {
+				time.Sleep(p.cfg.QueueDelay)
+			}
+		}
 		return p.send(c, wire.ProtocolED2K, ed2k.OpAcceptUploadReq, nil)
 
 	case ed2k.OpRequestParts:
@@ -353,8 +376,8 @@ func (p *Peer) sendHelloAnswer(c net.Conn) error {
 		Tags: []wire.Tag{
 			wire.NewTagString(ed2k.TagClientName, "MuleZ fake peer"),
 			wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
-			wire.NewTagUint32(ed2k.TagClientUDPPorts, 0),
-			wire.NewTagUint32(ed2k.TagClientMisc1, 0),
+			wire.NewTagUint32(ed2k.TagClientUDPPorts, uint32(p.cfg.UDPPort)),
+			wire.NewTagUint32(ed2k.TagClientMisc1, 0x04000000),
 			wire.NewTagUint32(ed2k.TagClientMisc2, 0),
 			wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareEMule)<<24)|0x00010000),
 		},

@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,20 +49,91 @@ type DownloadSnapshot struct {
 type Download struct {
 	mu sync.RWMutex
 
-	Hash       hash.Hash
-	Name       string
-	Size       uint64
-	Dir        string
-	State      string
-	Err        string
-	Done       uint64
-	Parts      []bool
-	PartHashes []hash.Hash
-	Path       string
-	started    bool
-	running    bool
-	Sources    []string
-	nextSource int
+	Hash           hash.Hash
+	Name           string
+	Size           uint64
+	Dir            string
+	State          string
+	Err            string
+	Done           uint64
+	Parts          []bool
+	PartHashes     []hash.Hash
+	Path           string
+	started        bool
+	running        bool
+	Sources        []string
+	nextSource     int
+	AddedAt        time.Time
+	PeerAddr       string
+	PeerUDPPort    uint16
+	PeerUDPVersion uint8
+	QueueRank      uint16
+
+	claims        []bool
+	activeWorkers int
+	finalizing    bool
+	cancelled     bool
+	conns         map[net.Conn]struct{}
+	workerWG      sync.WaitGroup
+}
+
+func (d *Download) allDoneLocked() bool {
+	if len(d.Parts) == 0 {
+		return false
+	}
+	for _, ok := range d.Parts {
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Download) claimPart() (int, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cancelled {
+		return 0, false
+	}
+	if len(d.claims) != len(d.Parts) {
+		d.claims = make([]bool, len(d.Parts))
+	}
+	for i := range d.Parts {
+		if !d.Parts[i] && !d.claims[i] {
+			d.claims[i] = true
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (d *Download) releasePart(i int) {
+	d.mu.Lock()
+	if i >= 0 && i < len(d.claims) {
+		d.claims[i] = false
+	}
+	d.mu.Unlock()
+}
+
+func (d *Download) partRange(i int) (uint64, uint64) {
+	start := uint64(i) * hash.PartSize
+	end := start + hash.PartSize
+	if end > d.Size {
+		end = d.Size
+	}
+	return start, end - 1
+}
+
+func (d *Download) completedBytesLocked() uint64 {
+	var n uint64
+	for i, ok := range d.Parts {
+		if !ok {
+			continue
+		}
+		start, end := d.partRange(i)
+		n += end - start + 1
+	}
+	return n
 }
 
 func (d *Download) snapshot() DownloadSnapshot {
@@ -124,23 +197,90 @@ func (e *Engine) AddDownload(ctx context.Context, h hash.Hash, size uint64, name
 	}
 	parts := int((size + hash.PartSize - 1) / hash.PartSize)
 	d := &Download{
-		Hash:  h,
-		Name:  name,
-		Size:  size,
-		Dir:   dir,
-		State: DownloadQueued,
-		Parts: make([]bool, parts),
+		Hash:    h,
+		Name:    name,
+		Size:    size,
+		Dir:     dir,
+		State:   DownloadQueued,
+		Parts:   make([]bool, parts),
+		claims:  make([]bool, parts),
+		AddedAt: time.Now(),
 	}
 	e.downloads[h] = d
 	e.downloadOrder = append(e.downloadOrder, h)
 	e.mu.Unlock()
 	e.emitDownloads()
+	e.persist()
 
 	if err := e.GetSources(h, size); err != nil {
 		// The download stays queued so a later connection can ask again.
 		e.log.Warn("cannot ask for sources yet", "hash", h.String(), "err", err)
 	}
 	return d.snapshot(), nil
+}
+
+// resumeDownloads restarts partial downloads after a server connection.
+func (e *Engine) resumeDownloads() {
+	e.mu.RLock()
+	ds := make([]*Download, 0, len(e.downloadOrder))
+	for _, h := range e.downloadOrder {
+		if d := e.downloads[h]; d != nil {
+			ds = append(ds, d)
+		}
+	}
+	e.mu.RUnlock()
+	for _, d := range ds {
+		d.mu.RLock()
+		state, running, sources, h, size := d.State, d.running, len(d.Sources), d.Hash, d.Size
+		d.mu.RUnlock()
+		if state == DownloadComplete || running {
+			continue
+		}
+		if sources > 0 {
+			e.startNextSource(d)
+			continue
+		}
+		if err := e.GetSources(h, size); err != nil {
+			e.log.Debug("cannot resume download yet", "hash", h.String(), "err", err)
+		}
+	}
+}
+
+// RemoveDownload stops a transfer and optionally deletes its .part/final file.
+func (e *Engine) RemoveDownload(h hash.Hash, deleteFiles bool) error {
+	e.mu.Lock()
+	d := e.downloads[h]
+	delete(e.downloads, h)
+	for i, x := range e.downloadOrder {
+		if x == h {
+			e.downloadOrder = append(e.downloadOrder[:i], e.downloadOrder[i+1:]...)
+			break
+		}
+	}
+	e.mu.Unlock()
+	if d == nil {
+		return errors.New("download not found")
+	}
+	d.mu.Lock()
+	d.cancelled = true
+	conns := make([]net.Conn, 0, len(d.conns))
+	for c := range d.conns {
+		conns = append(conns, c)
+	}
+	dir, hashStr, path := d.Dir, d.Hash.String(), d.Path
+	d.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	if deleteFiles {
+		_ = os.Remove(filepath.Join(dir, hashStr+".part"))
+		if path != "" {
+			_ = os.Remove(path)
+		}
+	}
+	e.emitDownloads()
+	e.persist()
+	return nil
 }
 
 // AddDownloadFromPeer registers a download and immediately tries the source
@@ -240,142 +380,293 @@ func (e *Engine) startDownload(d *Download, peerAddr string) {
 		}
 	}
 	d.Sources = append(d.Sources, peerAddr)
+	// Prefer sources that have worked before, but only reorder the part of
+	// the list that has not been handed to a worker yet.
+	if d.nextSource < len(d.Sources) {
+		start := d.nextSource
+		sort.SliceStable(d.Sources[start:], func(i, j int) bool {
+			return e.scoreOf(d.Sources[start+i]) > e.scoreOf(d.Sources[start+j])
+		})
+	}
 	d.mu.Unlock()
-	e.startNextSource(d)
+	e.persist()
+	e.fillWorkers(d)
 }
 
-// startNextSource picks the next untried source. If none is left, the
-// download is marked failed; otherwise a goroutine tries the source.
+// startNextSource is kept as an alias for callers that only know about the
+// old single-source scheduler.
+func (e *Engine) scoreOf(addr string) int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.sourceScore[addr]
+}
+
+func (e *Engine) scoreSource(addr string, delta int) {
+	e.mu.Lock()
+	e.sourceScore[addr] += delta
+	e.mu.Unlock()
+}
+
 func (e *Engine) startNextSource(d *Download) {
-	d.mu.Lock()
-	if d.running || d.State == DownloadComplete {
-		d.mu.Unlock()
+	e.fillWorkers(d)
+}
+
+func (e *Engine) fillWorkers(d *Download) {
+	if err := e.ensurePartFile(d); err != nil {
+		e.failDownload(d, err)
 		return
 	}
-	if d.nextSource >= len(d.Sources) {
-		if len(d.Sources) > 0 {
-			d.State = DownloadError
-			d.Err = "no reachable sources"
+	max := e.cfg.MaxPeersPerFile
+	if max <= 0 {
+		max = 4
+	}
+	for {
+		d.mu.Lock()
+		if d.State == DownloadComplete || d.finalizing {
+			d.mu.Unlock()
+			return
 		}
+		if d.activeWorkers >= max || d.nextSource >= len(d.Sources) {
+			d.mu.Unlock()
+			break
+		}
+		addr := d.Sources[d.nextSource]
+		d.nextSource++
+		d.activeWorkers++
+		d.workerWG.Add(1)
+		d.started = true
+		if d.State != DownloadDownloading {
+			d.State = DownloadConnecting
+		}
+		d.Err = ""
 		d.mu.Unlock()
 		e.emitDownloads()
-		return
+		go e.runWorker(d, addr)
 	}
-	addr := d.Sources[d.nextSource]
-	d.nextSource++
-	d.running = true
-	d.started = true
-	d.State = DownloadConnecting
-	d.Err = ""
-	d.mu.Unlock()
-	e.emitDownloads()
-	go e.runDownload(d, addr)
+	e.checkStalled(d)
 }
 
-func (e *Engine) retryOrFail(d *Download, err error) {
+func (e *Engine) checkStalled(d *Download) {
 	d.mu.Lock()
-	d.running = false
-	hasMore := d.nextSource < len(d.Sources)
-	if !hasMore {
+	stalled := !d.cancelled && d.activeWorkers == 0 && !d.finalizing && d.State != DownloadComplete &&
+		!d.allDoneLocked() && d.nextSource >= len(d.Sources) && d.started
+	if stalled {
 		d.State = DownloadError
-		d.Err = err.Error()
+		d.Err = "no reachable sources"
 	}
 	d.mu.Unlock()
-	e.emitDownloads()
-	if hasMore {
-		e.log.Warn("source failed, trying next", "hash", d.Hash.String(), "err", err)
-		e.startNextSource(d)
+	if stalled {
+		e.emitDownloads()
+		e.persist()
+	}
+}
+
+func (e *Engine) runWorker(d *Download, peerAddr string) {
+	defer d.workerWG.Done()
+	err := e.workerTransfer(d, peerAddr, nil)
+	d.mu.Lock()
+	d.activeWorkers--
+	all := d.allDoneLocked()
+	more := d.nextSource < len(d.Sources)
+	active := d.activeWorkers
+	d.mu.Unlock()
+	d.mu.RLock()
+	cancelled := d.cancelled
+	d.mu.RUnlock()
+	if cancelled {
 		return
 	}
+	if err != nil {
+		e.scoreSource(peerAddr, -5)
+		e.log.Warn("peer worker failed", "hash", d.Hash.String(), "peer", peerAddr, "err", err)
+	} else {
+		e.scoreSource(peerAddr, 10)
+	}
+	if all {
+		e.maybeFinalize(d)
+		return
+	}
+	if active == 0 && more {
+		e.fillWorkers(d)
+		return
+	}
+	e.checkStalled(d)
+}
+
+func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
+	defer d.workerWG.Done()
+	err := e.workerTransfer(d, "", conn)
+	d.mu.Lock()
+	d.activeWorkers--
+	all := d.allDoneLocked()
+	d.mu.Unlock()
+	if err != nil {
+		e.log.Warn("incoming peer worker failed", "hash", d.Hash.String(), "err", err)
+	}
+	if all {
+		e.maybeFinalize(d)
+		return
+	}
+	e.checkStalled(d)
+}
+
+func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn) error {
+	conn := incoming
+	if conn == nil {
+		c, err := net.DialTimeout("tcp", peerAddr, 15*time.Second)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		conn = c
+	}
+	d.mu.Lock()
+	if d.cancelled {
+		d.mu.Unlock()
+		if incoming == nil {
+			conn.Close()
+		}
+		return errors.New("download cancelled")
+	}
+	if d.conns == nil {
+		d.conns = make(map[net.Conn]struct{})
+	}
+	d.conns[conn] = struct{}{}
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		delete(d.conns, conn)
+		d.mu.Unlock()
+	}()
+
+	partPath := filepath.Join(d.Dir, d.Hash.String()+".part")
+	f, err := os.OpenFile(partPath, os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if incoming != nil {
+		return e.downloadFromPeerIncoming(conn, d, f)
+	}
+	return e.downloadFromPeer(conn, d, f)
+}
+
+func (e *Engine) ensurePartFile(d *Download) error {
+	d.mu.RLock()
+	dir, h, size := d.Dir, d.Hash, d.Size
+	d.mu.RUnlock()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, h.String()+".part")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Truncate(int64(size))
+}
+
+func (e *Engine) failDownload(d *Download, err error) {
+	d.mu.Lock()
+	d.State = DownloadError
+	d.Err = err.Error()
+	d.activeWorkers = 0
+	d.mu.Unlock()
+	e.emitDownloads()
+	e.persist()
 	e.log.Warn("download failed", "hash", d.Hash.String(), "err", err)
 }
 
-func (e *Engine) runDownload(d *Download, peerAddr string) {
-	conn, err := net.DialTimeout("tcp", peerAddr, 15*time.Second)
-	if err != nil {
-		e.retryOrFail(d, err)
-		return
+func (e *Engine) completePart(d *Download, i int) {
+	d.mu.Lock()
+	d.Parts[i] = true
+	if i < len(d.claims) {
+		d.claims[i] = false
 	}
-	defer conn.Close()
-	e.runDownloadConn(d, conn, true)
+	d.Done = d.completedBytesLocked()
+	d.State = DownloadDownloading
+	d.mu.Unlock()
+	e.emitDownloads()
+	e.persist()
 }
 
-// runDownloadConn performs the transfer over an already established peer
-// connection. outgoing is false for a server callback, where the remote peer
-// connected to us and already sent its hello.
-func (e *Engine) runDownloadConn(d *Download, conn net.Conn, outgoing bool) {
-	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
-		e.retryOrFail(d, err)
+func (e *Engine) maybeFinalize(d *Download) {
+	d.mu.Lock()
+	if d.finalizing || !d.allDoneLocked() {
+		d.mu.Unlock()
 		return
 	}
-	partPath := filepath.Join(d.Dir, d.Hash.String()+".part")
-	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		e.retryOrFail(d, err)
-		return
-	}
-	if err := f.Truncate(int64(d.Size)); err != nil {
-		f.Close()
-		e.retryOrFail(d, err)
-		return
-	}
-
-	if outgoing {
-		err = e.downloadFromPeer(conn, d, f)
-	} else {
-		err = e.downloadFromPeerIncoming(conn, d, f)
-	}
-	if err != nil {
-		f.Close()
-		e.retryOrFail(d, err)
-		return
-	}
-
-	if err := f.Sync(); err != nil {
-		f.Close()
-		e.retryOrFail(d, err)
-		return
-	}
-	if err := f.Close(); err != nil {
-		e.retryOrFail(d, err)
-		return
-	}
-
-	d.setState(DownloadVerifying, nil)
+	d.finalizing = true
+	d.State = DownloadVerifying
+	d.mu.Unlock()
 	e.emitDownloads()
-	if err := verifyFile(partPath, d.Size, d.Hash); err != nil {
-		e.retryOrFail(d, err)
+	go func() {
+		d.workerWG.Wait()
+		e.finalizeDownload(d)
+	}()
+}
+
+func (e *Engine) finalizeDownload(d *Download) {
+	d.mu.RLock()
+	dir, name, size, h := d.Dir, d.Name, d.Size, d.Hash
+	d.mu.RUnlock()
+	partPath := filepath.Join(dir, h.String()+".part")
+	if err := verifyFile(partPath, size, h); err != nil {
+		d.mu.Lock()
+		d.State = DownloadError
+		d.Err = err.Error()
+		d.finalizing = false
+		d.mu.Unlock()
+		e.emitDownloads()
+		e.persist()
 		return
 	}
-	final, err := finalPath(d.Dir, d.Name, d.Hash)
+	final, err := finalPath(dir, name, h)
 	if err != nil {
-		e.retryOrFail(d, err)
+		d.mu.Lock()
+		d.State = DownloadError
+		d.Err = err.Error()
+		d.finalizing = false
+		d.mu.Unlock()
+		e.emitDownloads()
+		e.persist()
 		return
 	}
 	if err := os.Rename(partPath, final); err != nil {
-		e.retryOrFail(d, err)
+		d.mu.Lock()
+		d.State = DownloadError
+		d.Err = err.Error()
+		d.finalizing = false
+		d.mu.Unlock()
+		e.emitDownloads()
+		e.persist()
 		return
 	}
 	d.mu.Lock()
 	d.State = DownloadComplete
-	d.Done = d.Size
+	d.Done = size
 	d.Path = final
-	d.running = false
+	d.finalizing = false
 	for i := range d.Parts {
 		d.Parts[i] = true
 	}
 	d.mu.Unlock()
 	e.emitDownloads()
-	e.log.Info("download complete", "hash", d.Hash.String(), "path", final)
+	e.persist()
+	e.log.Info("download complete", "hash", h.String(), "path", final)
 }
 
 func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error {
 	// Hello.
-	clientID := e.Status().ClientID
+	clientID := e.helloClientID(conn)
+	serverIP, serverPort := e.serverEndpoint()
 	hello, err := ed2k.Hello{
-		UserHash: e.cfg.UserHash,
-		ClientID: clientID,
-		Port:     e.cfg.ListenPort,
+		UserHash:   e.cfg.UserHash,
+		ClientID:   clientID,
+		Port:       e.cfg.ListenPort,
+		ServerIP:   serverIP,
+		ServerPort: serverPort,
 		Tags: []wire.Tag{
 			wire.NewTagString(ed2k.TagClientName, e.cfg.ClientName),
 			wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
@@ -391,11 +682,19 @@ func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error 
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHello, hello); err != nil {
 		return err
 	}
-	if _, err := readUntil(conn, ed2k.OpHelloAnswer); err != nil {
+	helloPacket, err := readUntil(conn, ed2k.OpHelloAnswer)
+	if err != nil {
 		return fmt.Errorf("hello answer: %w", err)
 	}
+	peerAddr := conn.RemoteAddr().String()
+	var peerUDP uint16
+	var peerVer uint8
+	if ha, err := ed2k.ParseHelloAnswer(helloPacket.Payload); err == nil {
+		peerUDP = peerUDPPort(ha.Tags)
+		peerVer = peerUDPVersion(ha.Tags)
+	}
 	_ = e.sendEmuleInfo(conn)
-	return e.downloadFile(conn, d, f)
+	return e.downloadFile(conn, d, f, peerAddr, peerUDP, peerVer)
 }
 
 // downloadFromPeerIncoming handles a callback: the uploader connected to us
@@ -405,10 +704,10 @@ func (e *Engine) downloadFromPeerIncoming(conn net.Conn, d *Download, f *os.File
 		return err
 	}
 	_ = e.sendEmuleInfo(conn)
-	return e.downloadFile(conn, d, f)
+	return e.downloadFile(conn, d, f, "", 0, 0)
 }
 
-func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File) error {
+func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr string, peerUDP uint16, peerVer uint8) error {
 	// File name and size.
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpRequestFilename, hashBytes(d.Hash)); err != nil {
 		return err
@@ -417,12 +716,8 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File) error {
 	if err != nil {
 		return fmt.Errorf("file answer: %w", err)
 	}
-	fa, err := ed2k.ParseFileAnswer(p.Payload)
-	if err != nil {
-		return err
-	}
-	if fa.Size != 0 && uint64(fa.Size) != d.Size {
-		return fmt.Errorf("peer size %d != expected %d", fa.Size, d.Size)
+	if _, err := ed2k.ParseFileAnswer(p.Payload); err != nil {
+		return fmt.Errorf("parse file answer (%d bytes): %w", len(p.Payload), err)
 	}
 
 	// Part status.
@@ -435,49 +730,53 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File) error {
 	}
 	fs, err := ed2k.ParseFileStatus(p.Payload)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse file status (%d bytes): %w", len(p.Payload), err)
 	}
 	if fs.Parts != 0 && !allPartsAvailable(fs) {
 		return errors.New("peer has no complete copy of the file")
 	}
 
-	// Hashset.
-	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHashSetRequest, hashBytes(d.Hash)); err != nil {
-		return err
+	// Hashset. eMule/aMule do not answer this for a single-part file: the
+	// part hash is the file hash and nothing else is needed.
+	partCount := int((d.Size + hash.PartSize - 1) / hash.PartSize)
+	if partCount > 1 {
+		if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHashSetRequest, hashBytes(d.Hash)); err != nil {
+			return err
+		}
+		p, err = readUntil(conn, ed2k.OpHashSetAnswer)
+		if err != nil {
+			return fmt.Errorf("hashset: %w", err)
+		}
+		hs, err := ed2k.ParseHashSet(p.Payload)
+		if err != nil {
+			return fmt.Errorf("parse hashset (%d bytes): %w", len(p.Payload), err)
+		}
+		d.mu.Lock()
+		d.PartHashes = hs.Hashes
+		d.mu.Unlock()
 	}
-	p, err = readUntil(conn, ed2k.OpHashSetAnswer)
-	if err != nil {
-		return fmt.Errorf("hashset: %w", err)
-	}
-	hs, err := ed2k.ParseHashSet(p.Payload)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.PartHashes = hs.Hashes
-	d.mu.Unlock()
 
 	// Request an upload slot.
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpStartUploadReq, hashBytes(d.Hash)); err != nil {
 		return err
 	}
-	if err := waitForUploadSlot(conn, d, e); err != nil {
+	if err := waitForUploadSlot(conn, d, e, peerAddr, peerUDP, peerVer); err != nil {
 		return err
 	}
 
-	// Download parts.
-	partCount := int((d.Size + hash.PartSize - 1) / hash.PartSize)
-	for i := 0; i < partCount; i++ {
-		partStart := uint64(i) * hash.PartSize
-		partEnd := partStart + hash.PartSize
-		if partEnd > d.Size {
-			partEnd = d.Size
+	// Download parts until another worker has claimed them all.
+	for {
+		i, ok := d.claimPart()
+		if !ok {
+			return nil
 		}
-		if err := e.downloadPart(conn, d, f, i, partStart, partEnd-1); err != nil {
+		partStart, partEnd := d.partRange(i)
+		if err := e.downloadPart(conn, d, f, i, partStart, partEnd); err != nil {
+			d.releasePart(i)
 			return err
 		}
+		e.completePart(d, i)
 	}
-	return nil
 }
 
 func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex int, partStart, partEnd uint64) error {
@@ -497,31 +796,40 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpRequestParts, req.Marshal()); err != nil {
 			return err
 		}
+		e.log.Debug("request parts", "part", partIndex, "starts", req.Starts, "ends", req.Ends)
 		for j := 0; j < count; j++ {
-			p, err := readUntil(conn, ed2k.OpSendingPart)
-			if err != nil {
-				return fmt.Errorf("part %d block %d: %w", partIndex, j, err)
+			wantStart := req.Starts[j]
+			wantEnd := req.Ends[j]
+			for wantStart <= wantEnd {
+				p, err := readUntil(conn, ed2k.OpSendingPart)
+				if err != nil {
+					return fmt.Errorf("part %d block %d: %w", partIndex, j, err)
+				}
+				sp, err := ed2k.ParseSendingPart(p.Payload)
+				if err != nil {
+					n := len(p.Payload)
+					if n > 32 {
+						n = 32
+					}
+					return fmt.Errorf("parse sending part (%d bytes, head=%x): %w", len(p.Payload), p.Payload[:n], err)
+				}
+				if sp.Hash != d.Hash {
+					return errors.New("block for a different file")
+				}
+				// A peer may split a requested block into several packets.
+				if sp.Start != wantStart || sp.End > wantEnd {
+					return fmt.Errorf("unexpected chunk %d-%d, wanted %d-%d", sp.Start, sp.End, wantStart, wantEnd)
+				}
+				if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
+					return err
+				}
+				e.log.Debug("recv part chunk", "part", partIndex, "start", sp.Start, "end", sp.End, "bytes", len(sp.Data))
+				wantStart = sp.End + 1
+				d.mu.Lock()
+				d.State = DownloadDownloading
+				d.mu.Unlock()
+				e.emitDownloads()
 			}
-			sp, err := ed2k.ParseSendingPart(p.Payload)
-			if err != nil {
-				return err
-			}
-			if sp.Hash != d.Hash {
-				return errors.New("block for a different file")
-			}
-			if sp.Start != req.Starts[j] || sp.End != req.Ends[j] {
-				return fmt.Errorf("unexpected block %d-%d, wanted %d-%d", sp.Start, sp.End, req.Starts[j], req.Ends[j])
-			}
-			if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
-				return err
-			}
-			d.mu.Lock()
-			d.Done += uint64(len(sp.Data))
-			d.State = DownloadDownloading
-			done := d.Done
-			d.mu.Unlock()
-			e.emitDownloads()
-			_ = done
 		}
 	}
 
@@ -536,19 +844,22 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 			return fmt.Errorf("part %d hash mismatch: got %s want %s", partIndex, got, want)
 		}
 	}
-	d.mu.Lock()
-	if partIndex < len(d.Parts) {
-		d.Parts[partIndex] = true
-	}
-	d.mu.Unlock()
-	e.emitDownloads()
 	return nil
 }
 
-func waitForUploadSlot(conn net.Conn, d *Download, e *Engine) error {
+func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, peerUDP uint16, peerVer uint8) error {
+	interval := e.cfg.ReaskInterval
+	if interval <= 0 {
+		interval = 60 * time.Second
+	}
 	for {
-		p, err := readPacket(conn)
+		p, err := readPacketTimeout(conn, interval)
 		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				e.sendReask(d, peerAddr, peerUDP, peerVer)
+				continue
+			}
 			return err
 		}
 		switch p.Opcode {
@@ -558,10 +869,21 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine) error {
 			q, _ := ed2k.ParseQueueRanking(p.Payload)
 			d.mu.Lock()
 			d.State = DownloadQueuedPeer
+			if q != nil {
+				d.QueueRank = q.Rank
+			}
+			rank := d.QueueRank
 			d.mu.Unlock()
 			e.emitDownloads()
-			if q != nil {
-				e.log.Debug("peer queue rank", "hash", d.Hash.String(), "rank", q.Rank)
+			e.log.Debug("peer queue rank", "hash", d.Hash.String(), "rank", rank)
+		case ed2k.OpQueueRank:
+			if len(p.Payload) >= 4 {
+				rank := binary.LittleEndian.Uint32(p.Payload[:4])
+				d.mu.Lock()
+				d.State = DownloadQueuedPeer
+				d.QueueRank = uint16(rank)
+				d.mu.Unlock()
+				e.emitDownloads()
 			}
 		case ed2k.OpOutOfPartReqs:
 			// Go back to the queue and ask again.
@@ -592,7 +914,11 @@ func readUntil(conn net.Conn, opcode byte) (*wire.Packet, error) {
 }
 
 func readPacket(conn net.Conn) (*wire.Packet, error) {
-	conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	return readPacketTimeout(conn, 2*time.Minute)
+}
+
+func readPacketTimeout(conn net.Conn, d time.Duration) (*wire.Packet, error) {
+	conn.SetReadDeadline(time.Now().Add(d))
 	p, err := wire.ReadTCP(conn)
 	if err != nil {
 		return nil, err

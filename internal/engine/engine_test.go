@@ -15,6 +15,7 @@ import (
 	"mulez/internal/ed2k"
 	"mulez/internal/fakeserver"
 	"mulez/internal/hash"
+	"mulez/internal/store"
 	"mulez/internal/wire"
 )
 
@@ -609,4 +610,466 @@ func TestEngineAddLinkWithSource(t *testing.T) {
 		ds := e.Downloads()
 		return len(ds) == 1 && ds[0].State == DownloadComplete
 	})
+}
+
+func TestEnginePersistsCompletedDownloadAndUserHash(t *testing.T) {
+	data := make([]byte, 512*1024)
+	for i := range data {
+		data[i] = byte(i*17 + 4)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, srv := startTestPeerAndServer(t, "persist.bin", fileHash, parts, data)
+	defer peer.Close()
+	defer srv.Close()
+
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	e1 := New(Config{
+		ClientName:  "persist",
+		ListenPort:  12000,
+		DownloadDir: dir,
+		StatePath:   statePath,
+		Logger:      testLogger(),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e1.Connect(ctx, srv.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return e1.Status().ClientID != 0 })
+	if _, err := e1.AddDownload(ctx, fileHash, uint64(len(data)), "persist.bin", dir); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, func() bool {
+		ds := e1.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+	userHash := e1.Config().UserHash
+	e1.Close()
+
+	e2 := New(Config{
+		ClientName:  "persist",
+		ListenPort:  12000,
+		DownloadDir: dir,
+		StatePath:   statePath,
+		Logger:      testLogger(),
+	})
+	defer e2.Close()
+	if !e2.Config().UserHash.Equal(userHash) {
+		t.Fatalf("user hash was not persisted: e1=%s e2=%s", userHash, e2.Config().UserHash)
+	}
+	ds := e2.Downloads()
+	if len(ds) != 1 || ds[0].State != DownloadComplete || ds[0].Path == "" {
+		t.Fatalf("downloads after restart = %+v", ds)
+	}
+}
+
+func TestEngineResumesPartialPart(t *testing.T) {
+	size := int(hash.PartSize + 1024)
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i*23 + 8)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, srv := startTestPeerAndServer(t, "resume.bin", fileHash, parts, data)
+	defer peer.Close()
+	defer srv.Close()
+
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	st, err := store.Open(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Set(store.State{
+		Version: store.CurrentVersion,
+		Downloads: []store.DownloadState{{
+			Hash:       fileHash.String(),
+			Name:       "resume.bin",
+			Size:       uint64(size),
+			Dir:        dir,
+			State:      DownloadQueued,
+			Done:       hash.PartSize,
+			Parts:      []bool{true, false},
+			PartHashes: []string{parts[0].String(), parts[1].String()},
+			Sources:    []string{peer.Addr().String()},
+			AddedAt:    time.Now(),
+		}},
+	})
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	partPath := filepath.Join(dir, fileHash.String()+".part")
+	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(size)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(data[:hash.PartSize], 0); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	e := New(Config{
+		ClientName:  "resume",
+		ListenPort:  12000,
+		DownloadDir: dir,
+		StatePath:   statePath,
+		Logger:      testLogger(),
+	})
+	defer e.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.Connect(ctx, srv.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, func() bool {
+		ds := e.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+	got, _, err := hash.File(bytes.NewReader(mustRead(t, e.Downloads()[0].Path)), uint64(size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(fileHash) {
+		t.Fatalf("resumed hash = %s want %s", got, fileHash)
+	}
+}
+
+func startTestPeerAndServer(t *testing.T, name string, fileHash hash.Hash, parts []hash.Hash, data []byte) (*fakeserver.Peer, *fakeserver.Server) {
+	t.Helper()
+	peer, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   name,
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := fakeserver.New(fakeserver.Config{
+		Addr:         "127.0.0.1:0",
+		ClientID:     ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		PeerAddr:     peer.Addr().String(),
+		PeerClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		FileName:     name,
+		FileSize:     uint64(len(data)),
+		FileHash:     fileHash,
+		PartHashes:   parts,
+		Logger:       testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return peer, srv
+}
+
+func TestEngineQueueRankAndUDPReask(t *testing.T) {
+	data := make([]byte, 256*1024)
+	for i := range data {
+		data[i] = byte(i*29 + 6)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	peerUDPPort := udp.LocalAddr().(*net.UDPAddr).Port
+
+	peer, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   "queue.bin",
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		UDPPort:    uint16(peerUDPPort),
+		QueueRank:  9,
+		QueueDelay: 400 * time.Millisecond,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+
+	srv, err := fakeserver.New(fakeserver.Config{
+		Addr:         "127.0.0.1:0",
+		ClientID:     ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		PeerAddr:     peer.Addr().String(),
+		PeerClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		FileName:     "queue.bin",
+		FileSize:     uint64(len(data)),
+		FileHash:     fileHash,
+		PartHashes:   parts,
+		Logger:       testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	reask := make(chan *wire.Packet, 1)
+	go func() {
+		buf := make([]byte, 2048)
+		udp.SetReadDeadline(time.Now().Add(8 * time.Second))
+		n, _, err := udp.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		p, err := wire.ParseUDP(buf[:n])
+		if err == nil {
+			reask <- p
+		}
+	}()
+
+	port := freePort(t)
+	udpPort := freeUDPPort(t)
+	dir := t.TempDir()
+	e := New(Config{
+		ClientName:    "queue",
+		ListenAddr:    fmt.Sprintf("127.0.0.1:%d", port),
+		ListenPort:    uint16(port),
+		UDPPort:       uint16(udpPort),
+		ReaskInterval: 100 * time.Millisecond,
+		DownloadDir:   dir,
+		Logger:        testLogger(),
+	})
+	if _, err := e.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.Connect(ctx, srv.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return e.Status().ClientID != 0 })
+	if _, err := e.AddDownload(ctx, fileHash, uint64(len(data)), "queue.bin", dir); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, func() bool {
+		ds := e.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+	select {
+	case p := <-reask:
+		if p.Protocol != wire.ProtocolEMule || p.Opcode != ed2k.OpReaskFilePing {
+			t.Fatalf("unexpected reask packet: protocol=0x%02X opcode=0x%02X", p.Protocol, p.Opcode)
+		}
+		if len(p.Payload) < 16 || !bytes.Equal(p.Payload[:16], fileHash[:]) {
+			t.Fatalf("reask payload does not carry the file hash")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no UDP reask received")
+	}
+}
+
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := c.LocalAddr().(*net.UDPAddr).Port
+	c.Close()
+	return port
+}
+
+func TestEngineUDPSearch(t *testing.T) {
+	data := make([]byte, 64*1024)
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, srv := startTestPeerAndServer(t, "tcp-result.bin", fileHash, parts, data)
+	defer peer.Close()
+	defer srv.Close()
+
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	udpPort := udp.LocalAddr().(*net.UDPAddr).Port
+
+	udpResult, err := (ed2k.SearchResult{
+		Hash:     hash.Sum([]byte("udp-result")),
+		ClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		Port:     4662,
+		Tags: []wire.Tag{
+			wire.NewTagString(ed2k.TagFileName, "udp-result.bin"),
+			wire.NewTagUint32(ed2k.TagFileSize, 1234),
+			wire.NewTagString(ed2k.TagFileType, "Pro"),
+		},
+	}).MarshalOne()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		buf := make([]byte, 4096)
+		udp.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, addr, err := udp.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		p, err := wire.ParseUDP(buf[:n])
+		if err != nil || p.Protocol != wire.ProtocolED2K || p.Opcode != ed2k.OpGlobSearchReq {
+			return
+		}
+		reply := &wire.Packet{Protocol: wire.ProtocolED2K, Opcode: ed2k.OpGlobSearchRes, Payload: udpResult}
+		raw, _ := reply.MarshalUDP()
+		udp.WriteToUDP(raw, addr)
+	}()
+
+	port := freePort(t)
+	e := New(Config{
+		ClientName:  "udp-search",
+		ListenAddr:  fmt.Sprintf("127.0.0.1:%d", port),
+		ListenPort:  uint16(port),
+		UDPPort:     uint16(freeUDPPort(t)),
+		DownloadDir: t.TempDir(),
+		Logger:      testLogger(),
+	})
+	if _, err := e.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.Connect(ctx, srv.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return e.Status().ClientID != 0 })
+	// A second server whose UDP port is our test listener.
+	e.rememberServer(net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", udpPort-4)), "udp-test")
+	if err := e.Search("test"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		for _, r := range e.Results() {
+			if r.Name == "udp-result.bin" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestEngineDownloadsFromMultiplePeers(t *testing.T) {
+	size := int(hash.PartSize + 1024*1024)
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i*41 + 13)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	barrier := make(chan struct{})
+	peer1, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   "multi.bin",
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		Barrier:    barrier,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer1.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer1.Close()
+	peer2, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   "multi.bin",
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		Barrier:    barrier,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer2.Close()
+
+	srv, err := fakeserver.New(fakeserver.Config{
+		Addr:         "127.0.0.1:0",
+		ClientID:     ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		PeerAddr:     peer1.Addr().String(),
+		PeerClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")),
+		FileName:     "multi.bin",
+		FileSize:     uint64(size),
+		FileHash:     fileHash,
+		PartHashes:   parts,
+		Logger:       testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	dir := t.TempDir()
+	e := New(Config{ClientName: "multi", ListenPort: 12000, DownloadDir: dir, MaxPeersPerFile: 2, Logger: testLogger()})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := e.Connect(ctx, srv.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return e.Status().ClientID != 0 })
+	if _, err := e.AddDownload(ctx, fileHash, uint64(size), "multi.bin", dir); err != nil {
+		t.Fatal(err)
+	}
+	d := e.findDownload(fileHash)
+	e.startDownload(d, peer2.Addr().String())
+	time.Sleep(300 * time.Millisecond)
+	close(barrier)
+	waitFor(t, 20*time.Second, func() bool {
+		ds := e.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+	if peer1.BlocksServed() == 0 || peer2.BlocksServed() == 0 {
+		t.Fatalf("both peers should serve blocks: peer1=%d peer2=%d", peer1.BlocksServed(), peer2.BlocksServed())
+	}
 }

@@ -32,27 +32,32 @@ los tests de framing pasan; fuzz sin pánicos.
 **Aceptación:** descargar el archivo del fake peer, verificarlo y volver a
 servirlo a otro nodo; login LowID y descarga desde un peer LowID vía callback.
 
-## M1b — Servidor real y robustez (en curso)
+## M1b — Servidor real y robustez (casi hecho)
 
 Hecho:
 
 - Login contra un servidor eD2k real desde `server`.
 - **HighID verificado** con TCP 12000 redirigido y firewall abierto.
-- Búsqueda TCP real y petición de fuentes.
-- Varias fuentes por archivo con reintento al fallar una.
+- Búsqueda TCP real y petición de fuentes; búsqueda global UDP.
+- Varias fuentes por archivo con reintento y hasta 4 conexiones simultáneas.
+- Selección básica por score de éxito/fallo de fuentes.
 - Links con `sources,IP:PUERTO` para pruebas directas.
+- Persistencia atómica (`state.json`) y resume de `.part` entre reinicios.
+- Cola real (`OP_QUEUERANK`/`OP_QUEUERANKING`) y reask UDP.
 - Transferencia MuleZ → MuleZ por LAN verificada en ambos sentidos.
-- Carga inicial de `server.met` (`-server-met`).
+- Carga de `server.met` (`-server-met`).
+- Interop **MuleZ descarga de aMule**: OK y hash verificado.
+- Correcciones de protocolo: hello con server IP/port, filename answer sin
+  tamaño, hashset solo multi-parte, offsets exclusivos y bloques fragmentados.
 
 Pendiente:
 
-- Persistencia de la lista de servidores y de descargas.
-- Reconexión y timeout de login más finos.
-- Resume de `.part` entre reinicios (leer/escribir metadatos).
-- Selección de la mejor fuente y límite de conexiones simultáneas.
-- Manejo de cola real (`OP_QUEUERANK`/`OP_QUEUERANKING`) y reask UDP.
+- Interop **aMule descarga de MuleZ** (aMule ve la fuente, no la diala en LAN).
+- Publicar archivos con `OP_OFFERFILES`.
+- Reconexión y timeouts más finos.
+- Endgame y límite global de conexiones.
 - Corregir/limitar peers que envían datos corruptos.
-- Interop con aMule/eMule real en ambos sentidos.
+- Probar aMule/eMule en otra máquina o VM.
 
 **Aceptación:** descargar un archivo de prueba de dominio público desde un
 servidor real, reanudarlo tras reiniciar y compartirlo con aMule en ambos

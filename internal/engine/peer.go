@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -32,7 +33,18 @@ func (e *Engine) Start() (net.Addr, error) {
 	e.listener = ln
 	e.mu.Unlock()
 	go e.acceptLoop(ln)
-	e.log.Info("peer listener started", "addr", ln.Addr().String())
+	if e.cfg.UDPPort != 0 {
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: int(e.cfg.UDPPort)})
+		if err != nil {
+			e.log.Warn("cannot start peer UDP socket", "port", e.cfg.UDPPort, "err", err)
+		} else {
+			e.mu.Lock()
+			e.udpConn = udp
+			e.mu.Unlock()
+			go e.udpLoop(udp)
+		}
+	}
+	e.log.Info("peer listener started", "addr", ln.Addr().String(), "udp_port", e.cfg.UDPPort)
 	return ln.Addr(), nil
 }
 
@@ -45,7 +57,22 @@ func (e *Engine) Close() {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	e.mu.Lock()
+	udp := e.udpConn
+	e.udpConn = nil
+	e.mu.Unlock()
+	if udp != nil {
+		_ = udp.Close()
+	}
 	e.Disconnect()
+	if e.saveCancel != nil {
+		e.saveCancel()
+		e.saveCancel = nil
+	}
+	e.persist()
+	if e.stateStore != nil {
+		_ = e.stateStore.Save()
+	}
 }
 
 func (e *Engine) acceptLoop(ln net.Listener) {
@@ -77,6 +104,7 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		e.log.Debug("incoming peer did not start with hello", "peer", c.RemoteAddr().String(), "opcode", fmt.Sprintf("0x%02X", p.Opcode))
 		return
 	}
+	e.log.Debug("incoming hello", "peer", c.RemoteAddr().String(), "bytes", len(p.Payload), "payload", hex.EncodeToString(p.Payload))
 	hello, err := ed2k.ParseHello(p.Payload)
 	if err != nil {
 		e.log.Debug("incoming peer hello invalid", "peer", c.RemoteAddr().String(), "err", err)
@@ -87,10 +115,12 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		if d != nil {
 			d.mu.Lock()
 			d.started = true
+			d.activeWorkers++
+			d.workerWG.Add(1)
 			d.State = DownloadConnecting
 			d.mu.Unlock()
 			e.emitDownloads()
-			e.runDownloadConn(d, c, false)
+			e.runIncomingWorker(d, c)
 			return
 		}
 	}
@@ -122,11 +152,14 @@ func (e *Engine) handleCallbackUpload(ip net.IP, port uint16) {
 }
 
 func (e *Engine) sendHello(c net.Conn) error {
+	serverIP, serverPort := e.serverEndpoint()
 	payload, err := ed2k.Hello{
-		UserHash: e.cfg.UserHash,
-		ClientID: e.Status().ClientID,
-		Port:     e.cfg.ListenPort,
-		Tags:     e.helloTags(),
+		UserHash:   e.cfg.UserHash,
+		ClientID:   e.helloClientID(c),
+		Port:       e.cfg.ListenPort,
+		Tags:       e.helloTags(),
+		ServerIP:   serverIP,
+		ServerPort: serverPort,
 	}.Marshal()
 	if err != nil {
 		return err
@@ -138,7 +171,7 @@ func (e *Engine) sendHelloAnswer(c net.Conn) error {
 	ip, port := e.serverEndpoint()
 	payload, err := ed2k.HelloAnswer{
 		UserHash:   e.cfg.UserHash,
-		ClientID:   e.Status().ClientID,
+		ClientID:   e.helloClientID(c),
 		Port:       e.cfg.ListenPort,
 		Tags:       e.helloTags(),
 		ServerIP:   ip,
@@ -152,12 +185,12 @@ func (e *Engine) sendHelloAnswer(c net.Conn) error {
 
 func (e *Engine) sendEmuleInfo(c net.Conn) error {
 	tags := []wire.Tag{
-		wire.NewTagUint32(0x20, 1), // compression version
-		wire.NewTagUint32(0x21, 0), // UDP port (not implemented yet)
-		wire.NewTagUint32(0x22, 0), // UDP version
-		wire.NewTagUint32(0x23, 3), // source exchange version
-		wire.NewTagUint32(0x24, 0), // comments version
-		wire.NewTagUint32(0x25, 2), // extended requests version
+		wire.NewTagUint32(0x20, 0),                     // compression: not implemented
+		wire.NewTagUint32(0x21, uint32(e.cfg.UDPPort)), // UDP port
+		wire.NewTagUint32(0x22, 0),                     // UDP reask version: not advertised yet
+		wire.NewTagUint32(0x23, 0),                     // source exchange: not implemented yet
+		wire.NewTagUint32(0x24, 0),                     // comments
+		wire.NewTagUint32(0x25, 0),                     // extended requests: keep the file request bare
 		wire.NewTagUint32(0x26, uint32(ed2k.SoftwareAMule)),
 		wire.NewTagUint32(0x27, 0), // features
 		wire.NewTagString(0x55, "MuleZ"),
@@ -170,11 +203,25 @@ func (e *Engine) sendEmuleInfo(c net.Conn) error {
 	return sendPeer(c, wire.ProtocolEMule, ed2k.OpEmuleInfo, payload)
 }
 
+func (e *Engine) helloClientID(c net.Conn) uint32 {
+	if id := e.Status().ClientID; id != 0 {
+		return id
+	}
+	if c != nil {
+		if tcp, ok := c.LocalAddr().(*net.TCPAddr); ok {
+			if id := ed2k.HighIDFromIP(tcp.IP); id != 0 {
+				return id
+			}
+		}
+	}
+	return ed2k.HighIDFromIP(net.ParseIP("127.0.0.1"))
+}
+
 func (e *Engine) helloTags() []wire.Tag {
 	return []wire.Tag{
 		wire.NewTagString(ed2k.TagClientName, e.cfg.ClientName),
 		wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
-		wire.NewTagUint32(ed2k.TagClientUDPPorts, 0),
+		wire.NewTagUint32(ed2k.TagClientUDPPorts, uint32(e.cfg.UDPPort)),
 		wire.NewTagUint32(ed2k.TagClientMisc1, 0),
 		wire.NewTagUint32(ed2k.TagClientMisc2, 0),
 		wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareAMule)<<24)|0x00010000),

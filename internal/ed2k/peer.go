@@ -36,14 +36,21 @@ const (
 	OpCompressedPart64  byte = 0xA1
 	OpQueueRank         byte = 0x5C
 	OpQueueRanking      byte = 0x60 // protocol 0xC5
+	OpReaskFilePing     byte = 0x90
+	OpReaskAck          byte = 0x91
+	OpFileNotFound      byte = 0x92
+	OpQueueFull         byte = 0x93
+	OpPortTest          byte = 0xFE
 )
 
 // Hello is OP_HELLO.
 type Hello struct {
-	UserHash hash.Hash
-	ClientID uint32
-	Port     uint16
-	Tags     []wire.Tag
+	UserHash   hash.Hash
+	ClientID   uint32
+	Port       uint16
+	Tags       []wire.Tag
+	ServerIP   net.IP
+	ServerPort uint16
 }
 
 func (h Hello) Marshal() ([]byte, error) {
@@ -57,6 +64,8 @@ func (h Hello) Marshal() ([]byte, error) {
 		return nil, err
 	}
 	b.Write(tags)
+	writeIP(&b, h.ServerIP)
+	writeU16(&b, h.ServerPort)
 	return b.Bytes(), nil
 }
 
@@ -89,7 +98,15 @@ func ParseHello(payload []byte) (*Hello, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Hello{UserHash: h, ClientID: id, Port: port, Tags: tags}, nil
+	out := &Hello{UserHash: h, ClientID: id, Port: port, Tags: tags}
+	if r.Len() >= 6 {
+		ip := make(net.IP, 4)
+		if _, err := io.ReadFull(r, ip); err == nil {
+			out.ServerIP = ip
+			out.ServerPort, _ = readU16(r)
+		}
+	}
+	return out, nil
 }
 
 // HelloAnswer is OP_HELLOANSWER.
@@ -163,7 +180,6 @@ type FileAnswer struct {
 func (f FileAnswer) Marshal() ([]byte, error) {
 	var b bytes.Buffer
 	b.Write(f.Hash[:])
-	writeU32(&b, f.Size)
 	if err := writeString16(&b, f.Name); err != nil {
 		return nil, err
 	}
@@ -176,15 +192,11 @@ func ParseFileAnswer(payload []byte) (*FileAnswer, error) {
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return nil, ErrShort
 	}
-	size, err := readU32(r)
-	if err != nil {
-		return nil, err
-	}
 	name, err := readString16(r)
 	if err != nil {
 		return nil, err
 	}
-	return &FileAnswer{Hash: h, Size: size, Name: name}, nil
+	return &FileAnswer{Hash: h, Name: name}, nil
 }
 
 // FileStatus is OP_FILESTATUS. Parts == 0 means the whole file is available.
@@ -275,7 +287,8 @@ func (r RequestParts) Marshal() []byte {
 		writeU32(&b, v)
 	}
 	for _, v := range r.Ends {
-		writeU32(&b, v)
+		// Wire format uses an exclusive end offset.
+		writeU32(&b, v+1)
 	}
 	return b.Bytes()
 }
@@ -299,7 +312,9 @@ func ParseRequestParts(payload []byte) (*RequestParts, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Ends[i] = v
+		if v > 0 {
+			out.Ends[i] = v - 1
+		}
 	}
 	return out, nil
 }
@@ -316,7 +331,9 @@ func (s SendingPart) Marshal() ([]byte, error) {
 	var b bytes.Buffer
 	b.Write(s.Hash[:])
 	writeU32(&b, s.Start)
-	writeU32(&b, s.End)
+	// On the wire the end offset is exclusive: a block 0..10239 is sent with
+	// end=10240, the way eMule and aMule write it.
+	writeU32(&b, s.End+1)
 	b.Write(s.Data)
 	return b.Bytes(), nil
 }
@@ -331,11 +348,14 @@ func ParseSendingPart(payload []byte) (*SendingPart, error) {
 	if err != nil {
 		return nil, err
 	}
-	end, err := readU32(r)
+	endExclusive, err := readU32(r)
 	if err != nil {
 		return nil, err
 	}
-	n := int(end) - int(start) + 1
+	if endExclusive <= start {
+		return nil, ErrShort
+	}
+	n := int(endExclusive) - int(start)
 	if n < 0 || n > r.Len() {
 		return nil, ErrShort
 	}
@@ -343,7 +363,7 @@ func ParseSendingPart(payload []byte) (*SendingPart, error) {
 	if _, err := io.ReadFull(r, data); err != nil {
 		return nil, ErrShort
 	}
-	return &SendingPart{Hash: h, Start: start, End: end, Data: data}, nil
+	return &SendingPart{Hash: h, Start: start, End: endExclusive - 1, Data: data}, nil
 }
 
 // QueueRanking is OP_QUEUERANKING (eMule protocol).

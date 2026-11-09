@@ -3,11 +3,11 @@
 Cliente P2P compatible con las redes **eD2k** y **Kad** de eMule, escrito en Go
 y multiplataforma (macOS, Linux y Windows).
 
-> Estado: **M1b en curso**. Hay daemon + API HTTP + web UI, fake server y fake
-> peer, login eD2k real (HighID y LowID), búsqueda, fuentes con reintento,
-> descarga por partes con verificación MD4, subida de archivos completos,
-> callbacks LowID y transferencia MuleZ ↔ MuleZ por LAN. Falta persistencia,
-> resume entre reinicios y Kad.
+> Estado: **M1b avanzado**. Hay daemon + API HTTP + web UI, login eD2k real
+> (HighID y LowID), búsqueda TCP y UDP global, fuentes con reintento y varias
+> conexiones simultáneas, descarga por partes con verificación MD4, subida,
+> callbacks LowID, persistencia/resume, cola con reask UDP e interop parcial con
+> aMule. Kad queda para más adelante.
 
 ## Arranque rápido (local)
 
@@ -29,6 +29,18 @@ open http://127.0.0.1:8080/
 En la web puedes conectar, buscar el archivo de prueba y descargarlo. El
 archivo aparece en `./data/downloads/`.
 
+## Persistencia y resume
+
+`mulezd` guarda `state.json` en el directorio `-data`:
+
+- user hash estable (evita baneos por cambio de identidad),
+- descargas y partes completadas,
+- fuentes conocidas,
+- servidores.
+
+Al arrancar restaura las descargas, verifica qué partes están completas y
+continúa las que falten. Los archivos completos se sirven a otros peers.
+
 ## Pruebas reales en `server`
 
 La máquina de pruebas es **192.0.2.10** y el router redirige TCP
@@ -45,6 +57,18 @@ La máquina de pruebas es **192.0.2.10** y el router redirige TCP
 
 > Solo hay TCP redirigido. eD2k TCP/HighID funciona; para reasks UDP, búsqueda
 > global de fuentes y Kad hay que abrir también UDP 12000–12010.
+
+## Persistencia y resume
+
+`mulezd` guarda `state.json` en el directorio `-data`:
+
+- user hash estable (evita baneos por cambio de identidad),
+- descargas y partes completadas,
+- fuentes conocidas,
+- servidores.
+
+Al arrancar restaura las descargas, verifica qué partes están completas y
+continúa las que falten. Los archivos completos se sirven a otros peers.
 
 ## Pruebas reales
 
@@ -82,6 +106,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, criterios de aceptación y
   riesgos.
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — puertos y pruebas reales.
+- [`docs/INTEROP.md`](docs/INTEROP.md) — interop con aMule/eMule y diferencias
+  de protocolo descubiertas.
 
 ## Estructura
 
@@ -94,7 +120,8 @@ internal/hash/         MD4, partes, hash compuesto
 internal/link/         parser ed2k://
 internal/ed2k/         paquetes de servidor y peer
 internal/fakeserver/   servidor y peer falsos
-internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks
+internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks, UDP
+internal/store/        persistencia atómica del estado
 internal/api/          HTTP API + web embebida
 ```
 

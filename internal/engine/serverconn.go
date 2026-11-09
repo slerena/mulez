@@ -142,18 +142,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		}
 		results := make([]SearchResult, 0, len(v.Results))
 		for _, r := range v.Results {
-			size := tagUint(r.Tags, ed2k.TagFileSize)
-			if hi := tagUint(r.Tags, ed2k.TagFileSizeHi); hi != 0 {
-				size |= hi << 32
-			}
-			results = append(results, SearchResult{
-				Hash:     r.Hash.String(),
-				Name:     tagString(r.Tags, ed2k.TagFileName),
-				Size:     size,
-				Type:     tagString(r.Tags, ed2k.TagFileType),
-				ClientID: r.ClientID,
-				Port:     r.Port,
-			})
+			results = append(results, searchResultFromED2K(r))
 		}
 		s.e.onSearchResults(results)
 		return nil
@@ -217,6 +206,29 @@ func tagString(tags []wire.Tag, id byte) string {
 		}
 	}
 	return ""
+}
+
+func searchResultFromED2K(r ed2k.SearchResult) SearchResult {
+	size := tagUint(r.Tags, ed2k.TagFileSize)
+	if hi := tagUint(r.Tags, ed2k.TagFileSizeHi); hi != 0 {
+		size |= hi << 32
+	}
+	return SearchResult{
+		Hash:     r.Hash.String(),
+		Name:     tagString(r.Tags, ed2k.TagFileName),
+		Size:     size,
+		Type:     tagString(r.Tags, ed2k.TagFileType),
+		ClientID: r.ClientID,
+		Port:     r.Port,
+	}
+}
+
+func peerUDPPort(tags []wire.Tag) uint16 {
+	return uint16(tagUint(tags, ed2k.TagClientUDPPorts) & 0xFFFF)
+}
+
+func peerUDPVersion(tags []wire.Tag) uint8 {
+	return uint8((tagUint(tags, ed2k.TagClientMisc1) >> 24) & 0x0F)
 }
 
 func tagUint(tags []wire.Tag, id byte) uint64 {

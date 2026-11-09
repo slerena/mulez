@@ -30,11 +30,13 @@ func New(e *engine.Engine, log *slog.Logger) http.Handler {
 	a := &API{e: e, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", a.status)
+	mux.HandleFunc("GET /api/servers", a.servers)
 	mux.HandleFunc("POST /api/connect", a.connect)
 	mux.HandleFunc("POST /api/disconnect", a.disconnect)
 	mux.HandleFunc("POST /api/search", a.search)
 	mux.HandleFunc("GET /api/results", a.results)
 	mux.HandleFunc("GET /api/downloads", a.downloads)
+	mux.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
 	mux.HandleFunc("POST /api/downloads", a.addDownload)
 	mux.HandleFunc("GET /api/events", a.events)
 
@@ -44,6 +46,10 @@ func New(e *engine.Engine, log *slog.Logger) http.Handler {
 	}
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	return mux
+}
+
+func (a *API) servers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.e.Servers())
 }
 
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +148,19 @@ func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, d)
+}
+
+func (a *API) removeDownload(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	if err := a.e.RemoveDownload(h, true); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {

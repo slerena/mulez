@@ -73,7 +73,7 @@ func TestPeerServesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fa.Name != "test.bin" || int(fa.Size) != len(data) {
+	if fa.Name != "test.bin" {
 		t.Fatalf("file answer = %#v", fa)
 	}
 

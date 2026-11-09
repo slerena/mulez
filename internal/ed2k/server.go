@@ -49,6 +49,9 @@ const (
 	OpGlobSearchReq   byte = 0x98
 	OpGlobSearchReq2  byte = 0x92
 	OpGlobSearchReq3  byte = 0x90
+	OpGlobSearchRes   byte = 0x99
+	OpGlobGetSources  byte = 0x9A
+	OpGlobGetSources2 byte = 0x94
 	OpGlobFoundSource byte = 0x9B
 
 	// Server tags.
@@ -343,32 +346,58 @@ func ParseSearchResponse(payload []byte) (*SearchResponse, error) {
 	}
 	out := &SearchResponse{Results: make([]SearchResult, 0, count)}
 	for i := uint32(0); i < count; i++ {
-		var h hash.Hash
-		if _, err := io.ReadFull(r, h[:]); err != nil {
-			return nil, ErrShort
-		}
-		id, err := readU32(r)
+		result, err := readSearchResult(r)
 		if err != nil {
 			return nil, err
 		}
-		port, err := readU16(r)
-		if err != nil {
-			return nil, err
-		}
-		tagCount, err := readU32(r)
-		if err != nil {
-			return nil, err
-		}
-		if tagCount > 256 {
-			return nil, fmt.Errorf("%w: tag count %d", ErrRange, tagCount)
-		}
-		tags, err := wire.ReadTags(r, int(tagCount))
-		if err != nil {
-			return nil, err
-		}
-		out.Results = append(out.Results, SearchResult{Hash: h, ClientID: id, Port: port, Tags: tags})
+		out.Results = append(out.Results, *result)
 	}
 	return out, nil
+}
+
+// ParseSearchResultOne decodes a single result, as used by UDP OP_GLOBSEARCHRES.
+func (r SearchResult) MarshalOne() ([]byte, error) {
+	var b bytes.Buffer
+	b.Write(r.Hash[:])
+	writeU32(&b, r.ClientID)
+	writeU16(&b, r.Port)
+	tags, err := wire.WriteTags(r.Tags, false)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(tags)
+	return b.Bytes(), nil
+}
+
+func ParseSearchResultOne(payload []byte) (*SearchResult, error) {
+	return readSearchResult(bytes.NewReader(payload))
+}
+
+func readSearchResult(r *bytes.Reader) (*SearchResult, error) {
+	var h hash.Hash
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return nil, ErrShort
+	}
+	id, err := readU32(r)
+	if err != nil {
+		return nil, err
+	}
+	port, err := readU16(r)
+	if err != nil {
+		return nil, err
+	}
+	tagCount, err := readU32(r)
+	if err != nil {
+		return nil, err
+	}
+	if tagCount > 256 {
+		return nil, fmt.Errorf("%w: tag count %d", ErrRange, tagCount)
+	}
+	tags, err := wire.ReadTags(r, int(tagCount))
+	if err != nil {
+		return nil, err
+	}
+	return &SearchResult{Hash: h, ClientID: id, Port: port, Tags: tags}, nil
 }
 
 // Source is one peer in OP_FOUNDSOURCES.
