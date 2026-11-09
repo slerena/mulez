@@ -60,7 +60,7 @@
     <div class="sidebar-foot">
       <div class="net-row"><span class="net-name"><span class="dot green"></span> eD2k</span><span id="ed2k-state">—</span></div>
       <div class="net-row"><span class="net-name"><span class="dot" id="kad-dot"></span> Kad</span><span id="kad-state">no disponible</span></div>
-      <div class="version">v0.1.0 · motor MuleZ</div>
+      <div class="version" id="app-version">vdev · motor MuleZ</div>
     </div>
   </aside>
 
@@ -259,6 +259,9 @@
 
       <!-- SERVIDORES -->
       <section class="screen" data-screen="servers">
+        <div class="page-tabs server-tabs"><button class="page-tab active" data-server-tab="ed2k">eD2k</button><button class="page-tab" data-server-tab="kad">Kad</button></div>
+        <div class="server-tab-view active" data-server-view="ed2k">
+
         <div class="panel">
           <div class="panel-head"><h2>Servidor conectado</h2><span class="status" id="server-status"><span class="dot"></span>Sin conexión</span></div>
           <div class="panel-body">
@@ -297,6 +300,25 @@
               <button class="btn primary" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button>
             </form>
           </div>
+        </div>
+
+        </div>
+        <div class="server-tab-view" data-server-view="kad">
+          <div class="panel kad-hero">
+            <div class="kad-hero-main"><div class="eyebrow">Red Kad · DHT</div><h2 id="kad-page-title">Kad no iniciado</h2><p id="kad-page-sub">Kad no está disponible.</p><div class="chips"><span class="chip" id="kad-page-status"><span class="dot"></span>—</span><span class="chip"><strong id="kad-page-contacts">0</strong> contactos</span><span class="chip">UDP <strong id="kad-page-udp">—</strong></span><span class="chip" id="kad-page-bootstrap">sin bootstrap</span></div></div><div class="kad-hero-actions"><button class="btn small ghost" id="kad-bootstrap">Forzar bootstrap</button><button class="btn small ghost" id="kad-reload">Actualizar nodes.dat</button></div>
+          </div>
+          <div class="grid kpis section-gap">
+            <div class="panel kpi"><div class="top"><span>Contactos</span></div><div class="value" id="kad-kpi-contacts">0</div><div class="note" id="kad-kpi-contacts-note">0 verificados</div></div>
+            <div class="panel kpi"><div class="top"><span>Búsquedas activas</span></div><div class="value" id="kad-kpi-searches">0</div><div class="note">DHT</div></div>
+            <div class="panel kpi"><div class="top"><span>Consultas / respuestas</span></div><div class="value" id="kad-kpi-io">0 / 0</div><div class="note">esta sesión</div></div>
+            <div class="panel kpi"><div class="top"><span>Resultados Kad</span></div><div class="value" id="kad-kpi-results">0</div><div class="note">recibidos</div></div>
+          </div>
+          <div class="grid cols-2 section-gap">
+            <div class="panel"><div class="panel-head"><h2>Salud de la conexión</h2><span class="hint">ahora</span></div><div class="panel-body"><div class="net-row"><span>Bootstrap</span><span id="kad-health-bootstrap" class="status"><span class="dot"></span>—</span></div><div class="net-row"><span>Contactos verificados</span><span id="kad-health-verified">—</span></div><div class="net-row"><span>Contactos pendientes</span><span id="kad-health-pending">—</span></div><div class="net-row"><span>Nodo</span><span class="mono" id="kad-health-id">—</span></div><div class="net-row"><span>Último error</span><span id="kad-health-error">—</span></div><div class="bar" style="margin-top:12px"><span id="kad-health-bar" style="width:0%"></span></div><div class="hint" style="margin-top:5px">Ocupación de la tabla de rutas</div></div></div>
+            <div class="panel"><div class="panel-head"><h2>Tabla de rutas · buckets</h2><span class="hint">contactos por bucket</span></div><div class="panel-body"><div class="bucket-map" id="kad-buckets"></div><div class="hint" style="margin-top:9px">Los buckets cercanos concentran más contactos; los lejanos suelen estar vacíos.</div></div></div>
+          </div>
+          <div class="panel section-gap"><div class="panel-head"><h2>Diagnóstico de búsqueda Kad</h2><span class="status" id="kad-search-status"><span class="dot"></span>—</span></div><div class="panel-body"><div class="kad-diag"><div><div class="net-row"><span>Última consulta</span><span id="kad-last-query">—</span></div><div class="net-row"><span>Iniciada</span><span id="kad-last-at">—</span></div><div class="net-row"><span>Consultas enviadas</span><span id="kad-diag-requests">0</span></div><div class="net-row"><span>Respuestas recibidas</span><span id="kad-diag-responses">0</span></div><div class="net-row"><span>Resultados</span><span id="kad-diag-results">0</span></div></div><div class="kad-diag-actions"><input class="input-small" id="kad-test-query" placeholder="keyword para Kad…"><button class="btn small ghost" id="kad-test-search">Probar búsqueda Kad</button><button class="btn small ghost" id="kad-reload-2">Recargar nodes.dat</button></div></div></div></div>
+          <div class="panel section-gap"><div class="panel-head"><h2>Contactos Kad</h2><div class="toolbar-right"><input id="kad-node-filter" class="input-small" placeholder="filtrar nodo / IP…"><span class="hint" id="kad-nodes-count">0</span></div></div><div class="table-wrap"><table><thead><tr><th>Nodo</th><th>Dirección</th><th class="num">Versión</th><th class="num">Bucket</th><th>Estado</th><th class="num">Visto</th></tr></thead><tbody id="kad-nodes-body"><tr class="empty"><td colspan="6">Kad no iniciado.</td></tr></tbody></table></div></div>
         </div>
       </section>
 

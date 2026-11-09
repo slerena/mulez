@@ -18,6 +18,7 @@ import (
 	"mulez/internal/geo"
 	"mulez/internal/hash"
 	"mulez/internal/store"
+	"mulez/internal/version"
 )
 
 // Config is the daemon configuration needed by the engine.
@@ -55,6 +56,7 @@ type Status struct {
 	Version     string    `json:"version,omitempty"`
 	CountryCode string    `json:"country_code,omitempty"`
 	Kad         KadStatus `json:"kad"`
+	AppVersion  string    `json:"app_version"`
 	Updated     time.Time `json:"updated"`
 }
 
@@ -389,6 +391,7 @@ func (e *Engine) Status() Status {
 	e.mu.RUnlock()
 	st.CountryCode = e.countryCode(st.ServerAddr)
 	st.Kad = e.KadStatus()
+	st.AppVersion = version.Version
 	return st
 }
 

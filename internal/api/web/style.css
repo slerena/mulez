@@ -680,3 +680,31 @@
   .event-kind { display: none; }
   .event-search { min-width: 100%; }
 }
+
+/* Servers / Kad tabs */
+.page-tabs { display:flex; gap:4px; margin-bottom:13px; border-bottom:1px solid var(--border); }
+.page-tab { border:0; background:transparent; color:var(--muted); padding:9px 13px; font-size:11px; font-weight:650; border-bottom:2px solid transparent; cursor:pointer; }
+.page-tab.active { color:var(--text); border-bottom-color:var(--accent); }
+.server-tab-view { display:none; }
+.server-tab-view.active { display:block; }
+.kad-hero { padding:17px 18px; display:flex; justify-content:space-between; gap:16px; align-items:flex-start; background:radial-gradient(650px 220px at 85% -30%, rgba(109,140,255,.16), transparent 60%), var(--panel); }
+.kad-hero h2 { margin:0 0 4px; font-size:21px; letter-spacing:-.03em; }
+.kad-hero p { margin:0; color:var(--muted); font-size:11px; }
+.kad-hero .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:11px; }
+.kad-hero-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.bucket-map { display:grid; grid-template-columns:repeat(32,1fr); gap:2px; padding:8px; background:var(--field); border:1px solid var(--border); border-radius:8px; }
+.bucket { height:24px; border-radius:2px; background:#252b36; position:relative; }
+.bucket.l1 { background:var(--accent-soft); }
+.bucket.l2 { background:var(--accent); }
+.bucket:hover::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 5px); left:50%; transform:translateX(-50%); background:var(--panel-3); border:1px solid var(--border); border-radius:4px; padding:3px 5px; font-size:8px; white-space:nowrap; z-index:8; }
+.kad-diag { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
+.kad-diag > div:first-child { flex:1; min-width:0; }
+.kad-diag-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.input-small { height:29px; border:1px solid var(--border); border-radius:7px; background:var(--field); color:var(--text); font-size:10px; padding:0 8px; outline:0; min-width:190px; }
+.net-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--border); font-size:10.5px; }
+.net-row:last-child { border-bottom:0; }
+@media (max-width:760px) {
+  .kad-hero, .kad-diag { flex-direction:column; }
+  .kad-hero-actions { justify-content:flex-start; }
+  .bucket-map { grid-template-columns:repeat(16,1fr); }
+}

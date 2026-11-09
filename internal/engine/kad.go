@@ -52,14 +52,22 @@ const (
 
 // KadStatus is the public state of the Kad node.
 type KadStatus struct {
-	Enabled      bool   `json:"enabled"`
-	Running      bool   `json:"running"`
-	Bootstrapped bool   `json:"bootstrapped"`
-	Contacts     int    `json:"contacts"`
-	NodeID       string `json:"node_id,omitempty"`
-	UDPPort      uint16 `json:"udp_port"`
-	LastError    string `json:"last_error,omitempty"`
-	Searches     int    `json:"searches"`
+	Enabled         bool      `json:"enabled"`
+	Running         bool      `json:"running"`
+	Bootstrapped    bool      `json:"bootstrapped"`
+	Contacts        int       `json:"contacts"`
+	NodeID          string    `json:"node_id,omitempty"`
+	UDPPort         uint16    `json:"udp_port"`
+	LastError       string    `json:"last_error,omitempty"`
+	Searches        int       `json:"searches"`
+	Verified        int       `json:"verified"`
+	Pending         int       `json:"pending"`
+	Buckets         []int     `json:"buckets"`
+	Requests        uint64    `json:"requests"`
+	Responses       uint64    `json:"responses"`
+	Results         uint64    `json:"results"`
+	LastSearchQuery string    `json:"last_search_query,omitempty"`
+	LastSearchAt    time.Time `json:"last_search_at,omitempty"`
 }
 
 type kadSearchKind int
@@ -83,6 +91,7 @@ type kadContact struct {
 	TCPPort  uint16
 	Version  uint8
 	LastSeen time.Time
+	Verified bool
 }
 
 type kadNode struct {
@@ -93,13 +102,18 @@ type kadNode struct {
 	nodesPath string
 	stop      chan struct{}
 
-	mu           sync.RWMutex
-	contacts     map[string]kadContact
-	bootstrapped bool
-	lastErr      string
-	searches     map[hash.Hash]kadSearch
-	seed         []store.KadContactState
-	published    map[hash.Hash]time.Time
+	mu              sync.RWMutex
+	contacts        map[string]kadContact
+	bootstrapped    bool
+	lastErr         string
+	searches        map[hash.Hash]kadSearch
+	seed            []store.KadContactState
+	published       map[hash.Hash]time.Time
+	requests        uint64
+	responses       uint64
+	results         uint64
+	lastSearchQuery string
+	lastSearchAt    time.Time
 }
 
 func (e *Engine) startKad() {
@@ -161,15 +175,31 @@ func (e *Engine) KadStatus() KadStatus {
 func (k *kadNode) status() KadStatus {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
+	buckets := make([]int, 32)
+	verified := 0
+	for _, c := range k.contacts {
+		buckets[kadBucket(c.ID, k.id)]++
+		if c.Verified {
+			verified++
+		}
+	}
 	return KadStatus{
-		Enabled:      true,
-		Running:      true,
-		Bootstrapped: k.bootstrapped,
-		Contacts:     len(k.contacts),
-		NodeID:       k.id.String(),
-		UDPPort:      k.udpPort,
-		LastError:    k.lastErr,
-		Searches:     len(k.searches),
+		Enabled:         true,
+		Running:         true,
+		Bootstrapped:    k.bootstrapped,
+		Contacts:        len(k.contacts),
+		NodeID:          k.id.String(),
+		UDPPort:         k.udpPort,
+		LastError:       k.lastErr,
+		Searches:        len(k.searches),
+		Verified:        verified,
+		Pending:         len(k.contacts) - verified,
+		Buckets:         buckets,
+		Requests:        k.requests,
+		Responses:       k.responses,
+		Results:         k.results,
+		LastSearchQuery: k.lastSearchQuery,
+		LastSearchAt:    k.lastSearchAt,
 	}
 }
 
@@ -329,6 +359,9 @@ func (k *kadNode) addContact(c kadContact) {
 	c.LastSeen = time.Now()
 	key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
 	k.mu.Lock()
+	if old, ok := k.contacts[key]; ok {
+		c.Verified = c.Verified || old.Verified
+	}
 	k.contacts[key] = c
 	if len(k.contacts) > 400 {
 		// Keep the map bounded; drop the oldest entries.
@@ -373,6 +406,18 @@ func kadDistanceLess(a, b, target hash.Hash) bool {
 		}
 	}
 	return false
+}
+
+func kadBucket(id, self hash.Hash) int {
+	for i := 0; i < 16; i++ {
+		d := id[i] ^ self[i]
+		for bit := 0; bit < 8; bit++ {
+			if d&(1<<uint(7-bit)) != 0 {
+				return (i*8 + bit) / 4
+			}
+		}
+	}
+	return 31
 }
 
 func (k *kadNode) bootstrap() {
@@ -454,7 +499,7 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 }
 
 func (k *kadNode) parseHello(payload []byte, ip net.IP, port int) kadContact {
-	c := kadContact{IP: ip, UDPPort: uint16(port), Version: kadVersion, LastSeen: time.Now()}
+	c := kadContact{IP: ip, UDPPort: uint16(port), Version: kadVersion, LastSeen: time.Now(), Verified: true}
 	if len(payload) >= 16 {
 		copy(c.ID[:], payload[:16])
 	}
@@ -497,6 +542,7 @@ func (k *kadNode) handleBootstrapRes(payload []byte, ip net.IP, port int) {
 	off := 21
 	for i := 0; i < count && off+25 <= len(payload); i++ {
 		if c, ok := contactFromBytes(payload[off : off+25]); ok {
+			c.Verified = true // bootstrap contacts are treated as verified like eMule does
 			k.addContact(c)
 			k.send(c, kadHelloReq, k.helloPayload())
 			if off == 21 {
@@ -550,6 +596,7 @@ func (k *kadNode) handleRes(payload []byte, ip net.IP, port int) {
 	off := 17
 	for i := 0; i < count && off+25 <= len(payload); i++ {
 		if c, ok := contactFromBytes(payload[off : off+25]); ok {
+			c.Verified = true // bootstrap contacts are treated as verified like eMule does
 			k.addContact(c)
 		}
 		off += 25
@@ -572,6 +619,10 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 		return
 	}
 	count := int(binary.LittleEndian.Uint16(payload[32:34]))
+	k.mu.Lock()
+	k.responses++
+	k.results += uint64(count)
+	k.mu.Unlock()
 	k.e.log.Debug("Kad search response", "hash", target.String(), "results", count, "kind", search.kind)
 	r := bytes.NewReader(payload[34:])
 	var sources []ed2k.Source
@@ -676,6 +727,8 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 		return
 	}
 	k.searches[target] = kadSearch{kind: kind, query: query, size: size, started: time.Now()}
+	k.lastSearchQuery = query
+	k.lastSearchAt = time.Now()
 	k.mu.Unlock()
 
 	k.e.log.Info("Kad search started", "target", target.String(), "query", query, "kind", kind)
@@ -686,6 +739,9 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 				return
 			}
 			for _, c := range contacts {
+				k.mu.Lock()
+				k.requests++
+				k.mu.Unlock()
 				var payload bytes.Buffer
 				payload.WriteByte(0x0B)
 				payload.Write(target[:])
@@ -696,6 +752,9 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 		}
 		contacts := k.closest(target, 64)
 		for _, c := range contacts {
+			k.mu.Lock()
+			k.requests++
+			k.mu.Unlock()
 			var payload bytes.Buffer
 			payload.Write(target[:])
 			var tmp [2]byte
@@ -807,6 +866,70 @@ func (k *kadNode) snapshotContacts() []store.KadContactState {
 		})
 	}
 	return out
+}
+
+// KadNodeSnapshot is one entry exposed in the Servers/Kad view.
+type KadNodeSnapshot struct {
+	ID       string    `json:"id"`
+	IP       string    `json:"ip"`
+	UDPPort  uint16    `json:"udp_port"`
+	TCPPort  uint16    `json:"tcp_port"`
+	Version  uint8     `json:"version"`
+	Verified bool      `json:"verified"`
+	Bucket   int       `json:"bucket"`
+	LastSeen time.Time `json:"last_seen"`
+}
+
+func (k *kadNode) snapshots() []KadNodeSnapshot {
+	k.mu.RLock()
+	out := make([]KadNodeSnapshot, 0, len(k.contacts))
+	for _, c := range k.contacts {
+		out = append(out, KadNodeSnapshot{
+			ID: c.ID.String(), IP: c.IP.String(), UDPPort: c.UDPPort, TCPPort: c.TCPPort,
+			Version: c.Version, Verified: c.Verified, Bucket: kadBucket(c.ID, k.id), LastSeen: c.LastSeen,
+		})
+	}
+	k.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Bucket != out[j].Bucket {
+			return out[i].Bucket < out[j].Bucket
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (e *Engine) KadNodes() []KadNodeSnapshot {
+	e.mu.RLock()
+	k := e.kad
+	e.mu.RUnlock()
+	if k == nil {
+		return []KadNodeSnapshot{}
+	}
+	return k.snapshots()
+}
+
+func (e *Engine) BootstrapKad() {
+	e.mu.RLock()
+	k := e.kad
+	e.mu.RUnlock()
+	if k != nil {
+		k.bootstrap()
+	}
+}
+
+func (e *Engine) ReloadKadNodes() {
+	e.mu.RLock()
+	k := e.kad
+	e.mu.RUnlock()
+	if k != nil {
+		go func() {
+			if err := k.loadNodes(); err != nil {
+				k.setError(err)
+			}
+			k.bootstrap()
+		}()
+	}
 }
 
 func (k *kadNode) publishExisting() {

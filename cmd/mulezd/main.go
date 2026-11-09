@@ -28,6 +28,7 @@ import (
 	"mulez/internal/engine"
 	"mulez/internal/settings"
 	"mulez/internal/tlsutil"
+	"mulez/internal/version"
 )
 
 type eventLogWriter struct{ e *engine.Engine }
@@ -39,22 +40,27 @@ func (w eventLogWriter) Write(p []byte) (int, error) {
 
 func main() {
 	var (
-		listenAddr = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
-		apiAddr    = flag.String("api", "0.0.0.0:8080", "initial web UI listen address (only seeds a new settings.json)")
-		server     = flag.String("server", "", "initial eD2k server (only seeds a new settings.json)")
-		serverMet  = flag.String("server-met", "", "initial server.met (only seeds a new settings.json)")
-		udpPort    = flag.Uint("udp", 0, "initial UDP port (only seeds a new settings.json)")
-		name       = flag.String("name", "MuleZ", "initial client name (only seeds a new settings.json)")
-		dataDir    = flag.String("data", "./data", "data directory")
-		logLevel   = flag.String("log-level", "info", "log level: debug, info, warn, error")
-		forceID    = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
-		setPass    = flag.Bool("set-password", false, "set web credentials and exit")
-		passStdin  = flag.Bool("password-stdin", false, "read the new password from stdin (with -set-password)")
-		authUser   = flag.String("user", "", "username for -set-password (default: current/admin)")
-		tlsCert    = flag.String("tls-cert", "", "initial TLS certificate (only seeds a new settings.json)")
-		tlsKey     = flag.String("tls-key", "", "initial TLS private key (only seeds a new settings.json)")
+		listenAddr  = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
+		apiAddr     = flag.String("api", "0.0.0.0:8080", "initial web UI listen address (only seeds a new settings.json)")
+		server      = flag.String("server", "", "initial eD2k server (only seeds a new settings.json)")
+		serverMet   = flag.String("server-met", "", "initial server.met (only seeds a new settings.json)")
+		udpPort     = flag.Uint("udp", 0, "initial UDP port (only seeds a new settings.json)")
+		name        = flag.String("name", "MuleZ", "initial client name (only seeds a new settings.json)")
+		dataDir     = flag.String("data", "./data", "data directory")
+		logLevel    = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		forceID     = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
+		showVersion = flag.Bool("version", false, "print build version and exit")
+		setPass     = flag.Bool("set-password", false, "set web credentials and exit")
+		passStdin   = flag.Bool("password-stdin", false, "read the new password from stdin (with -set-password)")
+		authUser    = flag.String("user", "", "username for -set-password (default: current/admin)")
+		tlsCert     = flag.String("tls-cert", "", "initial TLS certificate (only seeds a new settings.json)")
+		tlsKey      = flag.String("tls-key", "", "initial TLS private key (only seeds a new settings.json)")
 	)
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Version)
+		return
+	}
 
 	log := newLogger(*logLevel)
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {

@@ -80,6 +80,9 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/events", a.events)
 	protected.HandleFunc("GET /api/events/history", a.eventHistory)
 	protected.HandleFunc("GET /api/shared", a.shared)
+	protected.HandleFunc("GET /api/kad/nodes", a.kadNodes)
+	protected.HandleFunc("POST /api/kad/bootstrap", a.kadBootstrap)
+	protected.HandleFunc("POST /api/kad/reload", a.kadReload)
 	protected.HandleFunc("POST /api/sharing", a.setSharing)
 	protected.HandleFunc("POST /api/shared/{hash}/pause", a.pauseSharedFile)
 	protected.HandleFunc("POST /api/shared/{hash}/resume", a.resumeSharedFile)
@@ -352,6 +355,20 @@ func parseEventTime(value string, end bool) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+func (a *API) kadNodes(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.e.KadNodes())
+}
+
+func (a *API) kadBootstrap(w http.ResponseWriter, r *http.Request) {
+	a.e.BootstrapKad()
+	writeJSON(w, http.StatusAccepted, a.e.KadStatus())
+}
+
+func (a *API) kadReload(w http.ResponseWriter, r *http.Request) {
+	a.e.ReloadKadNodes()
+	writeJSON(w, http.StatusAccepted, map[string]bool{"reloading": true})
 }
 
 func (a *API) shared(w http.ResponseWriter, r *http.Request) {

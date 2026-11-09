@@ -23,6 +23,7 @@ const state = {
   probes: {},
   probeTimers: {},
   sharing: null,
+  kadNodes: [],
   events: [],
   eventsTotal: 0,
   eventsPage: 1,
@@ -627,6 +628,7 @@ function renderStatus() {
   $("server-description").textContent = s.description || "Sin descripción.";
   $("server-message").textContent = s.message || "Sin mensaje de bienvenida.";
   $("disconnect-btn").disabled = !connected;
+  if ($("app-version")) $("app-version").textContent = `v${s.app_version || "dev"} · motor MuleZ`;
 
   const kad = s.kad || {};
   $("kad-state").textContent = kad.bootstrapped
@@ -800,6 +802,79 @@ async function toggleSharedFile(hash, paused) {
     state.sharing = await api(`/api/shared/${encodeURIComponent(hash)}/${paused ? "resume" : "pause"}`, { method: "POST" });
     renderShared();
     toast(paused ? "Archivo compartido de nuevo" : "Archivo pausado");
+  } catch (err) { toast(err.message); }
+}
+
+function renderKad() {
+  const kad = (state.status && state.status.kad) || {};
+  const ok = !!kad.bootstrapped;
+  $("kad-page-title").textContent = ok ? "Kad conectado" : (kad.running ? "Kad iniciando" : "Kad no iniciado");
+  $("kad-page-sub").textContent = kad.node_id ? `Nodo ${shortHash(kad.node_id)} · UDP ${kad.udp_port || "—"}${kad.last_error ? " · " + kad.last_error : ""}` : "Kad no está disponible.";
+  $("kad-page-status").className = `chip ${ok ? "green" : (kad.running ? "amber" : "")}`;
+  $("kad-page-status").innerHTML = `<span class="dot ${ok ? "green" : (kad.running ? "amber" : "")}"></span>${ok ? "Bootstrapped" : (kad.running ? "Iniciando" : "No iniciado")}`;
+  $("kad-page-contacts").textContent = formatInt(kad.contacts || 0);
+  $("kad-page-udp").textContent = kad.udp_port || "—";
+  $("kad-page-bootstrap").textContent = kad.bootstrapped ? "bootstrap OK" : "sin bootstrap";
+  $("kad-kpi-contacts").textContent = formatInt(kad.contacts || 0);
+  $("kad-kpi-contacts-note").textContent = `${formatInt(kad.verified || 0)} verificados · ${formatInt(kad.pending || 0)} pendientes`;
+  $("kad-kpi-searches").textContent = formatInt(kad.searches || 0);
+  $("kad-kpi-io").textContent = `${formatInt(kad.requests || 0)} / ${formatInt(kad.responses || 0)}`;
+  $("kad-kpi-results").textContent = formatInt(kad.results || 0);
+  $("kad-health-bootstrap").className = `status ${ok ? "ok" : (kad.running ? "warn" : "")}`;
+  $("kad-health-bootstrap").innerHTML = `<span class="dot"></span>${ok ? "OK" : (kad.running ? "Pendiente" : "No iniciado")}`;
+  $("kad-health-verified").textContent = `${formatInt(kad.verified || 0)} verificados`;
+  $("kad-health-pending").textContent = `${formatInt(kad.pending || 0)} pendientes`;
+  $("kad-health-id").textContent = kad.node_id ? shortHash(kad.node_id) : "—";
+  $("kad-health-error").textContent = kad.last_error || "—";
+  $("kad-health-bar").style.width = `${Math.min(100, ((kad.contacts || 0) / 400) * 100)}%`;
+  const buckets = kad.buckets || [];
+  $("kad-buckets").innerHTML = Array.from({ length: 32 }, (_, i) => {
+    const n = buckets[i] || 0;
+    return `<div class="bucket ${n >= 4 ? "l2" : n ? "l1" : ""}" data-tip="Bucket ${i} · ${n} contactos"></div>`;
+  }).join("");
+  const last = kad.last_search_at ? new Date(kad.last_search_at) : null;
+  $("kad-last-query").textContent = kad.last_search_query || "—";
+  $("kad-last-at").textContent = last && last.getFullYear() > 2000 ? last.toLocaleString("es-ES") : "—";
+  $("kad-diag-requests").textContent = formatInt(kad.requests || 0);
+  $("kad-diag-responses").textContent = formatInt(kad.responses || 0);
+  $("kad-diag-results").textContent = formatInt(kad.results || 0);
+  $("kad-search-status").className = `status ${kad.results ? "ok" : (kad.requests ? "warn" : "")}`;
+  $("kad-search-status").innerHTML = `<span class="dot"></span>${kad.results ? `${formatInt(kad.results)} resultados` : (kad.requests ? "0 resultados" : "sin búsquedas")}`;
+  $("kad-nodes-count").textContent = `${state.kadNodes.length} nodos`;
+  renderKadNodes();
+}
+
+function renderKadNodes() {
+  const body = $("kad-nodes-body");
+  if (!body) return;
+  const q = ($("kad-node-filter") && $("kad-node-filter").value || "").toLowerCase();
+  const nodes = (state.kadNodes || []).filter((n) => !q || `${n.id} ${n.ip} ${n.udp_port} ${n.bucket}`.toLowerCase().includes(q));
+  $("kad-nodes-count").textContent = `${nodes.length} / ${state.kadNodes.length} nodos`;
+  body.innerHTML = nodes.length ? nodes.slice(0, 500).map((n) => `
+    <tr><td><div class="file-name mono" title="${escapeHTML(n.id)}">${escapeHTML(shortHash(n.id))}</div></td><td class="mono">${escapeHTML(n.ip)}:${n.udp_port}</td><td class="num">${n.version}</td><td class="num">${n.bucket}</td><td><span class="status ${n.verified ? "ok" : "warn"}"><span class="dot"></span>${n.verified ? "Verificado" : "Pendiente"}</span></td><td class="num">${n.last_seen ? new Date(n.last_seen).toLocaleTimeString("es-ES") : "—"}</td></tr>`).join("") : `<tr class="empty"><td colspan="6">No hay nodos que coincidan.</td></tr>`;
+}
+
+async function refreshKadNodes() {
+  state.kadNodes = await api("/api/kad/nodes") || [];
+  renderKad();
+}
+
+async function kadAction(path, label) {
+  try {
+    await api(path, { method: "POST" });
+    toast(label);
+    await refreshStatus();
+    await refreshKadNodes();
+  } catch (err) { toast(err.message); }
+}
+
+async function testKadSearch() {
+  const q = ($("kad-test-query") && $("kad-test-query").value || "").trim();
+  if (!q) { toast("Escribe una keyword para Kad."); return; }
+  try {
+    await api("/api/search", { method: "POST", body: JSON.stringify({ query: q, network: "kad" }) });
+    toast(`Búsqueda Kad enviada: ${q}`);
+    setTimeout(() => refreshStatus(), 800);
   } catch (err) { toast(err.message); }
 }
 
@@ -1136,7 +1211,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents()]);
+  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents(), refreshKadNodes()]);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
 }
 
@@ -1172,6 +1247,7 @@ function startPolling() {
       await refreshResults();
       await refreshServers();
       await refreshShared();
+      await refreshKadNodes();
     } catch (_) {}
   }, 4000);
 }
@@ -1293,6 +1369,15 @@ $("event-modal-close").addEventListener("click", closeEventModal);
 $("event-modal-ok").addEventListener("click", closeEventModal);
 $("event-modal").addEventListener("click", (e) => { if (e.target === $("event-modal")) closeEventModal(); });
 $("event-modal-copy").addEventListener("click", () => { navigator.clipboard?.writeText($("event-modal-detail").textContent); });
+document.querySelectorAll("[data-server-tab]").forEach((btn) => btn.addEventListener("click", () => {
+  document.querySelectorAll("[data-server-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+  document.querySelectorAll("[data-server-view]").forEach((v) => v.classList.toggle("active", v.dataset.serverView === btn.dataset.serverTab));
+}));
+$("kad-bootstrap").addEventListener("click", () => kadAction("/api/kad/bootstrap", "Bootstrap Kad solicitado"));
+$("kad-reload").addEventListener("click", () => kadAction("/api/kad/reload", "Recargando nodes.dat…"));
+$("kad-reload-2").addEventListener("click", () => kadAction("/api/kad/reload", "Recargando nodes.dat…"));
+$("kad-test-search").addEventListener("click", testKadSearch);
+$("kad-node-filter").addEventListener("input", renderKadNodes);
 $("sharing-toggle").addEventListener("click", toggleSharing);
 $("shared-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-share-toggle]");
