@@ -21,14 +21,15 @@ type UploadSnapshot struct {
 
 // SharedFile is one completed file exposed to peers.
 type SharedFile struct {
-	Hash        string `json:"hash"`
-	Name        string `json:"name"`
-	Size        uint64 `json:"size"`
-	Path        string `json:"path,omitempty"`
-	Paused      bool   `json:"paused"`
-	Uploaded    uint64 `json:"uploaded"`
-	UploadSpeed uint64 `json:"upload_speed"`
-	UploadPeers int    `json:"upload_peers"`
+	Hash        string   `json:"hash"`
+	Name        string   `json:"name"`
+	Size        uint64   `json:"size"`
+	Path        string   `json:"path,omitempty"`
+	Paused      bool     `json:"paused"`
+	Uploaded    uint64   `json:"uploaded"`
+	UploadSpeed uint64   `json:"upload_speed"`
+	UploadPeers int      `json:"upload_peers"`
+	Peers       []string `json:"peers,omitempty"`
 }
 
 // SharingSnapshot is the public state of our upload side.
@@ -163,6 +164,7 @@ func (e *Engine) Sharing() SharingSnapshot {
 	uploads := make([]UploadSnapshot, 0, len(e.uploads))
 	speeds := make(map[hash.Hash]uint64)
 	peers := make(map[hash.Hash]int)
+	peerAddrs := make(map[hash.Hash][]string)
 	for _, u := range e.uploads {
 		if u.hash.IsZero() {
 			continue
@@ -173,6 +175,7 @@ func (e *Engine) Sharing() SharingSnapshot {
 		})
 		speeds[u.hash] += u.speed
 		peers[u.hash]++
+		peerAddrs[u.hash] = append(peerAddrs[u.hash], u.peer)
 	}
 	e.uploadMu.Unlock()
 	sort.Slice(uploads, func(i, j int) bool { return uploads[i].StartedAt.Before(uploads[j].StartedAt) })
@@ -187,7 +190,7 @@ func (e *Engine) Sharing() SharingSnapshot {
 		sf := SharedFile{
 			Hash: d.Hash.String(), Name: d.Name, Size: d.Size, Path: d.Path,
 			Paused: d.SharePaused || disabled, Uploaded: d.Uploaded,
-			UploadSpeed: speeds[d.Hash], UploadPeers: peers[d.Hash],
+			UploadSpeed: speeds[d.Hash], UploadPeers: peers[d.Hash], Peers: peerAddrs[d.Hash],
 		}
 		d.mu.RUnlock()
 		out.Files = append(out.Files, sf)
