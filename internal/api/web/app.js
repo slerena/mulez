@@ -601,7 +601,8 @@ function renderResults() {
   const page = results.slice(start, start + pageSize);
 
   const suffix = all.length !== (state.results || []).length ? ` de ${state.results.length}` : "";
-  $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix}`;
+  const byNet = (net) => all.filter((r) => (r.network || "eD2k") === net).length;
+  $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix} · eD2k ${byNet("eD2k")} · Kad ${byNet("Kad")}`;
   $("search-page-info").textContent = results.length ? `${start + 1}–${Math.min(start + pageSize, results.length)} de ${results.length}` : "0–0 de 0";
   $("search-prev").disabled = state.searchPage <= 1;
   $("search-next").disabled = state.searchPage >= pages;
@@ -1067,7 +1068,7 @@ function stopPolling() {
 function setView(view) {
   const titles = {
     overview: ["Resumen", "Estado de la conexión y actividad reciente"],
-    search: ["Buscar", "Busca archivos en el servidor y en la red global"],
+    search: ["Buscar", "Busca archivos en eD2k y en la red Kad"],
     downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
