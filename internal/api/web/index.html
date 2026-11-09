@@ -109,6 +109,27 @@
           </div>
         </div>
 
+        <div class="grid cols-2 network-grid section-gap">
+          <div class="panel net-card">
+            <div class="net-head"><h2>eD2k</h2><span class="status" id="ed2k-net-state"><span class="dot"></span>—</span></div>
+            <div class="net-sub" id="ed2k-net-sub">Sin conexión</div>
+            <div class="net-rows">
+              <div class="net-row"><span>Servidor</span><span id="ed2k-net-server">—</span></div>
+              <div class="net-row"><span>Client ID</span><span class="mono" id="ed2k-net-client">—</span></div>
+              <div class="net-row"><span>Ping</span><span id="ed2k-net-ping">—</span></div>
+            </div>
+          </div>
+          <div class="panel net-card kad-card">
+            <div class="net-head"><h2>Kad · DHT</h2><span class="status" id="kad-net-state"><span class="dot"></span>—</span></div>
+            <div class="net-sub" id="kad-net-sub">Kad no iniciado</div>
+            <div class="net-rows">
+              <div class="net-row"><span>Contactos</span><span id="kad-net-contacts">—</span></div>
+              <div class="net-row"><span>Nodo</span><span class="mono" id="kad-net-id">—</span></div>
+              <div class="net-row"><span>Búsquedas</span><span id="kad-net-searches">—</span></div>
+            </div>
+          </div>
+        </div>
+
         <div class="grid kpis section-gap">
           <div class="panel kpi"><div class="top"><span>Descargas activas</span><svg class="icon"><use href="#i-download"/></svg></div><div class="value" id="kpi-active">0</div><div class="note" id="kpi-active-note">0 completadas</div></div>
           <div class="panel kpi"><div class="top"><span>Fuentes conectadas</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="kpi-sources">0</div><div class="note">fuentes conocidas</div></div>
@@ -203,18 +224,32 @@
 
       <!-- COMPARTIDOS -->
       <section class="screen" data-screen="shared">
-        <div class="grid kpis">
-          <div class="panel kpi"><div class="top"><span>Archivos compartidos</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="shared-count">0</div><div class="note">archivos completos</div></div>
-          <div class="panel kpi"><div class="top"><span>Subido hoy</span><svg class="icon"><use href="#i-upload"/></svg></div><div class="value" id="shared-size">0 B</div><div class="note">verificados</div></div>
-          <div class="panel kpi"><div class="top"><span>Peers en cola</span><svg class="icon"><use href="#i-clock"/></svg></div><div class="value" id="shared-active">0</div><div class="note">peers activos</div></div>
-          <div class="panel kpi"><div class="top"><span>Verificados</span><svg class="icon"><use href="#i-check"/></svg></div><div class="value">100%</div><div class="note">hash MD4</div></div>
+        <div class="panel">
+          <div class="toolbar">
+            <div class="toolbar-left"><strong style="font-size:12px">Compartidos</strong><span class="status" id="sharing-state"><span class="dot"></span>—</span><span class="hint" id="sharing-summary">—</span></div>
+            <div class="toolbar-right"><button class="btn warn" id="sharing-toggle"><svg class="icon"><use href="#i-pause"/></svg><span>Pausar compartición</span></button></div>
+          </div>
+          <div class="panel-body">
+            <div class="grid kpis">
+              <div class="panel kpi"><div class="top"><span>Archivos compartidos</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="shared-count">0</div><div class="note">verificados</div></div>
+              <div class="panel kpi"><div class="top"><span>Subido</span><svg class="icon"><use href="#i-upload"/></svg></div><div class="value" id="shared-uploaded">0 B</div><div class="note">esta sesión</div></div>
+              <div class="panel kpi"><div class="top"><span>Velocidad de subida</span><svg class="icon"><use href="#i-activity"/></svg></div><div class="value" id="shared-speed">—</div><div class="note">ahora mismo</div></div>
+              <div class="panel kpi"><div class="top"><span>Peers activos</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="shared-peers">0</div><div class="note">slots de subida</div></div>
+            </div>
+          </div>
         </div>
+
         <div class="panel section-gap">
-          <div class="toolbar"><div class="toolbar-left"><strong style="font-size:12px">Carpetas compartidas</strong></div><div class="toolbar-right"><button class="btn secondary"><svg class="icon"><use href="#i-folder"/></svg>Añadir carpeta</button></div></div>
+          <div class="panel-head"><h2>Subidas en curso</h2><span class="hint">datos en tiempo real</span></div>
+          <div class="upload-list" id="shared-uploads"><div class="empty">No hay subidas activas.</div></div>
+        </div>
+
+        <div class="panel section-gap">
+          <div class="panel-head"><h2>Ficheros compartidos</h2><span class="hint" id="shared-hint">—</span></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th>Estado</th><th>Ruta</th><th></th></tr></thead>
-              <tbody id="shared-body"><tr class="empty"><td colspan="5">No hay archivos compartidos.</td></tr></tbody>
+              <thead><tr><th>Archivo</th><th class="num">Tamaño</th><th>Estado</th><th class="num">Subida</th><th class="num">Peers</th><th class="num">Enviado</th><th></th></tr></thead>
+              <tbody id="shared-body"><tr class="empty"><td colspan="7">No hay archivos completos para compartir.</td></tr></tbody>
             </table>
           </div>
         </div>

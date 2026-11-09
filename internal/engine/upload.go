@@ -1,0 +1,198 @@
+package engine
+
+import (
+	"errors"
+	"net"
+	"sort"
+	"time"
+
+	"mulez/internal/hash"
+)
+
+// UploadSnapshot is one active upload slot.
+type UploadSnapshot struct {
+	Peer      string    `json:"peer"`
+	Hash      string    `json:"hash"`
+	Name      string    `json:"name"`
+	Bytes     uint64    `json:"bytes"`
+	Speed     uint64    `json:"speed"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+// SharedFile is one completed file exposed to peers.
+type SharedFile struct {
+	Hash        string `json:"hash"`
+	Name        string `json:"name"`
+	Size        uint64 `json:"size"`
+	Path        string `json:"path,omitempty"`
+	Paused      bool   `json:"paused"`
+	Uploaded    uint64 `json:"uploaded"`
+	UploadSpeed uint64 `json:"upload_speed"`
+	UploadPeers int    `json:"upload_peers"`
+}
+
+// SharingSnapshot is the public state of our upload side.
+type SharingSnapshot struct {
+	Enabled     bool             `json:"enabled"`
+	Files       []SharedFile     `json:"files"`
+	Uploads     []UploadSnapshot `json:"uploads"`
+	Uploaded    uint64           `json:"uploaded"`
+	UploadSpeed uint64           `json:"upload_speed"`
+}
+
+type uploadSession struct {
+	conn      net.Conn
+	peer      string
+	hash      hash.Hash
+	name      string
+	started   time.Time
+	bytes     uint64
+	lastBytes uint64
+	lastAt    time.Time
+	speed     uint64
+}
+
+func (e *Engine) ensureUpload(c net.Conn) *uploadSession {
+	e.uploadMu.Lock()
+	defer e.uploadMu.Unlock()
+	if e.uploads == nil {
+		e.uploads = make(map[net.Conn]*uploadSession)
+	}
+	u := e.uploads[c]
+	if u == nil {
+		u = &uploadSession{conn: c, peer: c.RemoteAddr().String(), started: time.Now(), lastAt: time.Now()}
+		e.uploads[c] = u
+	}
+	return u
+}
+
+func (e *Engine) setUploadFile(c net.Conn, h hash.Hash, name string) {
+	e.uploadMu.Lock()
+	defer e.uploadMu.Unlock()
+	if u := e.uploads[c]; u != nil {
+		u.hash = h
+		u.name = name
+	}
+}
+
+func (e *Engine) addUploadBytes(c net.Conn, n int) {
+	e.uploadMu.Lock()
+	defer e.uploadMu.Unlock()
+	u := e.uploads[c]
+	if u == nil {
+		return
+	}
+	now := time.Now()
+	u.bytes += uint64(n)
+	if u.lastAt.IsZero() {
+		u.lastAt = now
+	}
+	if elapsed := now.Sub(u.lastAt); elapsed >= 100*time.Millisecond {
+		u.speed = uint64(float64(u.bytes-u.lastBytes) / elapsed.Seconds())
+		u.lastBytes = u.bytes
+		u.lastAt = now
+	}
+}
+
+func (e *Engine) removeUpload(c net.Conn) {
+	e.uploadMu.Lock()
+	delete(e.uploads, c)
+	e.uploadMu.Unlock()
+}
+
+// SetSharing enables or disables new uploads and drops active ones when paused.
+func (e *Engine) SetSharing(enabled bool) {
+	e.mu.Lock()
+	e.cfg.DisableSharing = !enabled
+	e.mu.Unlock()
+	if enabled {
+		return
+	}
+	e.uploadMu.Lock()
+	conns := make([]net.Conn, 0, len(e.uploads))
+	for c := range e.uploads {
+		conns = append(conns, c)
+	}
+	e.uploadMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// SetFileSharing pauses or resumes sharing one completed file.
+func (e *Engine) SetFileSharing(h hash.Hash, enabled bool) error {
+	d := e.findDownload(h)
+	if d == nil {
+		return errNotDownload
+	}
+	d.mu.Lock()
+	d.SharePaused = !enabled
+	d.mu.Unlock()
+	if !enabled {
+		e.uploadMu.Lock()
+		conns := make([]net.Conn, 0)
+		for c, u := range e.uploads {
+			if u.hash == h {
+				conns = append(conns, c)
+			}
+		}
+		e.uploadMu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}
+	return nil
+}
+
+var errNotDownload = errors.New("download not found")
+
+// Sharing returns the current shared files and active upload slots.
+func (e *Engine) Sharing() SharingSnapshot {
+	e.mu.RLock()
+	disabled := e.cfg.DisableSharing
+	order := append([]hash.Hash(nil), e.downloadOrder...)
+	ds := make([]*Download, 0, len(order))
+	for _, h := range order {
+		if d := e.downloads[h]; d != nil {
+			ds = append(ds, d)
+		}
+	}
+	e.mu.RUnlock()
+
+	e.uploadMu.Lock()
+	uploads := make([]UploadSnapshot, 0, len(e.uploads))
+	speeds := make(map[hash.Hash]uint64)
+	peers := make(map[hash.Hash]int)
+	for _, u := range e.uploads {
+		if u.hash.IsZero() {
+			continue
+		}
+		uploads = append(uploads, UploadSnapshot{
+			Peer: u.peer, Hash: u.hash.String(), Name: u.name,
+			Bytes: u.bytes, Speed: u.speed, StartedAt: u.started,
+		})
+		speeds[u.hash] += u.speed
+		peers[u.hash]++
+	}
+	e.uploadMu.Unlock()
+	sort.Slice(uploads, func(i, j int) bool { return uploads[i].StartedAt.Before(uploads[j].StartedAt) })
+
+	out := SharingSnapshot{Enabled: !disabled, Files: make([]SharedFile, 0), Uploads: uploads}
+	for _, d := range ds {
+		d.mu.RLock()
+		if d.State != DownloadComplete || d.Path == "" {
+			d.mu.RUnlock()
+			continue
+		}
+		sf := SharedFile{
+			Hash: d.Hash.String(), Name: d.Name, Size: d.Size, Path: d.Path,
+			Paused: d.SharePaused || disabled, Uploaded: d.Uploaded,
+			UploadSpeed: speeds[d.Hash], UploadPeers: peers[d.Hash],
+		}
+		d.mu.RUnlock()
+		out.Files = append(out.Files, sf)
+		out.Uploaded += sf.Uploaded
+		out.UploadSpeed += sf.UploadSpeed
+	}
+	return out
+}

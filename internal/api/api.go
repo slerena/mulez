@@ -76,6 +76,10 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
 	protected.HandleFunc("GET /api/events", a.events)
+	protected.HandleFunc("GET /api/shared", a.shared)
+	protected.HandleFunc("POST /api/sharing", a.setSharing)
+	protected.HandleFunc("POST /api/shared/{hash}/pause", a.pauseSharedFile)
+	protected.HandleFunc("POST /api/shared/{hash}/resume", a.resumeSharedFile)
 	protected.HandleFunc("GET /api/settings", a.getSettings)
 	protected.HandleFunc("PUT /api/settings", a.putSettings)
 
@@ -304,6 +308,53 @@ func (a *API) peerProbes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *API) shared(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.e.Sharing())
+}
+
+type sharingRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+func (a *API) setSharing(w http.ResponseWriter, r *http.Request) {
+	var req sharingRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	a.e.SetSharing(req.Enabled)
+	if a.settings != nil {
+		st := a.settings.Get()
+		st.ShareCompleted = req.Enabled
+		if err := a.settings.Set(st); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, a.e.Sharing())
+}
+
+func (a *API) pauseSharedFile(w http.ResponseWriter, r *http.Request) {
+	a.setSharedFile(w, r, false)
+}
+
+func (a *API) resumeSharedFile(w http.ResponseWriter, r *http.Request) {
+	a.setSharedFile(w, r, true)
+}
+
+func (a *API) setSharedFile(w http.ResponseWriter, r *http.Request, enabled bool) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	if err := a.e.SetFileSharing(h, enabled); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.e.Sharing())
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {

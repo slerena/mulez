@@ -90,6 +90,8 @@ type Engine struct {
 	callbacks     map[uint32]hash.Hash
 	pendingReasks map[string]hash.Hash
 	sourceScore   map[string]int
+	uploadMu      sync.Mutex
+	uploads       map[net.Conn]*uploadSession
 	listener      net.Listener
 	udpConn       *net.UDPConn
 	stateStore    *store.Store
@@ -205,17 +207,19 @@ func (e *Engine) persist() {
 	for _, d := range ds {
 		d.mu.RLock()
 		ds := store.DownloadState{
-			Hash:      d.Hash.String(),
-			Name:      d.Name,
-			Size:      d.Size,
-			Dir:       d.Dir,
-			State:     d.State,
-			Done:      d.Done,
-			Parts:     append([]bool(nil), d.Parts...),
-			Path:      d.Path,
-			Sources:   append([]string(nil), d.Sources...),
-			AddedAt:   d.AddedAt,
-			UpdatedAt: time.Now(),
+			Hash:        d.Hash.String(),
+			Name:        d.Name,
+			Size:        d.Size,
+			Dir:         d.Dir,
+			State:       d.State,
+			Done:        d.Done,
+			Parts:       append([]bool(nil), d.Parts...),
+			Path:        d.Path,
+			Sources:     append([]string(nil), d.Sources...),
+			SharePaused: d.SharePaused,
+			Uploaded:    d.Uploaded,
+			AddedAt:     d.AddedAt,
+			UpdatedAt:   time.Now(),
 		}
 		for _, h := range d.PartHashes {
 			ds.PartHashes = append(ds.PartHashes, h.String())
@@ -243,17 +247,19 @@ func (e *Engine) restoreState(st store.State) {
 			continue
 		}
 		d := &Download{
-			Hash:    h,
-			Name:    ds.Name,
-			Size:    ds.Size,
-			Dir:     ds.Dir,
-			State:   ds.State,
-			Done:    ds.Done,
-			Parts:   append([]bool(nil), ds.Parts...),
-			claims:  make([]bool, len(ds.Parts)),
-			Path:    ds.Path,
-			Sources: append([]string(nil), ds.Sources...),
-			AddedAt: ds.AddedAt,
+			Hash:        h,
+			Name:        ds.Name,
+			Size:        ds.Size,
+			Dir:         ds.Dir,
+			State:       ds.State,
+			Done:        ds.Done,
+			Parts:       append([]bool(nil), ds.Parts...),
+			claims:      make([]bool, len(ds.Parts)),
+			Path:        ds.Path,
+			Sources:     append([]string(nil), ds.Sources...),
+			SharePaused: ds.SharePaused,
+			Uploaded:    ds.Uploaded,
+			AddedAt:     ds.AddedAt,
 		}
 		for _, s := range ds.PartHashes {
 			if ph, err := hash.Parse(s); err == nil {

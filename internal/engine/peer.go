@@ -245,6 +245,8 @@ func (e *Engine) serverEndpoint() (net.IP, uint16) {
 
 // serveLoop handles a peer that wants to download one of our completed files.
 func (e *Engine) serveLoop(c net.Conn) {
+	e.ensureUpload(c)
+	defer e.removeUpload(c)
 	var current *Download
 	for {
 		p, err := readPacket(c)
@@ -268,6 +270,7 @@ func (e *Engine) serveLoop(c net.Conn) {
 				continue
 			}
 			current = d
+			e.setUploadFile(c, d.Hash, d.Name)
 			payload, err := ed2k.FileAnswer{Hash: d.Hash, Size: uint32(d.Size), Name: d.Name}.Marshal()
 			if err != nil {
 				return
@@ -287,6 +290,7 @@ func (e *Engine) serveLoop(c net.Conn) {
 				_ = sendPeer(c, wire.ProtocolED2K, ed2k.OpFileReqAnsNoFil, p.Payload[:16])
 				continue
 			}
+			e.setUploadFile(c, current.Hash, current.Name)
 			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpFileStatus, ed2k.FileStatus{Hash: h}.Marshal()); err != nil {
 				return
 			}
@@ -327,6 +331,7 @@ func (e *Engine) serveLoop(c net.Conn) {
 				_ = sendPeer(c, wire.ProtocolED2K, ed2k.OpFileReqAnsNoFil, p.Payload[:16])
 				continue
 			}
+			e.setUploadFile(c, current.Hash, current.Name)
 			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpAcceptUploadReq, nil); err != nil {
 				return
 			}
@@ -388,6 +393,10 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 		if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpSendingPart, payload); err != nil {
 			return err
 		}
+		e.addUploadBytes(c, n)
+		d.mu.Lock()
+		d.Uploaded += uint64(n)
+		d.mu.Unlock()
 	}
 	return nil
 }
@@ -407,7 +416,7 @@ func (e *Engine) findCompleted(h hash.Hash) *Download {
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.State != DownloadComplete || d.Path == "" {
+	if d.State != DownloadComplete || d.Path == "" || d.SharePaused {
 		return nil
 	}
 	return d

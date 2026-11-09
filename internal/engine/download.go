@@ -50,6 +50,8 @@ type DownloadSnapshot struct {
 	AddedAt     time.Time `json:"added_at,omitempty"`
 	PartMap     []int     `json:"parts_map,omitempty"`
 	SourceAddrs []string  `json:"source_addrs,omitempty"`
+	SharePaused bool      `json:"share_paused,omitempty"`
+	Uploaded    uint64    `json:"uploaded,omitempty"`
 }
 
 // Download is one file being downloaded.
@@ -70,6 +72,8 @@ type Download struct {
 	running        bool
 	Sources        []string
 	nextSource     int
+	SharePaused    bool
+	Uploaded       uint64
 	AddedAt        time.Time
 	PeerAddr       string
 	PeerUDPPort    uint16
@@ -182,6 +186,8 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 		AddedAt:     d.AddedAt,
 		PartMap:     partMap,
 		SourceAddrs: append([]string(nil), d.Sources...),
+		SharePaused: d.SharePaused,
+		Uploaded:    d.Uploaded,
 	}
 }
 

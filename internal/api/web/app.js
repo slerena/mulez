@@ -22,6 +22,7 @@ const state = {
   currentSpeeds: new Map(),
   probes: {},
   probeTimers: {},
+  sharing: null,
   _downloadStates: new Map(),
 };
 
@@ -261,7 +262,8 @@ function renderDownloadsNow() {
   $("kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
   const down = [...speeds.values()].reduce((n, v) => n + v, 0);
   $("speed-down").innerHTML = down ? `${formatBytes(down)}<span class="unit">/s</span>` : `—<span class="unit">MB/s</span>`;
-  $("speed-up").innerHTML = `—<span class="unit">KB/s</span>`;
+  const upSpeed = state.sharing ? state.sharing.upload_speed : 0;
+  $("speed-up").innerHTML = upSpeed ? `${formatBytes(upSpeed)}<span class="unit">/s</span>` : `—<span class="unit">KB/s</span>`;
 
   const overview = $("overview-downloads");
   if (overview) {
@@ -298,24 +300,6 @@ function renderDownloadsNow() {
     }
   }
 
-  const shared = $("shared-body");
-  $("shared-count").textContent = completed.length;
-  $("shared-size").textContent = formatBytes(completedBytes);
-  $("shared-active").textContent = all.reduce((n, d) => n + (d.active || 0), 0);
-  if (shared) {
-    shared.innerHTML = completed.length
-      ? completed.map((d) => `
-        <tr>
-          <td><div class="file-name">${escapeHTML(d.name)}</div><div class="mono">${escapeHTML(shortHash(d.hash))}</div></td>
-          <td class="num">${formatBytes(d.size)}</td>
-          <td><span class="status ok"><span class="dot"></span>Compartido</span></td>
-          <td class="mono" title="${escapeHTML(d.path || "")}">${escapeHTML(d.path || "—")}</td>
-          <td class="actions"><button class="btn small ghost" data-copy="${escapeHTML(d.hash)}">Copiar link</button></td>
-        </tr>`).join("")
-      : `<tr class="empty"><td colspan="5">No hay archivos completos para compartir.</td></tr>`;
-  }
-
-  attachCopyActions();
   renderDownloadDetail();
 }
 
@@ -638,6 +622,58 @@ function sortResults(key) {
   }
   state.searchPage = 1;
   renderResults();
+}
+
+function renderShared() {
+  const s = state.sharing;
+  if (!s) return;
+  const files = s.files || [];
+  const uploads = s.uploads || [];
+  const enabled = !!s.enabled;
+  const stateEl = $("sharing-state");
+  stateEl.className = `status ${enabled ? "ok" : "paused"}`;
+  stateEl.innerHTML = `<span class="dot"></span>${enabled ? "Compartiendo" : "Pausada"}`;
+  $("sharing-summary").textContent = `${files.length} archivos · ${uploads.length} subidas activas`;
+  const toggle = $("sharing-toggle");
+  toggle.classList.toggle("on", !enabled);
+  toggle.innerHTML = `<svg class="icon"><use href="#${enabled ? "i-pause" : "i-play"}"/></svg><span>${enabled ? "Pausar compartición" : "Reanudar compartición"}</span>`;
+  $("shared-count").textContent = files.length;
+  $("shared-uploaded").textContent = formatBytes(s.uploaded || 0);
+  $("shared-speed").textContent = s.upload_speed ? formatSpeed(s.upload_speed) : "—";
+  $("shared-peers").textContent = uploads.length;
+  $("shared-hint").textContent = `${files.length} archivo${files.length === 1 ? "" : "s"} · ${enabled ? "publicados" : "pausados"}`;
+
+  const uploadBox = $("shared-uploads");
+  uploadBox.innerHTML = uploads.length
+    ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${escapeHTML(u.name || u.hash)}</div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
+    : `<div class="empty">No hay subidas activas.</div>`;
+
+  const body = $("shared-body");
+  body.innerHTML = files.length
+    ? files.map((f) => `<tr class="${f.paused ? "shared-paused" : ""}"><td><div class="shared-name">${escapeHTML(f.name)}</div><div class="shared-sub mono">${escapeHTML(shortHash(f.hash))}</div></td><td class="num">${formatBytes(f.size)}</td><td><span class="status ${f.paused ? "paused" : ""}"><span class="dot"></span>${f.paused ? "Pausado" : "Compartido"}</span></td><td class="num" style="color:${f.upload_speed ? "var(--green)" : "var(--faint)"};font-weight:700">${f.upload_speed ? formatSpeed(f.upload_speed) : "—"}</td><td class="num">${f.upload_peers || 0}</td><td class="num">${formatBytes(f.uploaded || 0)}</td><td class="actions"><button class="btn small icon-only" data-share-toggle="${escapeHTML(f.hash)}" data-share-paused="${f.paused ? "1" : "0"}" title="${f.paused ? "Reanudar" : "Pausar"}" data-tip="${f.paused ? "Reanudar" : "Pausar"}"><svg class="icon"><use href="#${f.paused ? "i-play" : "i-pause"}"/></svg></button></td></tr>`).join("")
+    : `<tr class="empty"><td colspan="7">No hay archivos completos para compartir.</td></tr>`;
+}
+
+async function refreshShared() {
+  state.sharing = await api("/api/shared");
+  renderShared();
+}
+
+async function toggleSharing() {
+  if (!state.sharing) return;
+  try {
+    state.sharing = await api("/api/sharing", { method: "POST", body: JSON.stringify({ enabled: !state.sharing.enabled }) });
+    renderShared();
+    toast(state.sharing.enabled ? "Compartición reanudada" : "Compartición pausada");
+  } catch (err) { toast(err.message); }
+}
+
+async function toggleSharedFile(hash, paused) {
+  try {
+    state.sharing = await api(`/api/shared/${encodeURIComponent(hash)}/${paused ? "resume" : "pause"}`, { method: "POST" });
+    renderShared();
+    toast(paused ? "Archivo compartido de nuevo" : "Archivo pausado");
+  } catch (err) { toast(err.message); }
 }
 
 function renderServers() {
@@ -970,7 +1006,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings()]);
+  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared()]);
   renderActivity();
 }
 
@@ -1001,6 +1037,7 @@ function startPolling() {
       await refreshDownloads();
       await refreshResults();
       await refreshServers();
+      await refreshShared();
     } catch (_) {}
   }, 4000);
 }
@@ -1089,6 +1126,11 @@ $("download-modal").addEventListener("click", (e) => {
   if (e.target === $("download-modal")) { closeDownload(); return; }
   const btn = e.target.closest("button");
   if (btn) handleDownloadAction(btn);
+});
+$("sharing-toggle").addEventListener("click", toggleSharing);
+$("shared-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-share-toggle]");
+  if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");
 });
 $("detail-probe").addEventListener("click", () => { if (state.detailHash) probeDownload(state.detailHash); });
 $("detail-close").addEventListener("click", closeDownload);

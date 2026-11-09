@@ -35,18 +35,20 @@ type KadContactState struct {
 
 // DownloadState is the durable part of a download.
 type DownloadState struct {
-	Hash       string    `json:"hash"`
-	Name       string    `json:"name"`
-	Size       uint64    `json:"size"`
-	Dir        string    `json:"dir"`
-	State      string    `json:"state"`
-	Done       uint64    `json:"done"`
-	Parts      []bool    `json:"parts"`
-	PartHashes []string  `json:"part_hashes,omitempty"`
-	Path       string    `json:"path,omitempty"`
-	Sources    []string  `json:"sources,omitempty"`
-	AddedAt    time.Time `json:"added_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Hash        string    `json:"hash"`
+	Name        string    `json:"name"`
+	Size        uint64    `json:"size"`
+	Dir         string    `json:"dir"`
+	State       string    `json:"state"`
+	Done        uint64    `json:"done"`
+	Parts       []bool    `json:"parts"`
+	PartHashes  []string  `json:"part_hashes,omitempty"`
+	Path        string    `json:"path,omitempty"`
+	Sources     []string  `json:"sources,omitempty"`
+	SharePaused bool      `json:"share_paused,omitempty"`
+	Uploaded    uint64    `json:"uploaded,omitempty"`
+	AddedAt     time.Time `json:"added_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // ServerState is a known eD2k server.

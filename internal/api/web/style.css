@@ -343,6 +343,7 @@
   .status.ok { color: var(--green); background: var(--green-soft); }
   .status.warn { color: var(--amber); background: var(--amber-soft); }
   .status.bad { color: var(--red); background: var(--red-soft); }
+.status.paused { color: var(--amber); background: var(--amber-soft); }
   .status.info { color: var(--accent); background: var(--accent-soft); }
 
   .btn {
@@ -612,3 +613,31 @@
 .detail-actions .icon-only:hover { color: var(--text); border-color: var(--field-border); background: var(--hover); }
 .detail-actions [data-remove] { color: var(--red); }
 .detail-actions [data-retry] { color: var(--accent); }
+
+/* Network overview and shared files */
+.network-grid { align-items: stretch; }
+.net-card { padding: 15px 16px; }
+.net-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 5px; }
+.net-head h2 { margin: 0; font-size: 13px; letter-spacing: -.01em; }
+.net-sub { color: var(--muted); font-size: 10.5px; margin-bottom: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-rows { display: flex; flex-direction: column; }
+.kad-card { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: linear-gradient(135deg, var(--accent-soft), var(--panel) 62%); }
+.upload-list { display: flex; flex-direction: column; padding: 4px 16px; }
+.upload-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 90px 90px; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.upload-row:last-child { border-bottom: 0; }
+.upload-name { font-size: 11.5px; font-weight: 650; }
+.upload-sub { color: var(--faint); font-size: 9.5px; margin-top: 2px; }
+.upload-speed { color: var(--green); font-size: 11px; font-weight: 700; text-align: right; white-space: nowrap; }
+.peer-list { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.peer { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--border); background: var(--field); color: var(--muted); border-radius: 4px; padding: 2px 4px; font-family: var(--mono); font-size: 9px; white-space: nowrap; }
+.flag { font-size: 12px; line-height: 1; }
+.shared-name { font-weight: 650; font-size: 11.5px; }
+.shared-sub { color: var(--faint); font-size: 9.5px; margin-top: 2px; }
+.shared-paused { opacity: .58; }
+.shared-paused .shared-name { color: var(--muted); }
+@media (max-width: 760px) {
+  .upload-row { grid-template-columns: 1fr auto; }
+  .upload-speed { grid-column: 2; grid-row: 1; }
+  .upload-row .peer-list { grid-column: 1 / -1; }
+  .upload-row .mini { grid-column: 1 / -1; }
+}
