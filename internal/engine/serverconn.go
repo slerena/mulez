@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -144,6 +146,11 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		for _, r := range v.Results {
 			results = append(results, searchResultFromED2K(r))
 		}
+		if len(v.Results) > 0 {
+			for _, t := range v.Results[0].Tags {
+				s.e.log.Debug("search tag", "name", t.Name, "name_id", t.NameID, "type", t.Type, "uint", t.Uint, "str", t.Str)
+			}
+		}
 		s.e.onSearchResults(results)
 		return nil
 
@@ -213,14 +220,62 @@ func searchResultFromED2K(r ed2k.SearchResult) SearchResult {
 	if hi := tagUint(r.Tags, ed2k.TagFileSizeHi); hi != 0 {
 		size |= hi << 32
 	}
+	name := tagString(r.Tags, ed2k.TagFileName)
+	sources := int(tagUint(r.Tags, ed2k.TagFileSources))
+	if sources == 0 && r.ClientID != 0 {
+		// The server always names at least the reporting peer.
+		sources = 1
+	}
 	return SearchResult{
 		Hash:     r.Hash.String(),
-		Name:     tagString(r.Tags, ed2k.TagFileName),
+		Name:     name,
 		Size:     size,
-		Type:     tagString(r.Tags, ed2k.TagFileType),
+		Type:     normalizeFileType(tagString(r.Tags, ed2k.TagFileType), name),
+		Sources:  sources,
 		ClientID: r.ClientID,
 		Port:     r.Port,
 	}
+}
+
+func normalizeFileType(kind, name string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "audio":
+		return "Audio"
+	case "video":
+		return "Vídeo"
+	case "image":
+		return "Imagen"
+	case "doc", "document":
+		return "Documento"
+	case "pro", "program":
+		return "Programa"
+	case "arc", "archive":
+		return "Archivo comprimido"
+	case "cd", "iso":
+		return "Imagen de disco"
+	case "emulecollection":
+		return "Colección"
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".mpg", ".mpeg", ".ts", ".vob":
+		return "Vídeo"
+	case ".mp3", ".flac", ".ogg", ".wav", ".m4a", ".aac", ".wma", ".opus", ".ape":
+		return "Audio"
+	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".svg":
+		return "Imagen"
+	case ".pdf", ".doc", ".docx", ".txt", ".epub", ".cbz", ".cbr", ".rtf", ".odt", ".xls", ".xlsx", ".ppt", ".pptx":
+		return "Documento"
+	case ".exe", ".msi", ".dmg", ".pkg", ".apk", ".deb", ".rpm", ".appimage":
+		return "Programa"
+	case ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst":
+		return "Archivo comprimido"
+	case ".iso", ".img", ".bin", ".cue", ".nrg":
+		return "Imagen de disco"
+	}
+	if kind = strings.TrimSpace(kind); kind != "" {
+		return kind
+	}
+	return "Otro"
 }
 
 func peerUDPPort(tags []wire.Tag) uint16 {

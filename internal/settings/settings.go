@@ -26,7 +26,6 @@ type Settings struct {
 	APIAddr              string `json:"api_addr"`
 	TLSCert              string `json:"tls_cert,omitempty"`
 	TLSKey               string `json:"tls_key,omitempty"`
-	SecureCookies        bool   `json:"secure_cookies"`
 	DownloadDir          string `json:"download_dir"`
 	MaxPeersPerFile      int    `json:"max_peers_per_file"`
 	ReaskIntervalSeconds int    `json:"reask_interval_seconds"`

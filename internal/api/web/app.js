@@ -298,8 +298,8 @@ function renderResults() {
       <tr>
         <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(shortHash(r.hash))}${r.type ? " · " + escapeHTML(r.type) : ""}</div></td>
         <td class="num">${formatBytes(r.size)}</td>
-        <td class="num">—</td>
-        <td>${escapeHTML(r.type || "—")}</td>
+        <td class="num">${r.sources > 0 ? formatInt(r.sources) : "—"}</td>
+        <td>${escapeHTML(r.type || "Otro")}</td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
         <td class="actions"><button class="btn small primary" data-download="${i}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
       </tr>`).join("")
@@ -350,7 +350,6 @@ function renderSettings() {
   $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
   $("set-tls-cert").value = s.tls_cert || "";
   $("set-tls-key").value = s.tls_key || "";
-  $("set-secure-cookies").classList.toggle("on", !!s.secure_cookies);
   $("service-api").textContent = s.api_addr || "—";
   $("account-user").textContent = state.me ? state.me.username : "—";
   setTheme(s.theme || "dark", false);
@@ -376,7 +375,6 @@ function readSettingsForm() {
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
     tls_key: $("set-tls-key").value.trim(),
-    secure_cookies: $("set-secure-cookies").classList.contains("on"),
   };
 }
 

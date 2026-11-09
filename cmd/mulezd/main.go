@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,25 +26,25 @@ import (
 	"mulez/internal/ed2k"
 	"mulez/internal/engine"
 	"mulez/internal/settings"
+	"mulez/internal/tlsutil"
 )
 
 func main() {
 	var (
-		listenAddr    = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
-		apiAddr       = flag.String("api", "0.0.0.0:8080", "initial web UI listen address (only seeds a new settings.json)")
-		server        = flag.String("server", "", "initial eD2k server (only seeds a new settings.json)")
-		serverMet     = flag.String("server-met", "", "initial server.met (only seeds a new settings.json)")
-		udpPort       = flag.Uint("udp", 0, "initial UDP port (only seeds a new settings.json)")
-		name          = flag.String("name", "MuleZ", "initial client name (only seeds a new settings.json)")
-		dataDir       = flag.String("data", "./data", "data directory")
-		logLevel      = flag.String("log-level", "info", "log level: debug, info, warn, error")
-		forceID       = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
-		setPass       = flag.Bool("set-password", false, "set web credentials and exit")
-		passStdin     = flag.Bool("password-stdin", false, "read the new password from stdin (with -set-password)")
-		authUser      = flag.String("user", "", "username for -set-password (default: current/admin)")
-		tlsCert       = flag.String("tls-cert", "", "initial TLS certificate (only seeds a new settings.json)")
-		tlsKey        = flag.String("tls-key", "", "initial TLS private key (only seeds a new settings.json)")
-		secureCookies = flag.Bool("secure-cookies", false, "initial Secure-cookie flag (only seeds a new settings.json)")
+		listenAddr = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
+		apiAddr    = flag.String("api", "0.0.0.0:8080", "initial web UI listen address (only seeds a new settings.json)")
+		server     = flag.String("server", "", "initial eD2k server (only seeds a new settings.json)")
+		serverMet  = flag.String("server-met", "", "initial server.met (only seeds a new settings.json)")
+		udpPort    = flag.Uint("udp", 0, "initial UDP port (only seeds a new settings.json)")
+		name       = flag.String("name", "MuleZ", "initial client name (only seeds a new settings.json)")
+		dataDir    = flag.String("data", "./data", "data directory")
+		logLevel   = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		forceID    = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
+		setPass    = flag.Bool("set-password", false, "set web credentials and exit")
+		passStdin  = flag.Bool("password-stdin", false, "read the new password from stdin (with -set-password)")
+		authUser   = flag.String("user", "", "username for -set-password (default: current/admin)")
+		tlsCert    = flag.String("tls-cert", "", "initial TLS certificate (only seeds a new settings.json)")
+		tlsKey     = flag.String("tls-key", "", "initial TLS private key (only seeds a new settings.json)")
 	)
 	flag.Parse()
 
@@ -84,7 +85,6 @@ func main() {
 	defaults.ServerMet = *serverMet
 	defaults.TLSCert = *tlsCert
 	defaults.TLSKey = *tlsKey
-	defaults.SecureCookies = *secureCookies
 	if *udpPort != 0 {
 		defaults.UDPPort = uint16(*udpPort)
 	}
@@ -160,37 +160,36 @@ func main() {
 
 	tlsCertPath := cfg.TLSCert
 	tlsKeyPath := cfg.TLSKey
-	secure := (tlsCertPath != "" && tlsKeyPath != "") || cfg.SecureCookies
-	if tlsCertPath == "" && tlsKeyPath != "" || tlsCertPath != "" && tlsKeyPath == "" {
+	if tlsCertPath == "" && tlsKeyPath == "" {
+		certPath, keyPath, err := tlsutil.Ensure(filepath.Join(*dataDir, "tls"), tlsutil.HostsForListen(apiListen))
+		if err != nil {
+			log.Error("cannot create self-signed TLS certificate", "err", err)
+			os.Exit(1)
+		}
+		tlsCertPath, tlsKeyPath = certPath, keyPath
+		cfg.TLSCert, cfg.TLSKey = certPath, keyPath
+		if err := st.Set(cfg); err != nil {
+			log.Error("cannot persist generated TLS certificate paths", "err", err)
+			os.Exit(1)
+		}
+		log.Info("using self-signed TLS certificate", "cert", certPath, "key", keyPath)
+	}
+	if tlsCertPath == "" || tlsKeyPath == "" {
 		log.Error("both TLS certificate and key are required")
 		os.Exit(2)
 	}
-	if !secure {
-		if host, _, err := net.SplitHostPort(apiListen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
-			log.Warn("web UI is exposed without TLS; use TLS or an HTTPS reverse proxy", "addr", apiListen)
-		}
-	}
 	srv := &http.Server{
 		Addr:              apiListen,
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), secure, st),
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	go func() {
-		scheme := "http"
-		if tlsCertPath != "" && tlsKeyPath != "" {
-			scheme = "https"
-		}
-		log.Info("web UI listening", "addr", apiListen, "url", scheme+"://"+apiListen+"/")
-		var err error
-		if scheme == "https" {
-			err = srv.ListenAndServeTLS(tlsCertPath, tlsKeyPath)
-		} else {
-			err = srv.ListenAndServe()
-		}
-		if err != nil && err != http.ErrServerClosed {
-			log.Error("HTTP server failed", "err", err)
+		log.Info("web UI listening", "addr", apiListen, "url", "https://"+apiListen+"/")
+		if err := srv.ListenAndServeTLS(tlsCertPath, tlsKeyPath); err != nil && err != http.ErrServerClosed {
+			log.Error("HTTPS server failed", "err", err)
 			os.Exit(1)
 		}
 	}()

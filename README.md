@@ -18,8 +18,8 @@ están protegidas por usuario y contraseña; solo `/login`, los estáticos y
 
 - Contraseñas con **Argon2id**, sal aleatoria y archivo `auth.json` con permisos
   `0600`.
-- Sesiones en memoria, cookie `HttpOnly`, `SameSite=Strict` y `Secure` cuando
-  hay TLS (o `-secure-cookies` detrás de un proxy HTTPS).
+- Sesiones en memoria, cookie `HttpOnly`, `SameSite=Strict` y `Secure`
+  obligatoriamente porque la web siempre se sirve por HTTPS.
 - Límite de intentos fallidos por IP + usuario.
 - Los ajustes de red, descargas, interfaz, TLS y cuenta se cambian desde la web
   y se guardan en el `settings.json` interno. No hace falta editar ficheros a
@@ -42,16 +42,17 @@ El cambio por CLI se aplica en el siguiente login **sin reiniciar** el daemon.
 
 ### Exposición pública
 
-Para LAN/WAN usa TLS o un proxy inverso HTTPS:
+La web **siempre** arranca con TLS. Si no configuras un certificado, MuleZ crea
+uno autofirmado en `<data>/tls/` y lo reutiliza en los siguientes arranques:
 
-```sh
-mulezd -api 0.0.0.0:8080 -tls-cert /ruta/cert.pem -tls-key /ruta/key.pem
+```text
+https://192.0.2.10:8080/
 ```
 
-Si el TLS termina en un proxy inverso, activa **Cookie Secure** en
-**Ajustes → Servicio** (o usa `-secure-cookies` en el primer arranque) para que
-la cookie se marque `Secure`. Sin TLS, el daemon avisa en el log: no expongas
-la web a Internet en claro.
+El navegador mostrará un aviso de certificado no confiable la primera vez;
+es normal con un autofirmado. Para usar uno propio, pon `tls_cert` y `tls_key`
+en **Ajustes → Servicio** y reinicia. El servidor HTTP en claro no existe: no
+hay fallback sin TLS.
 
 ## Arranque rápido (local)
 
@@ -67,7 +68,7 @@ go run ./cmd/mulezd \
   -data ./data
 
 # Navegador
-open http://127.0.0.1:8080/
+open https://127.0.0.1:8080/
 ```
 
 En la web puedes conectar, buscar el archivo de prueba y descargarlo. El
@@ -124,7 +125,7 @@ SERVER=192.0.2.1:4725 sh scripts/deploy-server.sh
 sh scripts/check-server.sh
 ```
 
-La web queda en `http://192.0.2.10:8080/` (o la IP pública si se abre el
+La web queda en `https://192.0.2.10:8080/` (o la IP pública si se abre el
 puerto 8080 en el router). La contraseña inicial se imprime en el arranque y se
 puede cambiar con `mulezd -set-password -data ~/mulez/data`.
 

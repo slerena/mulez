@@ -292,6 +292,7 @@ func (s *Server) sendSearchResult(c net.Conn) error {
 		wire.NewTagString(ed2k.TagFileName, s.cfg.FileName),
 		wire.NewTagUint32(ed2k.TagFileSize, uint32(s.cfg.FileSize)),
 		wire.NewTagString(ed2k.TagFileType, "Pro"),
+		wire.NewTagUint32(ed2k.TagFileSources, 3),
 	}
 	if s.cfg.FileSize > 0xFFFFFFFF {
 		tags = append(tags, wire.NewTagUint32(ed2k.TagFileSizeHi, uint32(s.cfg.FileSize>>32)))
