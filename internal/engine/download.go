@@ -35,17 +35,21 @@ const (
 
 // DownloadSnapshot is the public view of a download.
 type DownloadSnapshot struct {
-	Hash      string `json:"hash"`
-	Name      string `json:"name"`
-	Size      uint64 `json:"size"`
-	Done      uint64 `json:"done"`
-	State     string `json:"state"`
-	Error     string `json:"error,omitempty"`
-	Parts     int    `json:"parts"`
-	PartsDone int    `json:"parts_done"`
-	Sources   int    `json:"sources"`
-	Active    int    `json:"active"`
-	Path      string `json:"path,omitempty"`
+	Hash        string    `json:"hash"`
+	Name        string    `json:"name"`
+	Size        uint64    `json:"size"`
+	Done        uint64    `json:"done"`
+	State       string    `json:"state"`
+	Error       string    `json:"error,omitempty"`
+	Parts       int       `json:"parts"`
+	PartsDone   int       `json:"parts_done"`
+	Sources     int       `json:"sources"`
+	Active      int       `json:"active"`
+	Path        string    `json:"path,omitempty"`
+	Dir         string    `json:"dir,omitempty"`
+	AddedAt     time.Time `json:"added_at,omitempty"`
+	PartMap     []int     `json:"parts_map,omitempty"`
+	SourceAddrs []string  `json:"source_addrs,omitempty"`
 }
 
 // Download is one file being downloaded.
@@ -148,23 +152,31 @@ func (d *Download) snapshot() DownloadSnapshot {
 
 func (d *Download) snapshotLocked() DownloadSnapshot {
 	doneParts := 0
-	for _, ok := range d.Parts {
+	partMap := make([]int, len(d.Parts))
+	for i, ok := range d.Parts {
 		if ok {
 			doneParts++
+			partMap[i] = 1
+		} else if i < len(d.claims) && d.claims[i] {
+			partMap[i] = 2
 		}
 	}
 	return DownloadSnapshot{
-		Hash:      d.Hash.String(),
-		Name:      d.Name,
-		Size:      d.Size,
-		Done:      d.Done,
-		State:     d.State,
-		Error:     d.Err,
-		Parts:     len(d.Parts),
-		PartsDone: doneParts,
-		Sources:   len(d.Sources),
-		Active:    d.activeWorkers,
-		Path:      d.Path,
+		Hash:        d.Hash.String(),
+		Name:        d.Name,
+		Size:        d.Size,
+		Done:        d.Done,
+		State:       d.State,
+		Error:       d.Err,
+		Parts:       len(d.Parts),
+		PartsDone:   doneParts,
+		Sources:     len(d.Sources),
+		Active:      d.activeWorkers,
+		Path:        d.Path,
+		Dir:         d.Dir,
+		AddedAt:     d.AddedAt,
+		PartMap:     partMap,
+		SourceAddrs: append([]string(nil), d.Sources...),
 	}
 }
 

@@ -364,6 +364,81 @@
   <div class="drawer-foot"><button class="btn ghost" id="drawer-cancel">Cerrar</button><button class="btn primary" id="drawer-apply">Aplicar</button></div>
 </aside>
 
+<!-- Modal detalle de descarga -->
+<div class="modal" id="download-modal">
+  <div class="modal-card wide">
+    <div class="drawer-head detail-head">
+      <div>
+        <div class="eyebrow" id="detail-eyebrow">Descarga</div>
+        <h2 id="detail-title">—</h2>
+        <p id="detail-sub">—</p>
+      </div>
+      <button class="icon-btn" id="detail-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <nav class="detail-tabs" id="detail-tabs" aria-label="Detalle de descarga">
+      <button class="detail-tab active" data-detail-tab="summary">Resumen</button>
+      <button class="detail-tab" data-detail-tab="chunks">Chunks</button>
+      <button class="detail-tab" data-detail-tab="sources">Fuentes</button>
+      <button class="detail-tab" data-detail-tab="events">Actividad</button>
+    </nav>
+    <div class="detail-content">
+      <section class="detail-panel active" data-detail-panel="summary">
+        <div class="detail-grid">
+          <div>
+            <div class="detail-progress-head"><div class="big" id="detail-done">—</div><div class="pct" id="detail-pct">—</div></div>
+            <div class="progress detail-progress"><span id="detail-progress-bar" style="width:0%"></span></div>
+            <div class="progress-meta detail-progress-meta"><span id="detail-done-2">—</span><span id="detail-size">—</span></div>
+            <div class="detail-stats">
+              <div class="stat"><div class="k">Velocidad</div><div class="v" id="detail-speed">—</div></div>
+              <div class="stat"><div class="k">Fuentes</div><div class="v" id="detail-sources">—</div></div>
+              <div class="stat"><div class="k">Partes</div><div class="v" id="detail-parts">—</div></div>
+              <div class="stat"><div class="k">Peers activos</div><div class="v" id="detail-active">—</div></div>
+              <div class="stat"><div class="k">Estado</div><div class="v"><span class="status" id="detail-state">—</span></div></div>
+              <div class="stat"><div class="k">Añadida</div><div class="v" id="detail-added">—</div></div>
+            </div>
+          </div>
+          <aside class="detail-side">
+            <h3>Archivo</h3>
+            <div class="kv"><span>Hash</span><span class="mono" id="detail-hash">—</span></div>
+            <div class="kv"><span>Carpeta</span><span class="mono" id="detail-dir">—</span></div>
+            <div class="kv"><span>Ruta final</span><span class="mono" id="detail-path">—</span></div>
+            <div class="kv"><span>Prioridad</span><span>Normal</span></div>
+          </aside>
+        </div>
+      </section>
+      <section class="detail-panel" data-detail-panel="chunks">
+        <div class="detail-toolbar">
+          <div class="legend">
+            <span><i class="chunk-key done"></i>Completo</span>
+            <span><i class="chunk-key active"></i>Descargando</span>
+            <span><i class="chunk-key"></i>Pendiente</span>
+            <span><i class="chunk-key error"></i>Error</span>
+          </div>
+          <span class="hint" id="detail-chunks-label">—</span>
+        </div>
+        <div class="chunk-grid" id="detail-chunks"></div>
+        <div class="detail-stats chunk-stats">
+          <div class="stat"><div class="k">Completos</div><div class="v" id="detail-chunks-done">0</div></div>
+          <div class="stat"><div class="k">Descargando</div><div class="v" id="detail-chunks-active">0</div></div>
+          <div class="stat"><div class="k">Pendientes</div><div class="v" id="detail-chunks-pending">0</div></div>
+          <div class="stat"><div class="k">Total</div><div class="v" id="detail-chunks-total">0</div></div>
+        </div>
+      </section>
+      <section class="detail-panel" data-detail-panel="sources">
+        <div class="detail-toolbar"><span class="hint" id="detail-sources-label">—</span></div>
+        <div class="detail-sources" id="detail-source-list"></div>
+      </section>
+      <section class="detail-panel" data-detail-panel="events">
+        <div class="detail-events" id="detail-events"></div>
+      </section>
+    </div>
+    <div class="modal-foot detail-foot">
+      <div class="detail-actions" id="detail-actions"></div>
+      <button class="btn ghost" id="detail-close-2">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal quitar descarga -->
 <div class="modal" id="delete-modal">
   <div class="modal-card">

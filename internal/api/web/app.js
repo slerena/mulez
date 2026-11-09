@@ -17,6 +17,9 @@ const state = {
   searchPage: 1,
   searchPageSize: 50,
   pendingDelete: null,
+  detailHash: null,
+  downloadEvents: {},
+  currentSpeeds: new Map(),
   _downloadStates: new Map(),
 };
 
@@ -124,37 +127,49 @@ function progressPct(d) {
   return Math.min(100, Math.max(0, Math.round((d.done / d.size) * 100)));
 }
 
+let downloadsRenderTimer = null;
+
+function renderDownloads() {
+  if (downloadsRenderTimer) return;
+  downloadsRenderTimer = setTimeout(() => {
+    downloadsRenderTimer = null;
+    renderDownloadsNow();
+  }, 240);
+}
+
 function downloadSpeed(d) {
   const now = Date.now();
   const prev = state.lastBytes.get(d.hash);
-  if (d.state === "downloading" && prev && now > prev.t) {
-    const bps = Math.max(0, (d.done - prev.bytes) * 1000 / (now - prev.t));
-    state.speeds.set(d.hash, bps);
+  if (d.state !== "downloading") {
+    state.speeds.set(d.hash, 0);
+    state.lastBytes.set(d.hash, { bytes: d.done, t: now });
+    return 0;
   }
+  let bps = state.speeds.get(d.hash) || 0;
+  if (prev && now > prev.t && d.done >= prev.bytes) {
+    bps = Math.max(0, (d.done - prev.bytes) * 1000 / (now - prev.t));
+  }
+  state.speeds.set(d.hash, bps);
   state.lastBytes.set(d.hash, { bytes: d.done, t: now });
-  return state.speeds.get(d.hash) || 0;
+  return bps;
 }
 
-function totalDownloadSpeed() {
-  let total = 0;
-  for (const d of state.downloads) total += downloadSpeed(d);
-  return total;
+function downloadActionsHTML(d) {
+  const hash = escapeHTML(d.hash);
+  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
+  const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
+  const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${hash}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
+  const pause = d.state === "paused"
+    ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${hash}"><svg class="icon"><use href="#i-play"/></svg></button>`
+    : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${hash}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
+  return `${pause}${retry}${copy}${remove}`;
 }
 
-function downloadRow(d, compact) {
+function downloadRow(d, compact, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
-  const speed = downloadSpeed(d);
   const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
-  const sub = compact
-    ? `${formatBytes(d.size)} · ${d.sources || 0} fuentes`
-    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
-  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-link"/></svg></button>`;
-  const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
-  const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
-  const pause = d.state === "paused"
-    ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-play"/></svg></button>`
-    : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
+  const sub = `${formatBytes(d.size)} · ${d.sources || 0} fuentes${compact ? "" : ` · ${parts} partes${d.error ? " · " + d.error : ""}`}`;
   const status = `<span class="status ${info.cls}"><span class="dot"></span>${info.label}</span>`;
   if (compact) {
     return `
@@ -165,33 +180,71 @@ function downloadRow(d, compact) {
         <td>${status}</td>
       </tr>`;
   }
-  return `
-    <tr>
-      <td class="name-cell"><div class="file-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub">${escapeHTML(sub)}</div></td>
-      <td class="num"><div class="progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
-      <td class="num">${speed ? formatSpeed(speed) : "—"}</td>
-      <td class="num">${d.sources || 0}</td>
-      <td>${status}</td>
-      <td class="actions">${pause}${retry}${copy}${remove}</td>
-    </tr>`;
+  return downloadRowHTML(d, speed);
 }
 
-function renderDownloads() {
+function downloadRowHTML(d, speed) {
+  const info = statusInfo(d);
+  const pct = progressPct(d);
+  const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
+  const sub = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
+  return `
+      <td class="name-cell"><div class="file-name dl-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub dl-sub">${escapeHTML(sub)}</div></td>
+      <td class="num"><div class="progress dl-progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta dl-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
+      <td class="num dl-speed">${speed ? formatSpeed(speed) : "—"}</td>
+      <td class="num dl-sources">${d.sources || 0}</td>
+      <td><span class="status dl-status ${info.cls}"><span class="dot"></span>${info.label}</span></td>
+      <td class="actions dl-actions">${downloadActionsHTML(d)}</td>`;
+}
+
+function updateDownloadRow(tr, d, speed) {
+  const info = statusInfo(d);
+  const pct = progressPct(d);
+  const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
+  const name = tr.querySelector(".dl-name");
+  const sub = tr.querySelector(".dl-sub");
+  const progress = tr.querySelector(".dl-progress");
+  const meta = tr.querySelector(".dl-meta");
+  const status = tr.querySelector(".dl-status");
+  const actions = tr.querySelector(".dl-actions");
+  if (name) { name.textContent = d.name || d.hash; name.title = d.name || d.hash; }
+  if (sub) sub.textContent = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
+  if (progress) { progress.className = `progress dl-progress ${progressClass(d)}`; const bar = progress.querySelector("span"); if (bar) bar.style.width = `${pct}%`; }
+  if (meta) meta.innerHTML = `<span>${formatBytes(d.done)}</span><span>${pct}%</span>`;
+  const speedEl = tr.querySelector(".dl-speed"); if (speedEl) speedEl.textContent = speed ? formatSpeed(speed) : "—";
+  const sources = tr.querySelector(".dl-sources"); if (sources) sources.textContent = d.sources || 0;
+  if (status) { status.className = `status dl-status ${info.cls}`; status.innerHTML = `<span class="dot"></span>${info.label}`; }
+  if (actions && tr.dataset.actionState !== d.state) {
+    actions.innerHTML = downloadActionsHTML(d);
+    tr.dataset.actionState = d.state;
+  }
+  tr.dataset.row = d.hash;
+}
+
+function renderDownloadsNow() {
   const all = state.downloads || [];
+  const speeds = new Map();
+  for (const d of all) speeds.set(d.hash, downloadSpeed(d));
+  state.currentSpeeds = speeds;
+
   for (const d of all) {
     const prev = state._downloadStates && state._downloadStates.get(d.hash);
-    if (prev !== d.state && (d.state === "complete" || d.state === "error")) {
-      addActivity(d.state === "complete"
-        ? `Descarga completada: <strong>${escapeHTML(d.name)}</strong>`
-        : `Error en <strong>${escapeHTML(d.name)}</strong>: ${escapeHTML(d.error || "sin fuentes")}`,
-        d.state === "complete" ? "ok" : "");
+    if (prev !== d.state && (d.state === "complete" || d.state === "error" || d.state === "paused")) {
+      addDownloadEvent(d, d.state);
+      if (d.state === "complete" || d.state === "error") {
+        addActivity(d.state === "complete"
+          ? `Descarga completada: <strong>${escapeHTML(d.name)}</strong>`
+          : `Error en <strong>${escapeHTML(d.name)}</strong>: ${escapeHTML(d.error || "sin fuentes")}`,
+          d.state === "complete" ? "ok" : "");
+      }
     }
     if (!state._downloadStates) state._downloadStates = new Map();
     state._downloadStates.set(d.hash, d.state);
   }
-  const active = all.filter((d) => !["complete", "error"].includes(d.state));
+
+  const active = all.filter((d) => !["complete", "error", "paused"].includes(d.state));
   const completed = all.filter((d) => d.state === "complete");
-  const queued = all.filter((d) => ["queued", "queued_peer", "connecting"].includes(d.state));
+  const queued = all.filter((d) => ["queued", "queued_peer", "connecting", "paused"].includes(d.state));
   const sources = all.reduce((n, d) => n + (d.sources || 0), 0);
   const completedBytes = completed.reduce((n, d) => n + (d.size || 0), 0);
 
@@ -203,7 +256,7 @@ function renderDownloads() {
   $("kpi-queue").textContent = queued.length;
   $("kpi-completed").textContent = completed.length;
   $("kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
-  const down = totalDownloadSpeed();
+  const down = [...speeds.values()].reduce((n, v) => n + v, 0);
   $("speed-down").innerHTML = down ? `${formatBytes(down)}<span class="unit">/s</span>` : `—<span class="unit">MB/s</span>`;
   $("speed-up").innerHTML = `—<span class="unit">KB/s</span>`;
 
@@ -211,15 +264,35 @@ function renderDownloads() {
   if (overview) {
     const rows = active.slice(0, 5);
     overview.innerHTML = rows.length
-      ? rows.map((d) => downloadRow(d, true)).join("")
+      ? rows.map((d) => downloadRow(d, true, speeds.get(d.hash))).join("")
       : `<tr class="empty"><td colspan="4">Sin descargas en curso.</td></tr>`;
   }
 
   const table = $("downloads-body");
   if (table) {
-    table.innerHTML = all.length
-      ? all.map((d) => downloadRow(d, false)).join("")
-      : `<tr class="empty"><td colspan="6">Sin descargas todavía.</td></tr>`;
+    const existing = new Map([...table.querySelectorAll("tr[data-row]")].map((tr) => [tr.dataset.row, tr]));
+    const seen = new Set();
+    for (const d of all) {
+      const speed = speeds.get(d.hash) || 0;
+      let tr = existing.get(d.hash);
+      if (!tr) {
+        tr = document.createElement("tr");
+        tr.dataset.row = d.hash;
+        tr.dataset.actionState = d.state;
+        tr.innerHTML = downloadRowHTML(d, speed);
+        table.appendChild(tr);
+      } else {
+        updateDownloadRow(tr, d, speed);
+      }
+      seen.add(d.hash);
+    }
+    for (const [hash, tr] of existing) if (!seen.has(hash)) tr.remove();
+    if (!all.length && !table.querySelector("tr.empty")) {
+      table.innerHTML = `<tr class="empty"><td colspan="6">Sin descargas todavía.</td></tr>`;
+    } else if (all.length) {
+      const empty = table.querySelector("tr.empty");
+      if (empty) empty.remove();
+    }
   }
 
   const shared = $("shared-body");
@@ -239,26 +312,110 @@ function renderDownloads() {
       : `<tr class="empty"><td colspan="5">No hay archivos completos para compartir.</td></tr>`;
   }
 
-  attachDownloadActions();
   attachCopyActions();
+  renderDownloadDetail();
 }
 
-function attachDownloadActions() {
-  document.querySelectorAll("[data-remove]").forEach((btn) => {
-    btn.addEventListener("click", () => openDelete(btn.dataset.remove));
+function addDownloadEvent(d, nextState) {
+  const label = statusInfo({ state: nextState }).label;
+  const list = state.downloadEvents[d.hash] || [];
+  const last = list[0];
+  if (last && last.text === `Estado: ${label}`) return;
+  list.unshift({ time: clock(), text: `Estado: ${label}` });
+  state.downloadEvents[d.hash] = list.slice(0, 30);
+}
+
+function setDetailTab(tab) {
+  document.querySelectorAll(".detail-tab").forEach((b) => b.classList.toggle("active", b.dataset.detailTab === tab));
+  document.querySelectorAll(".detail-panel").forEach((p) => p.classList.toggle("active", p.dataset.detailPanel === tab));
+}
+
+function openDownload(hash) {
+  const target = state.downloads.find((d) => d.hash === hash);
+  if (!target) return;
+  state.detailHash = hash;
+  if (!state.downloadEvents[hash]) {
+    state.downloadEvents[hash] = [{ time: clock(), text: `Estado: ${statusInfo(target).label}` }];
+  }
+  setDetailTab("summary");
+  $("download-modal").classList.add("open");
+  renderDownloadDetail();
+}
+
+function closeDownload() {
+  $("download-modal").classList.remove("open");
+  state.detailHash = null;
+}
+
+function renderDownloadDetail() {
+  const hash = state.detailHash;
+  if (!hash || !$("download-modal").classList.contains("open")) return;
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) { closeDownload(); return; }
+  const info = statusInfo(d);
+  const pct = progressPct(d);
+  const speed = state.currentSpeeds.get(hash) || 0;
+
+  $("detail-title").textContent = d.name || d.hash;
+  $("detail-sub").textContent = `${formatBytes(d.size)} · eD2k · ${shortHash(d.hash)}`;
+  $("detail-done").innerHTML = `${formatBytes(d.done)}<small>de ${formatBytes(d.size)}</small>`;
+  $("detail-pct").textContent = `${pct}%`;
+  $("detail-progress-bar").style.width = `${pct}%`;
+  $("detail-done-2").textContent = formatBytes(d.done);
+  $("detail-size").textContent = formatBytes(d.size);
+  const progress = document.querySelector(".detail-progress");
+  if (progress) progress.className = `progress detail-progress ${progressClass(d)}`;
+  $("detail-speed").textContent = speed ? formatSpeed(speed) : "—";
+  $("detail-sources").textContent = `${d.sources || 0} · ${d.active || 0} activas`;
+  $("detail-active").textContent = d.active || 0;
+  $("detail-parts").textContent = `${d.parts_done || 0} / ${d.parts || 0}`;
+  $("detail-state").className = `status ${info.cls}`;
+  $("detail-state").innerHTML = `<span class="dot"></span>${info.label}`;
+  $("detail-hash").textContent = d.hash;
+  $("detail-dir").textContent = d.dir || "—";
+  $("detail-path").textContent = d.path || "—";
+  $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString("es-ES") : "—";
+  $("detail-actions").innerHTML = downloadActionsHTML(d);
+
+  const map = Array.isArray(d.parts_map) && d.parts_map.length
+    ? d.parts_map
+    : Array.from({ length: d.parts || 0 }, (_, i) => (i < (d.parts_done || 0) ? 1 : 0));
+  const chunkSize = d.parts ? Math.ceil(d.size / d.parts) : 0;
+  $("detail-chunks-label").textContent = `${map.length} chunks${chunkSize ? " · " + formatBytes(chunkSize) : ""}`;
+  let done = 0, active = 0, pending = 0;
+  const chunks = map.map((v, i) => {
+    let cls = "";
+    let label = "pendiente";
+    if (v === 1) { cls = "done"; label = "completo"; done++; }
+    else if (v === 2) { cls = "active"; label = "descargando"; active++; }
+    else pending++;
+    return `<div class="chunk ${cls}" data-tip="Chunk ${i + 1} · ${label}"></div>`;
   });
-  document.querySelectorAll("[data-pause]").forEach((btn) => {
-    btn.addEventListener("click", () => pauseDownload(btn.dataset.pause));
-  });
-  document.querySelectorAll("[data-resume]").forEach((btn) => {
-    btn.addEventListener("click", () => resumeDownload(btn.dataset.resume));
-  });
-  document.querySelectorAll("[data-retry]").forEach((btn) => {
-    btn.addEventListener("click", () => retryDownload(btn.dataset.retry));
-  });
-  document.querySelectorAll("[data-copy-download]").forEach((btn) => {
-    btn.addEventListener("click", () => copyDownloadLink(btn.dataset.copyDownload));
-  });
+  $("detail-chunks").innerHTML = chunks.join("") || `<div class="empty">Sin mapa de chunks.</div>`;
+  $("detail-chunks-done").textContent = done;
+  $("detail-chunks-active").textContent = active;
+  $("detail-chunks-pending").textContent = pending;
+  $("detail-chunks-total").textContent = map.length;
+
+  const addresses = d.source_addrs || [];
+  $("detail-sources-label").textContent = `${addresses.length || d.sources || 0} fuentes conocidas · ${d.active || 0} activas`;
+  $("detail-source-list").innerHTML = addresses.length
+    ? addresses.map((addr, i) => `<div class="detail-source"><span class="mono">${escapeHTML(addr)}</span><span class="pill">${i < (d.active || 0) ? "Activa" : "Conocida"}</span><span>${i < (d.active || 0) ? "—" : "—"}</span></div>`).join("")
+    : `<div class="hint">No hay direcciones de fuentes disponibles para esta descarga.</div>`;
+
+  const events = state.downloadEvents[d.hash] || [];
+  $("detail-events").innerHTML = events.length
+    ? events.map((e) => `<div class="detail-event"><span class="mono">${escapeHTML(e.time)}</span><span>${escapeHTML(e.text)}</span><span class="pill">UI</span></div>`).join("")
+    : `<div class="hint">Sin eventos registrados desde que abriste la web.</div>`;
+}
+
+function handleDownloadAction(btn) {
+  if (!btn) return;
+  if (btn.dataset.remove) return openDelete(btn.dataset.remove);
+  if (btn.dataset.pause) return pauseDownload(btn.dataset.pause);
+  if (btn.dataset.resume) return resumeDownload(btn.dataset.resume);
+  if (btn.dataset.retry) return retryDownload(btn.dataset.retry);
+  if (btn.dataset.copyDownload) return copyDownloadLink(btn.dataset.copyDownload);
 }
 
 function attachCopyActions() {
@@ -647,6 +804,7 @@ async function confirmDelete() {
   try {
     await api(`/api/downloads/${encodeURIComponent(hash)}?delete_files=${deleteFiles ? "1" : "0"}`, { method: "DELETE" });
     closeDelete();
+    if (state.detailHash === hash) closeDownload();
     toast(deleteFiles ? "Descarga y archivo eliminados" : "Descarga quitada de la lista");
     refreshDownloads();
   } catch (err) { toast(err.message); }
@@ -847,6 +1005,20 @@ $("delete-confirm").addEventListener("click", confirmDelete);
 $("delete-modal").addEventListener("click", (e) => { if (e.target === $("delete-modal")) closeDelete(); });
 $("disconnect-btn").addEventListener("click", disconnectServer);
 $("server-add-form").addEventListener("submit", addServer);
+$("downloads-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn) { handleDownloadAction(btn); return; }
+  const row = e.target.closest("tr[data-row]");
+  if (row) openDownload(row.dataset.row);
+});
+$("download-modal").addEventListener("click", (e) => {
+  if (e.target === $("download-modal")) { closeDownload(); return; }
+  const btn = e.target.closest("button");
+  if (btn) handleDownloadAction(btn);
+});
+$("detail-close").addEventListener("click", closeDownload);
+$("detail-close-2").addEventListener("click", closeDownload);
+document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));
 $("servers-refresh").addEventListener("click", () => { refreshServers().catch((err) => toast(err.message)); });
 document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
 
