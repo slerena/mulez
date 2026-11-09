@@ -13,11 +13,13 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"mulez/internal/ed2k"
 	"mulez/internal/hash"
+	"mulez/internal/store"
 	"mulez/internal/wire"
 )
 
@@ -38,6 +40,8 @@ const (
 	kadTagSourceIP   = 0xFE
 	kadTagSourcePort = 0xFD
 	kadTagSourceUDP  = 0xFC
+	kadSearchKey     = 0x33
+
 	kadTagSourceType = 0xFF
 
 	defaultNodesURL = "https://upd.emule-security.org/nodes.dat"
@@ -53,6 +57,20 @@ type KadStatus struct {
 	UDPPort      uint16 `json:"udp_port"`
 	LastError    string `json:"last_error,omitempty"`
 	Searches     int    `json:"searches"`
+}
+
+type kadSearchKind int
+
+const (
+	kadKindSource kadSearchKind = iota
+	kadKindKeyword
+)
+
+type kadSearch struct {
+	kind    kadSearchKind
+	query   string
+	size    uint64
+	started time.Time
 }
 
 type kadContact struct {
@@ -76,7 +94,8 @@ type kadNode struct {
 	contacts     map[string]kadContact
 	bootstrapped bool
 	lastErr      string
-	searches     map[hash.Hash]time.Time
+	searches     map[hash.Hash]kadSearch
+	seed         []store.KadContactState
 }
 
 func (e *Engine) startKad() {
@@ -86,7 +105,16 @@ func (e *Engine) startKad() {
 	if udp == nil || e.cfg.KadNodesPath == "" {
 		return
 	}
-	id := randomKadID()
+	e.mu.RLock()
+	id := e.kadID
+	seed := append([]store.KadContactState(nil), e.kadSeed...)
+	e.mu.RUnlock()
+	if id.IsZero() {
+		id = randomKadID()
+		e.mu.Lock()
+		e.kadID = id
+		e.mu.Unlock()
+	}
 	k := &kadNode{
 		e:         e,
 		id:        id,
@@ -95,7 +123,8 @@ func (e *Engine) startKad() {
 		nodesPath: e.cfg.KadNodesPath,
 		stop:      make(chan struct{}),
 		contacts:  make(map[string]kadContact),
-		searches:  make(map[hash.Hash]time.Time),
+		searches:  make(map[hash.Hash]kadSearch),
+		seed:      seed,
 	}
 	e.mu.Lock()
 	e.kad = k
@@ -152,6 +181,13 @@ func (k *kadNode) run() {
 		k.setError(err)
 		k.e.log.Warn("Kad nodes.dat unavailable", "path", k.nodesPath, "err", err)
 	}
+	for _, sc := range k.seed {
+		if id, err := hash.Parse(sc.ID); err == nil {
+			if ip := net.ParseIP(sc.IP); ip != nil {
+				k.addContact(kadContact{ID: id, IP: ip, UDPPort: sc.UDPPort, TCPPort: sc.TCPPort, Version: sc.Version})
+			}
+		}
+	}
 	k.bootstrap()
 	ticker := time.NewTicker(45 * time.Second)
 	defer ticker.Stop()
@@ -162,8 +198,8 @@ func (k *kadNode) run() {
 		case <-ticker.C:
 			k.mu.Lock()
 			empty := len(k.contacts) == 0
-			for h, t := range k.searches {
-				if time.Since(t) > 2*time.Minute {
+			for h, search := range k.searches {
+				if time.Since(search.started) > 2*time.Minute {
 					delete(k.searches, h)
 				}
 			}
@@ -399,7 +435,7 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 		k.handleRes(p.Payload, ip, addr.Port)
 	case kadSearchRes:
 		k.handleSearchRes(p.Payload)
-	case kadSearchSource:
+	case kadSearchSource, kadSearchKey:
 		// We are a consumer, not a Kad indexer. Still answer with an empty result.
 		k.sendSearchRes(ip, addr.Port, p.Payload)
 	case kadPing:
@@ -513,14 +549,19 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 	if len(payload) < 34 {
 		return
 	}
-	sender := payload[:16]
-	_ = sender
 	var target hash.Hash
 	copy(target[:], payload[16:32])
+	k.mu.RLock()
+	search, known := k.searches[target]
+	k.mu.RUnlock()
+	if !known {
+		return
+	}
 	count := int(binary.LittleEndian.Uint16(payload[32:34]))
-	k.e.log.Debug("Kad search response", "hash", target.String(), "results", count)
+	k.e.log.Debug("Kad search response", "hash", target.String(), "results", count, "kind", search.kind)
 	r := bytes.NewReader(payload[34:])
 	var sources []ed2k.Source
+	var files []SearchResult
 	for i := 0; i < count; i++ {
 		var answer hash.Hash
 		if _, err := io.ReadFull(r, answer[:]); err != nil {
@@ -534,31 +575,70 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 		if err != nil {
 			break
 		}
-		var ip net.IP
-		var port uint16
-		for _, t := range tags {
-			switch kadTagByte(t) {
-			case kadTagSourceIP:
-				if ip == nil {
-					ip = ipFromKadTag(t)
-				}
-			case kadTagSourcePort:
-				port = uint16(t.Uint)
-			case kadTagSourceUDP:
-				if port == 0 {
+		if search.kind == kadKindSource {
+			var ip net.IP
+			var port uint16
+			for _, t := range tags {
+				switch kadTagByte(t) {
+				case kadTagSourceIP:
+					if ip == nil {
+						ip = ipFromKadTag(t)
+					}
+				case kadTagSourcePort:
 					port = uint16(t.Uint)
+				case kadTagSourceUDP:
+					if port == 0 {
+						port = uint16(t.Uint)
+					}
 				}
 			}
-		}
-		if ip == nil || port == 0 {
+			if ip != nil && port != 0 {
+				sources = append(sources, ed2k.Source{ClientID: ed2k.HighIDFromIP(ip), Port: port})
+			}
 			continue
 		}
-		sources = append(sources, ed2k.Source{ClientID: ed2k.HighIDFromIP(ip), Port: port})
+		name, size, typ, sourceCount := kadFileTags(tags)
+		if name == "" && size == 0 {
+			continue
+		}
+		files = append(files, SearchResult{
+			Hash:    answer.String(),
+			Name:    name,
+			Size:    size,
+			Type:    normalizeFileType(typ, name),
+			Sources: sourceCount,
+		})
 	}
 	if len(sources) > 0 {
 		k.e.log.Info("Kad sources received", "hash", target.String(), "count", len(sources))
 		k.e.onFoundSources(target, sources)
 	}
+	if len(files) > 0 {
+		k.e.log.Info("Kad search results", "query", search.query, "count", len(files))
+		k.e.onSearchResults(files)
+	}
+}
+
+func kadFileTags(tags []wire.Tag) (name string, size uint64, typ string, sources int) {
+	for _, t := range tags {
+		switch kadTagByte(t) {
+		case 0x01:
+			if name == "" && (t.Type == wire.TagString || (t.Type >= wire.TagStr1 && t.Type <= wire.TagStr16)) {
+				name = t.Str
+			}
+		case 0x02:
+			size = uint64(t.Uint)
+		case 0x3A:
+			size |= uint64(t.Uint) << 32
+		case 0x03:
+			if t.Type == wire.TagString || (t.Type >= wire.TagStr1 && t.Type <= wire.TagStr16) {
+				typ = t.Str
+			}
+		case 0x15:
+			sources = int(t.Uint)
+		}
+	}
+	return
 }
 
 func (k *kadNode) sendSearchRes(ip net.IP, port int, request []byte) {
@@ -574,47 +654,71 @@ func (k *kadNode) sendSearchRes(ip net.IP, port int, request []byte) {
 	k.send(kadContact{IP: ip, UDPPort: uint16(port)}, kadSearchRes, b.Bytes())
 }
 
-func (k *kadNode) searchSources(h hash.Hash, size uint64) {
+func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string, size uint64) {
 	k.mu.Lock()
-	if t, ok := k.searches[h]; ok && time.Since(t) < 30*time.Second {
+	if search, ok := k.searches[target]; ok && time.Since(search.started) < 30*time.Second {
 		k.mu.Unlock()
 		return
 	}
-	k.searches[h] = time.Now()
+	k.searches[target] = kadSearch{kind: kind, query: query, size: size, started: time.Now()}
 	k.mu.Unlock()
 
-	k.e.log.Info("Kad source search", "hash", h.String(), "contacts", len(k.closest(h, 8)))
+	k.e.log.Info("Kad search started", "target", target.String(), "query", query, "kind", kind)
 	go func() {
-		// Iterative FIND_NODE towards the file hash, then source search on
-		// the closest contacts discovered.
-		for round := 0; round < 3; round++ {
-			contacts := k.closest(h, 8)
+		for round := 0; round < 5; round++ {
+			contacts := k.closest(target, 16)
 			if len(contacts) == 0 {
 				return
 			}
 			for _, c := range contacts {
 				var payload bytes.Buffer
-				payload.WriteByte(0x0B) // find node
-				payload.Write(h[:])
-				payload.Write(c.ID[:]) // the receiver validates its own ID
+				payload.WriteByte(0x0B)
+				payload.Write(target[:])
+				payload.Write(c.ID[:])
 				k.send(c, kadReq, payload.Bytes())
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
-		contacts := k.closest(h, 32)
-		var payload bytes.Buffer
-		payload.Write(h[:])
-		var tmp [2]byte
-		binary.LittleEndian.PutUint16(tmp[:], 0) // start position
-		payload.Write(tmp[:])
-		var sizeBuf [8]byte
-		binary.LittleEndian.PutUint64(sizeBuf[:], size)
-		payload.Write(sizeBuf[:])
+		contacts := k.closest(target, 64)
 		for _, c := range contacts {
-			k.send(c, kadSearchSource, payload.Bytes())
+			var payload bytes.Buffer
+			payload.Write(target[:])
+			var tmp [2]byte
+			binary.LittleEndian.PutUint16(tmp[:], 0)
+			payload.Write(tmp[:])
+			if kind == kadKindSource {
+				var sizeBuf [8]byte
+				binary.LittleEndian.PutUint64(sizeBuf[:], size)
+				payload.Write(sizeBuf[:])
+				k.send(c, kadSearchSource, payload.Bytes())
+			} else {
+				k.send(c, kadSearchKey, payload.Bytes())
+			}
 		}
-		k.e.log.Info("Kad source request sent", "hash", h.String(), "nodes", len(contacts))
+		k.e.log.Info("Kad search request sent", "target", target.String(), "nodes", len(contacts), "kind", kind)
 	}()
+}
+
+// SearchKeyword asks Kad for keyword results (one token at a time).
+func (e *Engine) SearchKeyword(query string) {
+	e.mu.RLock()
+	k := e.kad
+	e.mu.RUnlock()
+	if k == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, token := range strings.Fields(strings.ToLower(query)) {
+		token = strings.Trim(token, ".,;:!?()[]{}<>\"'`")
+		if len(token) < 2 || seen[token] {
+			continue
+		}
+		seen[token] = true
+		k.startSearch(hash.Sum([]byte(token)), kadKindKeyword, token, 0)
+		if len(seen) >= 4 {
+			break
+		}
+	}
 }
 
 // SearchSources asks Kad for sources of a file. It is safe to call repeatedly.
@@ -623,7 +727,7 @@ func (e *Engine) SearchSources(h hash.Hash, size uint64) {
 	k := e.kad
 	e.mu.RUnlock()
 	if k != nil {
-		k.searchSources(h, size)
+		k.startSearch(h, kadSearchSource, "", size)
 	}
 }
 
@@ -672,6 +776,22 @@ func contactFromBytes(b []byte) (kadContact, bool) {
 	c.Version = b[24]
 	c.LastSeen = time.Now()
 	return c, c.UDPPort != 0 && c.Version != 0 && c.IP.To4() != nil
+}
+
+func (k *kadNode) snapshotContacts() []store.KadContactState {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	out := make([]store.KadContactState, 0, len(k.contacts))
+	for _, c := range k.contacts {
+		out = append(out, store.KadContactState{
+			ID:      c.ID.String(),
+			IP:      c.IP.String(),
+			UDPPort: c.UDPPort,
+			TCPPort: c.TCPPort,
+			Version: c.Version,
+		})
+	}
+	return out
 }
 
 func (k *kadNode) debugContacts() string {

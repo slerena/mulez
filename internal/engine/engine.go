@@ -94,6 +94,8 @@ type Engine struct {
 	udpConn       *net.UDPConn
 	stateStore    *store.Store
 	knownServers  []store.ServerState
+	kadID         hash.Hash
+	kadSeed       []store.KadContactState
 	kad           *kadNode
 	pingInflight  map[string]bool
 	geo           *geo.Resolver
@@ -189,9 +191,17 @@ func (e *Engine) persist() {
 		}
 	}
 	servers := append([]store.ServerState(nil), e.knownServers...)
+	kad := e.kad
+	kadID := e.kadID
 	e.mu.RUnlock()
 
 	st := store.State{Version: store.CurrentVersion, UserHash: e.cfg.UserHash.String(), Servers: servers}
+	if !kadID.IsZero() {
+		st.KadID = kadID.String()
+	}
+	if kad != nil {
+		st.KadContacts = kad.snapshotContacts()
+	}
 	for _, d := range ds {
 		d.mu.RLock()
 		ds := store.DownloadState{
@@ -220,6 +230,12 @@ func (e *Engine) restoreState(st store.State) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.knownServers = append([]store.ServerState(nil), st.Servers...)
+	if st.KadID != "" {
+		if id, err := hash.Parse(st.KadID); err == nil {
+			e.kadID = id
+		}
+	}
+	e.kadSeed = append([]store.KadContactState(nil), st.KadContacts...)
 	for _, ds := range st.Downloads {
 		h, err := hash.Parse(ds.Hash)
 		if err != nil {
@@ -470,9 +486,10 @@ func (e *Engine) Disconnect() {
 func (e *Engine) Search(query string) error {
 	e.mu.RLock()
 	c := e.server
+	kad := e.kad
 	e.mu.RUnlock()
-	if c == nil {
-		return errors.New("not connected to a server")
+	if c == nil && kad == nil {
+		return errors.New("not connected to a server and Kad is not running")
 	}
 	payload, err := ed2k.BuildSearchRequest(query)
 	if err != nil {
@@ -482,9 +499,14 @@ func (e *Engine) Search(query string) error {
 	e.results = nil
 	e.mu.Unlock()
 	e.emit(Event{Type: "results", Results: []SearchResult{}})
-	err = c.Send(ed2k.OpSearchRequest, payload)
+	if c != nil {
+		if err := c.Send(ed2k.OpSearchRequest, payload); err != nil {
+			return err
+		}
+	}
 	e.sendGlobalSearch(query)
-	return err
+	e.SearchKeyword(query)
+	return nil
 }
 
 // GetSources asks the server for sources of a file.
@@ -598,7 +620,17 @@ func (e *Engine) onServerMessage(text string) {
 
 func (e *Engine) onSearchResults(results []SearchResult) {
 	e.mu.Lock()
-	e.results = append(e.results, results...)
+	seen := make(map[string]bool, len(e.results))
+	for _, r := range e.results {
+		seen[r.Hash] = true
+	}
+	for _, r := range results {
+		if r.Hash == "" || seen[r.Hash] {
+			continue
+		}
+		seen[r.Hash] = true
+		e.results = append(e.results, r)
+	}
 	all := make([]SearchResult, len(e.results))
 	copy(all, e.results)
 	e.mu.Unlock()
