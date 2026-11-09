@@ -105,7 +105,7 @@ func (s *Server) Close() error {
 	}
 	s.connsMu.Lock()
 	for c := range s.conns {
-		c.Close()
+		_ = c.Close()
 	}
 	s.connsMu.Unlock()
 	s.wg.Wait()
@@ -127,8 +127,15 @@ func (s *Server) acceptLoop() {
 			s.log.Warn("fake server accept failed", "err", err)
 			continue
 		}
-		s.track(c, true)
+		s.connsMu.Lock()
+		if s.closed.Load() {
+			s.connsMu.Unlock()
+			_ = c.Close()
+			return
+		}
+		s.conns[c] = struct{}{}
 		s.wg.Add(1)
+		s.connsMu.Unlock()
 		go func() {
 			defer s.wg.Done()
 			defer s.track(c, false)
