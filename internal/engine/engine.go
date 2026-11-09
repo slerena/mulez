@@ -63,6 +63,7 @@ type SearchResult struct {
 	Name     string `json:"name"`
 	Size     uint64 `json:"size"`
 	Type     string `json:"type,omitempty"`
+	Network  string `json:"network,omitempty"`
 	Sources  int    `json:"sources"`
 	ClientID uint32 `json:"client_id"`
 	Port     uint16 `json:"port"`

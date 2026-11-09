@@ -641,3 +641,7 @@
   .upload-row .peer-list { grid-column: 1 / -1; }
   .upload-row .mini { grid-column: 1 / -1; }
 }
+
+.net-tag { display:inline-flex; align-items:center; padding:2px 6px; border-radius:999px; font-size:9px; font-weight:700; letter-spacing:.02em; }
+.net-tag.ed2k { background: var(--accent-soft); color: var(--accent); }
+.net-tag.kad { background: var(--green-soft); color: var(--green); }

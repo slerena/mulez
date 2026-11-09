@@ -526,6 +526,22 @@ function renderStatus() {
     : (kad.running ? "buscando nodos" : "no disponible");
   $("kad-dot").className = "dot " + (kad.bootstrapped ? "green" : (kad.running ? "amber" : ""));
 
+  const ed2kState = $("ed2k-net-state");
+  ed2kState.className = `status ${connected ? "ok" : ""}`;
+  ed2kState.innerHTML = `<span class="dot ${connected ? "green" : ""}"></span>${connected ? "Conectado" : "Sin conexión"}`;
+  $("ed2k-net-sub").textContent = connected ? name : "Sin servidor eD2k";
+  $("ed2k-net-server").textContent = connected ? (s.server_addr || "—") : "—";
+  $("ed2k-net-client").textContent = connected ? (s.client_id_hex || "—") : "—";
+  $("ed2k-net-ping").textContent = connected && s.ping_ms ? `${s.ping_ms} ms` : "—";
+  const kadState = $("kad-net-state");
+  const kadOK = !!kad.bootstrapped;
+  kadState.className = `status ${kadOK ? "ok" : (kad.running ? "warn" : "")}`;
+  kadState.innerHTML = `<span class="dot ${kadOK ? "green" : (kad.running ? "amber" : "")}"></span>${kadOK ? "Conectado" : (kad.running ? "Bootstrapping" : "No iniciado")}`;
+  $("kad-net-sub").textContent = kad.running ? `UDP ${kad.udp_port || "—"} · ${kadOK ? "bootstrapped" : "buscando nodos"}` : "Kad no iniciado";
+  $("kad-net-contacts").textContent = kad.contacts ? `${formatInt(kad.contacts)} nodos` : "—";
+  $("kad-net-id").textContent = kad.node_id ? shortHash(kad.node_id) : "—";
+  $("kad-net-searches").textContent = kad.searches ? `${kad.searches} activas` : "0";
+
   const key = `${connected}|${s.server_addr || ""}|${s.client_id_hex || ""}|${low}`;
   if (state._statusKey !== key) {
     state._statusKey = key;
@@ -604,10 +620,11 @@ function renderResults() {
         <td class="num">${formatBytes(r.size)}</td>
         <td class="num">${r.sources > 0 ? formatInt(r.sources) : "—"}</td>
         <td>${escapeHTML(r.type || "Otro")}</td>
+        <td><span class="net-tag ${r.network === "Kad" ? "kad" : "ed2k"}">${escapeHTML(r.network || "eD2k")}</span></td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
         <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
       </tr>`).join("")
-    : `<tr class="empty"><td colspan="6">${(state.results || []).length ? "No hay resultados con estos filtros." : "Busca un archivo para ver resultados."}</td></tr>`;
+    : `<tr class="empty"><td colspan="7">${(state.results || []).length ? "No hay resultados con estos filtros." : "Busca un archivo para ver resultados."}</td></tr>`;
   body.querySelectorAll("[data-download]").forEach((btn) => {
     btn.addEventListener("click", () => addResultDownload(btn.dataset.download));
   });

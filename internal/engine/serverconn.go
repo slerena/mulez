@@ -236,6 +236,7 @@ func searchResultFromED2K(r ed2k.SearchResult) SearchResult {
 		Name:     name,
 		Size:     size,
 		Type:     normalizeFileType(tagString(r.Tags, ed2k.TagFileType), name),
+		Network:  "eD2k",
 		Sources:  sources,
 		ClientID: r.ClientID,
 		Port:     r.Port,

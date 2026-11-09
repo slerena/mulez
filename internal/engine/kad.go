@@ -606,6 +606,7 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 			Name:    name,
 			Size:    size,
 			Type:    normalizeFileType(typ, name),
+			Network: "Kad",
 			Sources: sourceCount,
 		})
 	}
