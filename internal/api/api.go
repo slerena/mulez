@@ -72,6 +72,8 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/downloads/{hash}/pause", a.pauseDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/retry", a.retryDownload)
+	protected.HandleFunc("POST /api/downloads/{hash}/probe", a.probePeers)
+	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
 	protected.HandleFunc("GET /api/events", a.events)
 	protected.HandleFunc("GET /api/settings", a.getSettings)
@@ -274,6 +276,34 @@ func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) probePeers(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	status, err := a.e.ProbePeers(h)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, status)
+}
+
+func (a *API) peerProbes(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	status, err := a.e.PeerProbes(h)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {

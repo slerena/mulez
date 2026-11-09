@@ -157,6 +157,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/downloads/{hash}/pause` | pausar una descarga |
 | POST | `/api/downloads/{hash}/resume` | reanudar una descarga |
 | POST | `/api/downloads/{hash}/retry` | reintentar una descarga fallida |
+| POST | `/api/downloads/{hash}/probe` | sondear TCP/hello/fichero de todas las fuentes |
+| GET | `/api/downloads/{hash}/peers` | resultado del sondeo de fuentes |
 | DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
 

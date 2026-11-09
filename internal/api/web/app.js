@@ -20,6 +20,8 @@ const state = {
   detailHash: null,
   downloadEvents: {},
   currentSpeeds: new Map(),
+  probes: {},
+  probeTimers: {},
   _downloadStates: new Map(),
 };
 
@@ -156,13 +158,14 @@ function downloadSpeed(d) {
 
 function downloadActionsHTML(d) {
   const hash = escapeHTML(d.hash);
+  const probe = `<button class="btn small icon-only" title="Verificar disponibilidad" data-tip="Verificar disponibilidad" data-probe="${hash}"><svg class="icon"><use href="#i-search"/></svg></button>`;
   const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
   const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
   const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${hash}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
   const pause = d.state === "paused"
     ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${hash}"><svg class="icon"><use href="#i-play"/></svg></button>`
     : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${hash}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
-  return `${pause}${retry}${copy}${remove}`;
+  return `${pause}${retry}${probe}${copy}${remove}`;
 }
 
 function downloadRow(d, compact, speed) {
@@ -330,6 +333,43 @@ function setDetailTab(tab) {
   document.querySelectorAll(".detail-panel").forEach((p) => p.classList.toggle("active", p.dataset.detailPanel === tab));
 }
 
+async function loadPeerProbes(hash) {
+  const status = await api(`/api/downloads/${encodeURIComponent(hash)}/peers`);
+  if (status.probing || (status.results || []).length) state.probes[hash] = status;
+  if (status.probing) pollPeerProbes(hash);
+  if (state.detailHash === hash) renderDownloadDetail();
+  return status;
+}
+
+async function probeDownload(hash) {
+  try {
+    const status = await api(`/api/downloads/${encodeURIComponent(hash)}/probe`, { method: "POST" });
+    state.probes[hash] = status;
+    if (state.detailHash === hash) setDetailTab("sources");
+    renderDownloadDetail();
+    pollPeerProbes(hash);
+    toast("Verificando disponibilidad de fuentes…");
+  } catch (err) { toast(err.message); }
+}
+
+function pollPeerProbes(hash) {
+  if (state.probeTimers[hash]) return;
+  state.probeTimers[hash] = setInterval(async () => {
+    try {
+      const status = await api(`/api/downloads/${encodeURIComponent(hash)}/peers`);
+      state.probes[hash] = status;
+      if (state.detailHash === hash) renderDownloadDetail();
+      if (!status.probing) {
+        clearInterval(state.probeTimers[hash]);
+        delete state.probeTimers[hash];
+      }
+    } catch (_) {
+      clearInterval(state.probeTimers[hash]);
+      delete state.probeTimers[hash];
+    }
+  }, 1000);
+}
+
 function openDownload(hash) {
   const target = state.downloads.find((d) => d.hash === hash);
   if (!target) return;
@@ -340,6 +380,7 @@ function openDownload(hash) {
   setDetailTab("summary");
   $("download-modal").classList.add("open");
   renderDownloadDetail();
+  loadPeerProbes(hash).catch(() => {});
 }
 
 function closeDownload() {
@@ -398,10 +439,36 @@ function renderDownloadDetail() {
   $("detail-chunks-total").textContent = map.length;
 
   const addresses = d.source_addrs || [];
-  $("detail-sources-label").textContent = `${addresses.length || d.sources || 0} fuentes conocidas · ${d.active || 0} activas`;
-  $("detail-source-list").innerHTML = addresses.length
-    ? addresses.map((addr, i) => `<div class="detail-source"><span class="mono">${escapeHTML(addr)}</span><span class="pill">${i < (d.active || 0) ? "Activa" : "Conocida"}</span><span>${i < (d.active || 0) ? "—" : "—"}</span></div>`).join("")
-    : `<div class="hint">No hay direcciones de fuentes disponibles para esta descarga.</div>`;
+  const probe = state.probes[d.hash];
+  const probeButton = $("detail-probe");
+  if (probe) {
+    const results = probe.results || [];
+    const withFile = results.filter((x) => x.has_file).length;
+    const complete = results.filter((x) => x.complete).length;
+    $("detail-sources-label").textContent = `${results.length || addresses.length} sondeados · ${withFile} con archivo · ${complete} completos`;
+    probeButton.disabled = !!probe.probing;
+    probeButton.innerHTML = `<svg class="icon"><use href="#i-search"/></svg>${probe.probing ? "Verificando…" : "Volver a verificar"}`;
+    $("detail-probe-status").textContent = probe.probing
+      ? "Sondeando fuentes: TCP, hello y disponibilidad del archivo…"
+      : (probe.finished_at ? `Último sondeo: ${new Date(probe.finished_at).toLocaleString("es-ES")}` : "");
+    $("detail-source-list").innerHTML = results.length
+      ? results.map((x) => {
+          let status = "Sin conexión", cls = "bad";
+          if (x.complete) { status = "Completo"; cls = "ok"; }
+          else if (x.has_file) { status = `${x.available_parts}/${x.parts} partes`; cls = "warn"; }
+          else if (x.tcp) { status = "Sin archivo"; cls = "bad"; }
+          return `<div class="detail-source"><span class="mono">${escapeHTML(x.addr)}</span><span class="status ${cls}"><span class="dot"></span>${escapeHTML(status)}</span><span>${x.latency_ms ? x.latency_ms + " ms" : "—"}</span></div>`;
+        }).join("")
+      : `<div class="hint">No hay resultados todavía.</div>`;
+  } else {
+    $("detail-sources-label").textContent = `${addresses.length || d.sources || 0} fuentes conocidas · ${d.active || 0} activas`;
+    probeButton.disabled = false;
+    probeButton.innerHTML = `<svg class="icon"><use href="#i-search"/></svg>Verificar disponibilidad`;
+    $("detail-probe-status").textContent = "";
+    $("detail-source-list").innerHTML = addresses.length
+      ? addresses.map((addr) => `<div class="detail-source"><span class="mono">${escapeHTML(addr)}</span><span class="pill">Sin verificar</span><span>—</span></div>`).join("")
+      : `<div class="hint">No hay direcciones de fuentes disponibles para esta descarga.</div>`;
+  }
 
   const events = state.downloadEvents[d.hash] || [];
   $("detail-events").innerHTML = events.length
@@ -415,6 +482,7 @@ function handleDownloadAction(btn) {
   if (btn.dataset.pause) return pauseDownload(btn.dataset.pause);
   if (btn.dataset.resume) return resumeDownload(btn.dataset.resume);
   if (btn.dataset.retry) return retryDownload(btn.dataset.retry);
+  if (btn.dataset.probe) { openDownload(btn.dataset.probe); setDetailTab("sources"); return probeDownload(btn.dataset.probe); }
   if (btn.dataset.copyDownload) return copyDownloadLink(btn.dataset.copyDownload);
 }
 
@@ -1016,6 +1084,7 @@ $("download-modal").addEventListener("click", (e) => {
   const btn = e.target.closest("button");
   if (btn) handleDownloadAction(btn);
 });
+$("detail-probe").addEventListener("click", () => { if (state.detailHash) probeDownload(state.detailHash); });
 $("detail-close").addEventListener("click", closeDownload);
 $("detail-close-2").addEventListener("click", closeDownload);
 document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));

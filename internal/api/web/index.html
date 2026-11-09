@@ -425,7 +425,11 @@
         </div>
       </section>
       <section class="detail-panel" data-detail-panel="sources">
-        <div class="detail-toolbar"><span class="hint" id="detail-sources-label">—</span></div>
+        <div class="detail-toolbar">
+          <span class="hint" id="detail-sources-label">—</span>
+          <button class="btn small secondary" id="detail-probe"><svg class="icon"><use href="#i-search"/></svg>Verificar disponibilidad</button>
+        </div>
+        <p class="hint" id="detail-probe-status"></p>
         <div class="detail-sources" id="detail-source-list"></div>
       </section>
       <section class="detail-panel" data-detail-panel="events">

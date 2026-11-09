@@ -82,6 +82,10 @@ type Download struct {
 	cancelled      bool
 	paused         bool
 	retryScheduled bool
+	probing        bool
+	probeStarted   time.Time
+	probeFinished  time.Time
+	probes         map[string]PeerProbe
 	conns          map[net.Conn]struct{}
 	workerWG       sync.WaitGroup
 }
