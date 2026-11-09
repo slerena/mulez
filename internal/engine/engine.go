@@ -86,28 +86,37 @@ type Engine struct {
 	cfg Config
 	log *slog.Logger
 
-	mu            sync.RWMutex
-	status        Status
-	results       []SearchResult
-	server        *ServerConn
-	downloads     map[hash.Hash]*Download
-	downloadOrder []hash.Hash
-	callbacks     map[uint32]hash.Hash
-	pendingReasks map[string]hash.Hash
-	sourceScore   map[string]int
-	debugEvents   atomic.Bool
-	uploadMu      sync.Mutex
-	uploads       map[net.Conn]*uploadSession
-	listener      net.Listener
-	udpConn       *net.UDPConn
-	stateStore    *store.Store
-	knownServers  []store.ServerState
-	kadID         hash.Hash
-	kadSeed       []store.KadContactState
-	kad           *kadNode
-	pingInflight  map[string]bool
-	geo           *geo.Resolver
-	saveCancel    context.CancelFunc
+	mu                sync.RWMutex
+	status            Status
+	results           []SearchResult
+	server            *ServerConn
+	connectMu         sync.Mutex
+	connectGen        uint64
+	lastServer        string
+	reconnectTimer    *time.Timer
+	reconnectAttempts int
+	reconnectBase     time.Duration
+	reconnectMax      time.Duration
+	manualDisconnect  bool
+	activeConns       int
+	downloads         map[hash.Hash]*Download
+	downloadOrder     []hash.Hash
+	callbacks         map[uint32]hash.Hash
+	pendingReasks     map[string]hash.Hash
+	sourceScore       map[string]int
+	debugEvents       atomic.Bool
+	uploadMu          sync.Mutex
+	uploads           map[net.Conn]*uploadSession
+	listener          net.Listener
+	udpConn           *net.UDPConn
+	stateStore        *store.Store
+	knownServers      []store.ServerState
+	kadID             hash.Hash
+	kadSeed           []store.KadContactState
+	kad               *kadNode
+	pingInflight      map[string]bool
+	geo               *geo.Resolver
+	saveCancel        context.CancelFunc
 
 	eventMu  sync.Mutex
 	events   []EventLogEntry
@@ -150,6 +159,8 @@ func New(cfg Config) *Engine {
 	e := &Engine{
 		cfg:           cfg,
 		geo:           geo.New(),
+		reconnectBase: 30 * time.Second,
+		reconnectMax:  5 * time.Minute,
 		log:           cfg.Logger,
 		subs:          make(map[int]chan Event),
 		downloads:     make(map[hash.Hash]*Download),
@@ -444,16 +455,44 @@ func (e *Engine) Results() []SearchResult {
 
 // Connect dials an eD2k server and sends the login request.
 func (e *Engine) Connect(ctx context.Context, addr string) error {
-	e.Disconnect()
+	return e.connect(ctx, addr)
+}
+
+func (e *Engine) connect(ctx context.Context, addr string) error {
+	e.connectMu.Lock()
+	defer e.connectMu.Unlock()
+
+	e.stopReconnect()
+	e.mu.Lock()
+	e.manualDisconnect = false
+	e.connectGen++
+	gen := e.connectGen
+	e.mu.Unlock()
+	e.disconnectInternal(false)
+	e.mu.Lock()
+	e.lastServer = addr
+	e.mu.Unlock()
 
 	started := time.Now()
 	c, err := newServerConn(ctx, e, addr)
 	if err != nil {
+		e.mu.Lock()
+		stale := e.connectGen != gen
+		e.mu.Unlock()
+		if stale {
+			return err
+		}
 		e.setError(err)
+		e.scheduleReconnect()
 		return err
 	}
 	ping := int(time.Since(started).Milliseconds())
 	e.mu.Lock()
+	if e.manualDisconnect || e.connectGen != gen {
+		e.mu.Unlock()
+		c.Close()
+		return errors.New("connection cancelled")
+	}
 	e.server = c
 	e.status.Connected = true
 	e.status.ServerAddr = addr
@@ -465,6 +504,8 @@ func (e *Engine) Connect(ctx context.Context, addr string) error {
 	e.status.Version = ""
 	e.status.Users = 0
 	e.status.Files = 0
+	e.manualDisconnect = false
+	e.reconnectAttempts = 0
 	for _, known := range e.knownServers {
 		if known.Addr == addr {
 			e.status.ServerName = known.Name
@@ -481,18 +522,25 @@ func (e *Engine) Connect(ctx context.Context, addr string) error {
 	e.RecordEvent("connection", "ok", "Conectado al servidor eD2k", fmt.Sprintf("Servidor: %s\nPing: %d ms", addr, ping))
 
 	go c.readLoop()
+	go c.keepaliveLoop()
 	return nil
 }
 
-// Disconnect closes the server connection.
+// Disconnect closes the server connection intentionally.
 func (e *Engine) Disconnect() {
+	e.disconnectInternal(true)
+}
+
+func (e *Engine) disconnectInternal(manual bool) {
+	e.stopReconnect()
 	e.mu.Lock()
 	c := e.server
 	e.server = nil
-	if e.status.Connected {
-		e.status.Connected = false
-		e.status.Updated = time.Now()
+	if manual {
+		e.manualDisconnect = true
+		e.connectGen++
 	}
+	e.clearServerStatusLocked(manual)
 	e.mu.Unlock()
 	if c != nil {
 		c.Close()
@@ -501,7 +549,63 @@ func (e *Engine) Disconnect() {
 	e.persist()
 }
 
-// Search sends a keyword search to the connected server.
+func (e *Engine) clearServerStatusLocked(clearError bool) {
+	e.status.Connected = false
+	e.status.ServerAddr = ""
+	e.status.ServerName = ""
+	e.status.ClientID = 0
+	e.status.ClientIDHex = ""
+	e.status.LowID = false
+	e.status.Users = 0
+	e.status.Files = 0
+	e.status.PingMS = 0
+	e.status.Description = ""
+	e.status.Message = ""
+	e.status.Version = ""
+	if clearError {
+		e.status.Error = ""
+	}
+	e.status.Updated = time.Now()
+}
+
+func (e *Engine) stopReconnect() {
+	e.mu.Lock()
+	if e.reconnectTimer != nil {
+		e.reconnectTimer.Stop()
+		e.reconnectTimer = nil
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) scheduleReconnect() {
+	e.mu.Lock()
+	if e.manualDisconnect || e.lastServer == "" || e.reconnectTimer != nil {
+		e.mu.Unlock()
+		return
+	}
+	e.reconnectAttempts++
+	delay := e.reconnectBase
+	for i := 1; i < e.reconnectAttempts && delay < e.reconnectMax; i++ {
+		delay *= 2
+	}
+	if delay > e.reconnectMax {
+		delay = e.reconnectMax
+	}
+	addr := e.lastServer
+	e.reconnectTimer = time.AfterFunc(delay, func() {
+		e.mu.Lock()
+		e.reconnectTimer = nil
+		manual := e.manualDisconnect
+		e.mu.Unlock()
+		if manual {
+			return
+		}
+		e.RecordEvent("connection", "info", "Reconectando al servidor eD2k", addr)
+		_ = e.connect(context.Background(), addr)
+	})
+	e.mu.Unlock()
+}
+
 func (e *Engine) Search(query string) error {
 	return e.SearchNetwork(query, "all")
 }
@@ -678,13 +782,18 @@ func (e *Engine) onSearchResults(results []SearchResult) {
 	}
 }
 
-func (e *Engine) onDisconnected(err error) {
+func (e *Engine) onDisconnected(sc *ServerConn, err error) {
 	e.mu.Lock()
-	e.status.Connected = false
-	e.status.Updated = time.Now()
+	if e.server != sc {
+		e.mu.Unlock()
+		return
+	}
+	e.server = nil
+	e.clearServerStatusLocked(false)
 	if err != nil {
 		e.status.Error = err.Error()
 	}
+	manual := e.manualDisconnect
 	e.mu.Unlock()
 	if err != nil {
 		e.RecordEvent("connection", "error", "Desconectado del servidor eD2k", err.Error())
@@ -692,6 +801,9 @@ func (e *Engine) onDisconnected(err error) {
 		e.RecordEvent("connection", "warn", "Desconectado del servidor eD2k", "Conexión cerrada")
 	}
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
+	if !manual {
+		e.scheduleReconnect()
+	}
 }
 
 func (e *Engine) SetDebugEvents(enabled bool) {

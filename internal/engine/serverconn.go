@@ -20,11 +20,12 @@ import (
 
 // ServerConn is one TCP connection to an eD2k server.
 type ServerConn struct {
-	e      *Engine
-	conn   net.Conn
-	addr   string
-	wmu    sync.Mutex
-	closed atomic.Bool
+	e            *Engine
+	conn         net.Conn
+	addr         string
+	wmu          sync.Mutex
+	closed       atomic.Bool
+	lastActivity atomic.Int64
 }
 
 func newServerConn(ctx context.Context, e *Engine, addr string) (*ServerConn, error) {
@@ -34,6 +35,7 @@ func newServerConn(ctx context.Context, e *Engine, addr string) (*ServerConn, er
 		return nil, fmt.Errorf("connect %s: %w", addr, err)
 	}
 	sc := &ServerConn{e: e, conn: c, addr: addr}
+	sc.lastActivity.Store(time.Now().Unix())
 	if err := sc.sendLogin(); err != nil {
 		c.Close()
 		return nil, err
@@ -89,21 +91,22 @@ func (s *ServerConn) readLoop() {
 				return
 			}
 			if errors.Is(err, io.EOF) {
-				s.e.onDisconnected(nil)
+				s.e.onDisconnected(s, nil)
 				return
 			}
 			s.e.log.Debug("server read failed", "addr", s.addr, "err", err)
-			s.e.onDisconnected(err)
+			s.e.onDisconnected(s, err)
 			return
 		}
 		if p.IsPacked() {
 			u, err := p.Unpack(wire.MaxDecompressed, wire.ProtocolED2K)
 			if err != nil {
-				s.e.onDisconnected(fmt.Errorf("decompress server packet: %w", err))
+				s.e.onDisconnected(s, fmt.Errorf("decompress server packet: %w", err))
 				return
 			}
 			p = u
 		}
+		s.lastActivity.Store(time.Now().Unix())
 		s.e.log.Debug("server packet", "opcode", fmt.Sprintf("0x%02X", p.Opcode), "bytes", len(p.Payload), "payload", hex.EncodeToString(p.Payload))
 		if err := s.handle(p); err != nil {
 			s.e.log.Warn("server packet error", "addr", s.addr, "opcode", fmt.Sprintf("0x%02X", p.Opcode), "err", err)
@@ -195,6 +198,31 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 	default:
 		s.e.log.Debug("unhandled server opcode", "opcode", fmt.Sprintf("0x%02X", p.Opcode), "bytes", len(p.Payload))
 		return nil
+	}
+}
+
+func (s *ServerConn) keepaliveLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		if s.closed.Load() {
+			return
+		}
+		if time.Since(time.Unix(s.lastActivity.Load(), 0)) < 90*time.Second {
+			continue
+		}
+		// OP_OFFERFILES with zero files is the same keepalive ping eMule/aMule
+		// uses when there has been no server traffic for a while.
+		if err := s.Send(ed2k.OpOfferFiles, []byte{0, 0, 0, 0}); err != nil {
+			s.Close()
+			s.e.onDisconnected(s, fmt.Errorf("server keepalive: %w", err))
+			return
+		}
+		// Extend the read deadline as well: a healthy but quiet server should
+		// not be disconnected just because it has no status updates to send.
+		_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
+		s.lastActivity.Store(time.Now().Unix())
+		s.e.log.Debug("server keepalive sent", "addr", s.addr)
 	}
 }
 

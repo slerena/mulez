@@ -90,7 +90,19 @@ func (e *Engine) acceptLoop(ln net.Listener) {
 			e.log.Warn("peer accept failed", "err", err)
 			continue
 		}
-		go e.handleIncoming(c)
+		e.mu.Lock()
+		if e.activeConns >= 128 {
+			e.mu.Unlock()
+			_ = c.Close()
+			e.RecordEvent("security", "warn", "Conexión entrante rechazada", "Límite de 128 conexiones activas alcanzado")
+			continue
+		}
+		e.activeConns++
+		e.mu.Unlock()
+		go func() {
+			defer func() { e.mu.Lock(); e.activeConns--; e.mu.Unlock() }()
+			e.handleIncoming(c)
+		}()
 	}
 }
 
@@ -441,6 +453,9 @@ func (e *Engine) takeCallback(id uint32) hash.Hash {
 
 func (e *Engine) requestCallback(h hash.Hash, src ed2k.Source) {
 	e.mu.Lock()
+	if len(e.callbacks) > 2048 {
+		e.callbacks = make(map[uint32]hash.Hash)
+	}
 	e.callbacks[src.ClientID] = h
 	srv := e.server
 	e.mu.Unlock()

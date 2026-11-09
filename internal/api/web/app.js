@@ -617,16 +617,16 @@ function renderStatus() {
   $("server-status").innerHTML = `<span class="dot ${connected ? "green" : ""}"></span>${connected ? "Online" : "Sin conexión"}`;
   $("server-name").textContent = connected ? name : "Sin conexión";
   $("server-addr").textContent = connected ? (s.server_addr || "") : "Conecta a un servidor eD2k.";
-  $("server-client-id").textContent = s.client_id_hex || "—";
+  $("server-client-id").textContent = connected ? (s.client_id_hex || "—") : "—";
   $("server-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
   $("server-users").textContent = connected ? formatInt(s.users) : "—";
   $("server-files").textContent = connected ? formatInt(s.files) : "—";
   $("server-ping").textContent = connected && s.ping_ms ? `${s.ping_ms} ms` : "—";
-  $("server-version").textContent = s.version || "—";
+  $("server-version").textContent = connected ? (s.version || "—") : "—";
   $("server-flag").textContent = connected ? flagEmoji(s.country_code) : "";
   $("conn-flag").textContent = connected ? flagEmoji(s.country_code) : "";
-  $("server-description").textContent = s.description || "Sin descripción.";
-  $("server-message").textContent = s.message || "Sin mensaje de bienvenida.";
+  $("server-description").textContent = connected ? (s.description || "Sin descripción.") : "Sin conexión.";
+  $("server-message").textContent = connected ? (s.message || "Sin mensaje de bienvenida.") : "Conecta a un servidor eD2k para ver su mensaje.";
   $("disconnect-btn").disabled = !connected;
   if ($("app-version")) $("app-version").textContent = `v${s.app_version || "dev"} · motor MuleZ`;
 
@@ -884,7 +884,7 @@ function renderServers() {
   $("servers-count").textContent = `${servers.length} servidor${servers.length === 1 ? "" : "es"}`;
   const body = $("servers-body");
   if (!body) return;
-  const connected = s.server_addr;
+  const connected = s.connected ? s.server_addr : "";
   const ordered = servers.slice().sort((a, b) => {
     if (a.addr === connected) return -1;
     if (b.addr === connected) return 1;

@@ -533,6 +533,13 @@ func (e *Engine) scoreOf(addr string) int {
 
 func (e *Engine) scoreSource(addr string, delta int) {
 	e.mu.Lock()
+	if len(e.sourceScore) > 4096 {
+		for k, score := range e.sourceScore {
+			if score <= 0 {
+				delete(e.sourceScore, k)
+			}
+		}
+	}
 	e.sourceScore[addr] += delta
 	e.mu.Unlock()
 }
@@ -594,6 +601,7 @@ func (e *Engine) checkStalled(d *Download) {
 	if stalled {
 		e.emitDownloads()
 		e.persist()
+		e.RecordEvent("download", "error", "Descarga sin fuentes alcanzables", d.Hash.String())
 	}
 	if schedule {
 		time.AfterFunc(30*time.Second, func() { e.autoRetry(h) })

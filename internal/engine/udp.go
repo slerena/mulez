@@ -66,6 +66,9 @@ func (e *Engine) handlePeerUDP(p *wire.Packet, addr *net.UDPAddr) {
 		e.handleReaskAck(p, addr)
 
 	case ed2k.OpFileNotFound, ed2k.OpQueueFull:
+		e.mu.Lock()
+		delete(e.pendingReasks, addr.String())
+		e.mu.Unlock()
 		e.log.Debug("peer UDP queue response", "opcode", fmt.Sprintf("0x%02X", p.Opcode), "from", addr.String())
 
 	case ed2k.OpPortTest:
@@ -76,6 +79,9 @@ func (e *Engine) handlePeerUDP(p *wire.Packet, addr *net.UDPAddr) {
 func (e *Engine) handleReaskAck(p *wire.Packet, addr *net.UDPAddr) {
 	e.mu.Lock()
 	h, ok := e.pendingReasks[addr.String()]
+	if ok {
+		delete(e.pendingReasks, addr.String())
+	}
 	e.mu.Unlock()
 	if !ok {
 		return
@@ -115,6 +121,9 @@ func (e *Engine) sendReask(d *Download, peer string, udpPort uint16, udpVer uint
 	}
 	payload := buildReaskPayload(h, parts, udpVer)
 	e.mu.Lock()
+	if len(e.pendingReasks) > 4096 {
+		e.pendingReasks = make(map[string]hash.Hash)
+	}
 	e.pendingReasks[dst.String()] = h
 	e.mu.Unlock()
 	if err := e.sendUDP(dst, wire.ProtocolEMule, ed2k.OpReaskFilePing, payload); err != nil {
