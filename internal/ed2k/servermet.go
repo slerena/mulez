@@ -63,7 +63,9 @@ func ParseServerMet(r io.Reader) ([]ServerMetEntry, error) {
 		}
 		name := ""
 		for _, t := range tags {
-			if t.Name == "" && t.NameID == TagServerName && t.Type == wire.TagString {
+			nameID := t.Name == "" && t.NameID == TagServerName
+			compactNameID := len(t.Name) == 1 && t.Name[0] == TagServerName
+			if (nameID || compactNameID) && t.Type == wire.TagString {
 				name = t.Str
 				break
 			}

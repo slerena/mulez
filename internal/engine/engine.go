@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mulez/internal/ed2k"
+	"mulez/internal/geo"
 	"mulez/internal/hash"
 	"mulez/internal/store"
 )
@@ -46,6 +47,11 @@ type Status struct {
 	Users       uint32    `json:"users"`
 	Files       uint32    `json:"files"`
 	Error       string    `json:"error,omitempty"`
+	PingMS      int       `json:"ping_ms"`
+	Description string    `json:"description,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	Version     string    `json:"version,omitempty"`
+	CountryCode string    `json:"country_code,omitempty"`
 	Updated     time.Time `json:"updated"`
 }
 
@@ -86,6 +92,8 @@ type Engine struct {
 	udpConn       *net.UDPConn
 	stateStore    *store.Store
 	knownServers  []store.ServerState
+	pingInflight  map[string]bool
+	geo           *geo.Resolver
 	saveCancel    context.CancelFunc
 
 	subMu sync.Mutex
@@ -124,11 +132,13 @@ func New(cfg Config) *Engine {
 	}
 	e := &Engine{
 		cfg:           cfg,
+		geo:           geo.New(),
 		log:           cfg.Logger,
 		subs:          make(map[int]chan Event),
 		downloads:     make(map[hash.Hash]*Download),
 		callbacks:     make(map[uint32]hash.Hash),
 		pendingReasks: make(map[string]hash.Hash),
+		pingInflight:  make(map[string]bool),
 		sourceScore:   make(map[string]int),
 		status: Status{
 			Updated: time.Now(),
@@ -257,23 +267,50 @@ func (e *Engine) restoreState(st store.State) {
 }
 
 func (e *Engine) rememberServer(addr, name string) {
-	if addr == "" {
+	e.rememberServerState(store.ServerState{Addr: addr, Name: name, LastSeen: time.Now()})
+}
+
+func (e *Engine) rememberServerState(st store.ServerState) {
+	if st.Addr == "" {
 		return
+	}
+	if st.LastSeen.IsZero() {
+		st.LastSeen = time.Now()
 	}
 	e.mu.Lock()
 	found := false
 	for i := range e.knownServers {
-		if e.knownServers[i].Addr == addr {
-			if name != "" {
-				e.knownServers[i].Name = name
-			}
-			e.knownServers[i].LastSeen = time.Now()
-			found = true
-			break
+		if e.knownServers[i].Addr != st.Addr {
+			continue
 		}
+		s := &e.knownServers[i]
+		if st.Name != "" {
+			s.Name = st.Name
+		}
+		if st.Description != "" {
+			s.Description = st.Description
+		}
+		if st.Message != "" {
+			s.Message = st.Message
+		}
+		if st.Version != "" {
+			s.Version = st.Version
+		}
+		if st.Users != 0 {
+			s.Users = st.Users
+		}
+		if st.Files != 0 {
+			s.Files = st.Files
+		}
+		if st.PingMS != 0 {
+			s.PingMS = st.PingMS
+		}
+		s.LastSeen = st.LastSeen
+		found = true
+		break
 	}
 	if !found {
-		e.knownServers = append(e.knownServers, store.ServerState{Addr: addr, Name: name, LastSeen: time.Now()})
+		e.knownServers = append(e.knownServers, st)
 	}
 	e.mu.Unlock()
 	e.persist()
@@ -283,7 +320,20 @@ func (e *Engine) rememberServer(addr, name string) {
 func (e *Engine) RememberServers(entries []ed2k.ServerMetEntry) {
 	for _, s := range entries {
 		addr := net.JoinHostPort(s.IP.String(), fmt.Sprintf("%d", s.Port))
-		e.rememberServer(addr, s.Name)
+		users := uint32(tagUint(s.Tags, ed2k.TagServerUsers))
+		if users == 0 {
+			users = uint32(tagUintNamed(s.Tags, "users"))
+		}
+		e.rememberServerState(store.ServerState{
+			Addr:        addr,
+			Name:        s.Name,
+			Description: tagString(s.Tags, ed2k.TagServerDesc),
+			Version:     tagString(s.Tags, ed2k.TagServerVer),
+			Users:       users,
+			Files:       uint32(tagUintNamed(s.Tags, "files")),
+			PingMS:      int(tagUint(s.Tags, ed2k.TagServerPing)),
+			LastSeen:    time.Now(),
+		})
 	}
 }
 
@@ -301,8 +351,48 @@ func (e *Engine) Config() Config { return e.cfg }
 // Status returns a copy of the current status.
 func (e *Engine) Status() Status {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.status
+	st := e.status
+	e.mu.RUnlock()
+	st.CountryCode = e.countryCode(st.ServerAddr)
+	return st
+}
+
+func (e *Engine) pingServer(addr string) {
+	if addr == "" {
+		return
+	}
+	e.mu.Lock()
+	if e.pingInflight == nil {
+		e.pingInflight = make(map[string]bool)
+	}
+	if e.pingInflight[addr] {
+		e.mu.Unlock()
+		return
+	}
+	e.pingInflight[addr] = true
+	e.mu.Unlock()
+	go func() {
+		started := time.Now()
+		conn, err := net.DialTimeout("tcp", addr, 1500*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			e.rememberServerState(store.ServerState{Addr: addr, PingMS: int(time.Since(started).Milliseconds()), LastSeen: time.Now()})
+		}
+		e.mu.Lock()
+		delete(e.pingInflight, addr)
+		e.mu.Unlock()
+	}()
+}
+
+func (e *Engine) countryCode(addr string) string {
+	if addr == "" || e.geo == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return e.geo.Country(host)
 }
 
 // Results returns a copy of the current search results.
@@ -318,20 +408,38 @@ func (e *Engine) Results() []SearchResult {
 func (e *Engine) Connect(ctx context.Context, addr string) error {
 	e.Disconnect()
 
+	started := time.Now()
 	c, err := newServerConn(ctx, e, addr)
 	if err != nil {
 		e.setError(err)
 		return err
 	}
+	ping := int(time.Since(started).Milliseconds())
 	e.mu.Lock()
 	e.server = c
 	e.status.Connected = true
 	e.status.ServerAddr = addr
 	e.status.Error = ""
+	e.status.PingMS = ping
+	e.status.ServerName = ""
+	e.status.Description = ""
+	e.status.Message = ""
+	e.status.Version = ""
+	e.status.Users = 0
+	e.status.Files = 0
+	for _, known := range e.knownServers {
+		if known.Addr == addr {
+			e.status.ServerName = known.Name
+			e.status.Description = known.Description
+			e.status.Message = known.Message
+			e.status.Version = known.Version
+			break
+		}
+	}
 	e.status.Updated = time.Now()
 	e.mu.Unlock()
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
-	e.rememberServer(addr, "")
+	e.rememberServerState(store.ServerState{Addr: addr, PingMS: ping, LastSeen: time.Now()})
 
 	go c.readLoop()
 	return nil
@@ -444,16 +552,22 @@ func (e *Engine) onIDChange(id uint32) {
 	e.resumeDownloads()
 }
 
-func (e *Engine) onServerIdent(name string) {
+func (e *Engine) onServerIdent(name, description, version string) {
 	e.mu.Lock()
 	if name != "" {
 		e.status.ServerName = name
+	}
+	if description != "" {
+		e.status.Description = description
+	}
+	if version != "" {
+		e.status.Version = version
 	}
 	e.status.Updated = time.Now()
 	addr := e.status.ServerAddr
 	e.mu.Unlock()
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
-	e.rememberServer(addr, name)
+	e.rememberServerState(store.ServerState{Addr: addr, Name: name, Description: description, Version: version, LastSeen: time.Now()})
 }
 
 func (e *Engine) onServerStatus(users, files uint32) {
@@ -461,8 +575,20 @@ func (e *Engine) onServerStatus(users, files uint32) {
 	e.status.Users = users
 	e.status.Files = files
 	e.status.Updated = time.Now()
+	addr := e.status.ServerAddr
 	e.mu.Unlock()
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
+	e.rememberServerState(store.ServerState{Addr: addr, Users: users, Files: files, LastSeen: time.Now()})
+}
+
+func (e *Engine) onServerMessage(text string) {
+	e.mu.Lock()
+	e.status.Message = text
+	e.status.Updated = time.Now()
+	addr := e.status.ServerAddr
+	e.mu.Unlock()
+	e.emit(Event{Type: "status", Status: ptr(e.Status())})
+	e.rememberServerState(store.ServerState{Addr: addr, Message: text, LastSeen: time.Now()})
 }
 
 func (e *Engine) onSearchResults(results []SearchResult) {

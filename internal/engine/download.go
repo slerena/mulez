@@ -30,6 +30,7 @@ const (
 	DownloadVerifying   = "verifying"
 	DownloadComplete    = "complete"
 	DownloadError       = "error"
+	DownloadPaused      = "paused"
 )
 
 // DownloadSnapshot is the public view of a download.
@@ -75,6 +76,7 @@ type Download struct {
 	activeWorkers int
 	finalizing    bool
 	cancelled     bool
+	paused        bool
 	conns         map[net.Conn]struct{}
 	workerWG      sync.WaitGroup
 }
@@ -94,7 +96,7 @@ func (d *Download) allDoneLocked() bool {
 func (d *Download) claimPart() (int, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.cancelled {
+	if d.cancelled || d.paused {
 		return 0, false
 	}
 	if len(d.claims) != len(d.Parts) {
@@ -237,7 +239,7 @@ func (e *Engine) resumeDownloads() {
 		d.mu.RLock()
 		state, running, sources, h, size := d.State, d.running, len(d.Sources), d.Hash, d.Size
 		d.mu.RUnlock()
-		if state == DownloadComplete || running {
+		if state == DownloadComplete || state == DownloadPaused || running {
 			continue
 		}
 		if sources > 0 {
@@ -248,6 +250,83 @@ func (e *Engine) resumeDownloads() {
 			e.log.Debug("cannot resume download yet", "hash", h.String(), "err", err)
 		}
 	}
+}
+
+// PauseDownload stops a transfer without losing its partial file or sources.
+func (e *Engine) PauseDownload(h hash.Hash) error {
+	d := e.findDownload(h)
+	if d == nil {
+		return errors.New("download not found")
+	}
+	d.mu.Lock()
+	if d.State == DownloadComplete {
+		d.mu.Unlock()
+		return errors.New("download is already complete")
+	}
+	d.paused = true
+	d.State = DownloadPaused
+	d.Err = ""
+	conns := make([]net.Conn, 0, len(d.conns))
+	for c := range d.conns {
+		conns = append(conns, c)
+	}
+	d.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	e.emitDownloads()
+	e.persist()
+	return nil
+}
+
+// ResumeDownload resumes a paused transfer.
+func (e *Engine) ResumeDownload(h hash.Hash) error {
+	d := e.findDownload(h)
+	if d == nil {
+		return errors.New("download not found")
+	}
+	d.mu.Lock()
+	if d.State == DownloadComplete {
+		d.mu.Unlock()
+		return errors.New("download is already complete")
+	}
+	d.paused = false
+	d.State = DownloadQueued
+	d.Err = ""
+	d.nextSource = 0
+	d.mu.Unlock()
+	e.emitDownloads()
+	e.persist()
+	_ = e.GetSources(h, d.Size)
+	e.startNextSource(d)
+	return nil
+}
+
+// RetryDownload requeues a failed transfer and asks the server for fresh
+// sources before trying the known ones again.
+func (e *Engine) RetryDownload(h hash.Hash) error {
+	d := e.findDownload(h)
+	if d == nil {
+		return errors.New("download not found")
+	}
+	d.mu.Lock()
+	if d.State == DownloadComplete {
+		d.mu.Unlock()
+		return errors.New("download is already complete")
+	}
+	d.paused = false
+	d.State = DownloadQueued
+	d.Err = ""
+	// Drop the previous source list: older builds and stale server
+	// answers can contain unusable entries. Ask the server again.
+	d.Sources = nil
+	d.nextSource = 0
+	d.mu.Unlock()
+	e.emitDownloads()
+	e.persist()
+	_ = e.GetSources(h, d.Size)
+	e.startNextSource(d)
+	return nil
 }
 
 // RemoveDownload stops a transfer and optionally deletes its .part/final file.
@@ -426,7 +505,7 @@ func (e *Engine) fillWorkers(d *Download) {
 	}
 	for {
 		d.mu.Lock()
-		if d.State == DownloadComplete || d.finalizing {
+		if d.State == DownloadComplete || d.State == DownloadPaused || d.finalizing || d.paused {
 			d.mu.Unlock()
 			return
 		}
@@ -452,8 +531,8 @@ func (e *Engine) fillWorkers(d *Download) {
 
 func (e *Engine) checkStalled(d *Download) {
 	d.mu.Lock()
-	stalled := !d.cancelled && d.activeWorkers == 0 && !d.finalizing && d.State != DownloadComplete &&
-		!d.allDoneLocked() && d.nextSource >= len(d.Sources) && d.started
+	stalled := !d.cancelled && !d.paused && d.activeWorkers == 0 && !d.finalizing && d.State != DownloadComplete &&
+		d.State != DownloadPaused && !d.allDoneLocked() && d.nextSource >= len(d.Sources) && d.started
 	if stalled {
 		d.State = DownloadError
 		d.Err = "no reachable sources"
@@ -473,11 +552,12 @@ func (e *Engine) runWorker(d *Download, peerAddr string) {
 	all := d.allDoneLocked()
 	more := d.nextSource < len(d.Sources)
 	active := d.activeWorkers
+	paused := d.paused
 	d.mu.Unlock()
 	d.mu.RLock()
 	cancelled := d.cancelled
 	d.mu.RUnlock()
-	if cancelled {
+	if cancelled || paused {
 		return
 	}
 	if err != nil {
@@ -801,39 +881,55 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 			return err
 		}
 		e.log.Debug("request parts", "part", partIndex, "starts", req.Starts, "ends", req.Ends)
+		// A peer may send the requested blocks in any order, and may split
+		// each block into several OP_SENDINGPART packets. Track the next
+		// expected offset for every requested block instead of assuming
+		// the blocks arrive in request order.
+		want := make([]uint32, count)
+		done := make([]bool, count)
 		for j := 0; j < count; j++ {
-			wantStart := req.Starts[j]
-			wantEnd := req.Ends[j]
-			for wantStart <= wantEnd {
-				p, err := readUntil(conn, ed2k.OpSendingPart)
-				if err != nil {
-					return fmt.Errorf("part %d block %d: %w", partIndex, j, err)
-				}
-				sp, err := ed2k.ParseSendingPart(p.Payload)
-				if err != nil {
-					n := len(p.Payload)
-					if n > 32 {
-						n = 32
-					}
-					return fmt.Errorf("parse sending part (%d bytes, head=%x): %w", len(p.Payload), p.Payload[:n], err)
-				}
-				if sp.Hash != d.Hash {
-					return errors.New("block for a different file")
-				}
-				// A peer may split a requested block into several packets.
-				if sp.Start != wantStart || sp.End > wantEnd {
-					return fmt.Errorf("unexpected chunk %d-%d, wanted %d-%d", sp.Start, sp.End, wantStart, wantEnd)
-				}
-				if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
-					return err
-				}
-				e.log.Debug("recv part chunk", "part", partIndex, "start", sp.Start, "end", sp.End, "bytes", len(sp.Data))
-				wantStart = sp.End + 1
-				d.mu.Lock()
-				d.State = DownloadDownloading
-				d.mu.Unlock()
-				e.emitDownloads()
+			want[j] = req.Starts[j]
+		}
+		remaining := count
+		for remaining > 0 {
+			p, err := readUntil(conn, ed2k.OpSendingPart)
+			if err != nil {
+				return fmt.Errorf("part %d: %w", partIndex, err)
 			}
+			sp, err := ed2k.ParseSendingPart(p.Payload)
+			if err != nil {
+				n := len(p.Payload)
+				if n > 32 {
+					n = 32
+				}
+				return fmt.Errorf("parse sending part (%d bytes, head=%x): %w", len(p.Payload), p.Payload[:n], err)
+			}
+			if sp.Hash != d.Hash {
+				return errors.New("block for a different file")
+			}
+			idx := -1
+			for j := 0; j < count; j++ {
+				if !done[j] && sp.Start == want[j] && sp.End <= req.Ends[j] {
+					idx = j
+					break
+				}
+			}
+			if idx < 0 {
+				return fmt.Errorf("unexpected chunk %d-%d (part %d, expected one of %v)", sp.Start, sp.End, partIndex, want)
+			}
+			if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
+				return err
+			}
+			e.log.Debug("recv part chunk", "part", partIndex, "start", sp.Start, "end", sp.End, "bytes", len(sp.Data))
+			want[idx] = sp.End + 1
+			if want[idx] > req.Ends[idx] {
+				done[idx] = true
+				remaining--
+			}
+			d.mu.Lock()
+			d.State = DownloadDownloading
+			d.mu.Unlock()
+			e.emitDownloads()
 		}
 	}
 

@@ -74,6 +74,13 @@ open https://127.0.0.1:8080/
 En la web puedes conectar, buscar el archivo de prueba y descargarlo. El
 archivo aparece en `./data/downloads/`.
 
+## Descargas
+
+Desde la tabla de descargas se puede pausar, reanudar, reintentar, copiar el
+enlace eD2k y quitar la descarga. El diálogo de borrado es propio de la web e
+incluye la opción de borrar también el archivo parcial o completado. Las
+descargas pausadas se conservan en `state.json` y siguen pausadas al reiniciar.
+
 ## Persistencia y resume
 
 `mulezd` guarda `state.json` en el directorio `-data`:
@@ -147,6 +154,10 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/results` | resultados de búsqueda |
 | POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name","client_id","port"}` |
 | GET | `/api/downloads` | descargas y progreso |
+| POST | `/api/downloads/{hash}/pause` | pausar una descarga |
+| POST | `/api/downloads/{hash}/resume` | reanudar una descarga |
+| POST | `/api/downloads/{hash}/retry` | reintentar una descarga fallida |
+| DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
 
 Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.

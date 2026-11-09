@@ -40,9 +40,16 @@ type DownloadState struct {
 
 // ServerState is a known eD2k server.
 type ServerState struct {
-	Addr     string    `json:"addr"`
-	Name     string    `json:"name,omitempty"`
-	LastSeen time.Time `json:"last_seen,omitempty"`
+	Addr        string    `json:"addr"`
+	Name        string    `json:"name,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	Version     string    `json:"version,omitempty"`
+	Users       uint32    `json:"users,omitempty"`
+	Files       uint32    `json:"files,omitempty"`
+	PingMS      int       `json:"ping_ms,omitempty"`
+	CountryCode string    `json:"country_code,omitempty"`
+	LastSeen    time.Time `json:"last_seen,omitempty"`
 }
 
 // Store serializes State changes and writes them atomically.

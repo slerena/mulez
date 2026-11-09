@@ -69,6 +69,9 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/results", a.results)
 	protected.HandleFunc("GET /api/downloads", a.downloads)
 	protected.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
+	protected.HandleFunc("POST /api/downloads/{hash}/pause", a.pauseDownload)
+	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
+	protected.HandleFunc("POST /api/downloads/{hash}/retry", a.retryDownload)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
 	protected.HandleFunc("GET /api/events", a.events)
 	protected.HandleFunc("GET /api/settings", a.getSettings)
@@ -226,8 +229,48 @@ func (a *API) removeDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
 	}
-	if err := a.e.RemoveDownload(h, true); err != nil {
+	deleteFiles := r.URL.Query().Get("delete_files") != "0"
+	if err := a.e.RemoveDownload(h, deleteFiles); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) pauseDownload(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	if err := a.e.PauseDownload(h); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) resumeDownload(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	if err := a.e.ResumeDownload(h); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	if err := a.e.RetryDownload(h); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

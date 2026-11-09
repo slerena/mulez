@@ -417,7 +417,11 @@ func (f FoundSources) Marshal() []byte {
 	b.Write(f.Hash[:])
 	b.WriteByte(byte(len(f.Sources)))
 	for _, s := range f.Sources {
-		writeU32(&b, s.ClientID)
+		// Source IDs are transmitted as raw IPv4 bytes, not as a
+		// little-endian uint32. ClientID stores the network-order value.
+		var ip [4]byte
+		binary.BigEndian.PutUint32(ip[:], s.ClientID)
+		b.Write(ip[:])
 		writeU16(&b, s.Port)
 	}
 	return b.Bytes()
@@ -435,15 +439,15 @@ func ParseFoundSources(payload []byte) (*FoundSources, error) {
 	}
 	out := &FoundSources{Hash: h, Sources: make([]Source, 0, count)}
 	for i := 0; i < int(count); i++ {
-		id, err := readU32(r)
-		if err != nil {
+		var ip [4]byte
+		if _, err := io.ReadFull(r, ip[:]); err != nil {
 			return nil, err
 		}
 		port, err := readU16(r)
 		if err != nil {
 			return nil, err
 		}
-		out.Sources = append(out.Sources, Source{ClientID: id, Port: port})
+		out.Sources = append(out.Sources, Source{ClientID: binary.BigEndian.Uint32(ip[:]), Port: port})
 	}
 	return out, nil
 }

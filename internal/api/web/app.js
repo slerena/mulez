@@ -16,6 +16,7 @@ const state = {
   searchSortDir: -1,
   searchPage: 1,
   searchPageSize: 50,
+  pendingDelete: null,
   _downloadStates: new Map(),
 };
 
@@ -57,6 +58,11 @@ function formatSpeed(bps) {
 
 function formatInt(n) {
   return Number(n || 0).toLocaleString("es-ES");
+}
+
+function flagEmoji(code) {
+  if (!/^[A-Za-z]{2}$/.test(String(code || ""))) return "";
+  return String.fromCodePoint(...String(code).toUpperCase().split("").map((c) => 0x1F1E6 + c.charCodeAt(0) - 65));
 }
 
 function shortHash(h) {
@@ -101,6 +107,7 @@ function statusInfo(d) {
     case "queued_peer": return { label: "En cola", cls: "warn" };
     case "connecting": return { label: "Conectando", cls: "info" };
     case "queued": return { label: "En cola", cls: "warn" };
+    case "paused": return { label: "Pausada", cls: "warn" };
     default: return { label: d.state || "—", cls: "" };
   }
 }
@@ -108,7 +115,7 @@ function statusInfo(d) {
 function progressClass(d) {
   if (d.state === "complete") return "green";
   if (d.state === "error") return "red";
-  if (d.state === "queued" || d.state === "queued_peer") return "amber";
+  if (d.state === "queued" || d.state === "queued_peer" || d.state === "paused") return "amber";
   return "";
 }
 
@@ -142,7 +149,12 @@ function downloadRow(d, compact) {
   const sub = compact
     ? `${formatBytes(d.size)} · ${d.sources || 0} fuentes`
     : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
-  const remove = `<button class="btn small icon-only" title="Quitar" data-remove="${d.hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
+  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-copy-download="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-link"/></svg></button>`;
+  const remove = `<button class="btn small icon-only" title="Quitar descarga" data-remove="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
+  const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-retry="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
+  const pause = d.state === "paused"
+    ? `<button class="btn small icon-only" title="Reanudar" data-resume="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-play"/></svg></button>`
+    : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-pause="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
   const status = `<span class="status ${info.cls}"><span class="dot"></span>${info.label}</span>`;
   if (compact) {
     return `
@@ -160,7 +172,7 @@ function downloadRow(d, compact) {
       <td class="num">${speed ? formatSpeed(speed) : "—"}</td>
       <td class="num">${d.sources || 0}</td>
       <td>${status}</td>
-      <td class="actions">${remove}</td>
+      <td class="actions">${pause}${retry}${copy}${remove}</td>
     </tr>`;
 }
 
@@ -233,7 +245,19 @@ function renderDownloads() {
 
 function attachDownloadActions() {
   document.querySelectorAll("[data-remove]").forEach((btn) => {
-    btn.addEventListener("click", () => removeDownload(btn.dataset.remove));
+    btn.addEventListener("click", () => openDelete(btn.dataset.remove));
+  });
+  document.querySelectorAll("[data-pause]").forEach((btn) => {
+    btn.addEventListener("click", () => pauseDownload(btn.dataset.pause));
+  });
+  document.querySelectorAll("[data-resume]").forEach((btn) => {
+    btn.addEventListener("click", () => resumeDownload(btn.dataset.resume));
+  });
+  document.querySelectorAll("[data-retry]").forEach((btn) => {
+    btn.addEventListener("click", () => retryDownload(btn.dataset.retry));
+  });
+  document.querySelectorAll("[data-copy-download]").forEach((btn) => {
+    btn.addEventListener("click", () => copyDownloadLink(btn.dataset.copyDownload));
   });
 }
 
@@ -279,6 +303,12 @@ function renderStatus() {
   $("server-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
   $("server-users").textContent = connected ? formatInt(s.users) : "—";
   $("server-files").textContent = connected ? formatInt(s.files) : "—";
+  $("server-ping").textContent = connected && s.ping_ms ? `${s.ping_ms} ms` : "—";
+  $("server-version").textContent = s.version || "—";
+  $("server-flag").textContent = connected ? flagEmoji(s.country_code) : "";
+  $("conn-flag").textContent = connected ? flagEmoji(s.country_code) : "";
+  $("server-description").textContent = s.description || "Sin descripción.";
+  $("server-message").textContent = s.message || "Sin mensaje de bienvenida.";
   $("disconnect-btn").disabled = !connected;
 
   const key = `${connected}|${s.server_addr || ""}|${s.client_id_hex || ""}|${low}`;
@@ -382,16 +412,25 @@ function sortResults(key) {
 function renderServers() {
   const s = state.status || {};
   const servers = state.servers || [];
+  $("servers-count").textContent = `${servers.length} servidor${servers.length === 1 ? "" : "es"}`;
   const body = $("servers-body");
   if (!body) return;
   const connected = s.server_addr;
-  body.innerHTML = servers.length
-    ? servers.map((srv) => {
+  const ordered = servers.slice().sort((a, b) => {
+    if (a.addr === connected) return -1;
+    if (b.addr === connected) return 1;
+    return String(a.name || a.addr).localeCompare(String(b.name || b.addr), "es", { sensitivity: "base" });
+  });
+  body.innerHTML = ordered.length
+    ? ordered.map((srv) => {
         const isConn = srv.addr === connected;
+        const desc = srv.description ? ` · ${escapeHTML(srv.description)}` : "";
         return `
           <tr>
-            <td><div class="file-name">${escapeHTML(srv.name || srv.addr)}</div><div class="mono">${escapeHTML(srv.addr)}</div></td>
-            <td class="num">—</td><td class="num">—</td><td class="num">—</td>
+            <td><div class="file-name"><span class="flag">${flagEmoji(srv.country_code)}</span> ${escapeHTML(srv.name || srv.addr)}</div><div class="file-sub" title="${escapeHTML(srv.addr)}${escapeHTML(srv.description ? " · " + srv.description : "")}">${escapeHTML(srv.addr)}${desc}</div></td>
+            <td class="num">${srv.users ? formatInt(srv.users) : "—"}</td>
+            <td class="num">${srv.files ? formatInt(srv.files) : "—"}</td>
+            <td class="num">${srv.ping_ms ? `${srv.ping_ms} ms` : "—"}</td>
             <td><span class="status ${isConn ? "ok" : ""}"><span class="dot ${isConn ? "green" : ""}"></span>${isConn ? "Conectado" : "Disponible"}</span></td>
             <td class="actions">${isConn ? '<button class="btn small ghost" disabled>Conectado</button>' : `<button class="btn small ghost" data-connect="${escapeHTML(srv.addr)}">Conectar</button>`}</td>
           </tr>`;
@@ -570,11 +609,69 @@ async function addLinkFromModal() {
   } catch (err) { toast(err.message); }
 }
 
-async function removeDownload(hash) {
-  if (!confirm("¿Quitar esta descarga y borrar el archivo parcial?")) return;
+function ed2kLink(d) {
+  const name = String(d.name || "file.bin").replace(/\|/g, "_");
+  return `ed2k://|file|${name}|${d.size}|${d.hash}|/`;
+}
+
+async function copyDownloadLink(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) return;
   try {
-    await api(`/api/downloads/${encodeURIComponent(hash)}`, { method: "DELETE" });
-    toast("Descarga eliminada");
+    await navigator.clipboard.writeText(ed2kLink(d));
+    toast("Enlace eD2k copiado");
+  } catch (_) { toast("No se pudo copiar el enlace"); }
+}
+
+function openDelete(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) return;
+  state.pendingDelete = hash;
+  $("delete-name").textContent = d.name || d.hash;
+  $("delete-file-hint").textContent = d.state === "complete"
+    ? "Se eliminará también el archivo completado del disco."
+    : "Se eliminará también el archivo parcial del disco.";
+  $("delete-files").classList.remove("on");
+  $("delete-modal").classList.add("open");
+}
+
+function closeDelete() {
+  $("delete-modal").classList.remove("open");
+  state.pendingDelete = null;
+}
+
+async function confirmDelete() {
+  const hash = state.pendingDelete;
+  if (!hash) return;
+  const deleteFiles = $("delete-files").classList.contains("on");
+  try {
+    await api(`/api/downloads/${encodeURIComponent(hash)}?delete_files=${deleteFiles ? "1" : "0"}`, { method: "DELETE" });
+    closeDelete();
+    toast(deleteFiles ? "Descarga y archivo eliminados" : "Descarga quitada de la lista");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function pauseDownload(hash) {
+  try {
+    await api(`/api/downloads/${encodeURIComponent(hash)}/pause`, { method: "POST" });
+    toast("Descarga pausada");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function resumeDownload(hash) {
+  try {
+    await api(`/api/downloads/${encodeURIComponent(hash)}/resume`, { method: "POST" });
+    toast("Descarga reanudada");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function retryDownload(hash) {
+  try {
+    await api(`/api/downloads/${encodeURIComponent(hash)}/retry`, { method: "POST" });
+    toast("Reintentando descarga");
     refreshDownloads();
   } catch (err) { toast(err.message); }
 }
@@ -671,6 +768,7 @@ function startPolling() {
       await refreshStatus();
       await refreshDownloads();
       await refreshResults();
+      await refreshServers();
     } catch (_) {}
   }, 4000);
 }
@@ -743,8 +841,13 @@ $("open-add").addEventListener("click", openAdd);
 $("add-close").addEventListener("click", closeAdd);
 $("add-cancel").addEventListener("click", closeAdd);
 $("add-submit").addEventListener("click", addLinkFromModal);
+$("delete-close").addEventListener("click", closeDelete);
+$("delete-cancel").addEventListener("click", closeDelete);
+$("delete-confirm").addEventListener("click", confirmDelete);
+$("delete-modal").addEventListener("click", (e) => { if (e.target === $("delete-modal")) closeDelete(); });
 $("disconnect-btn").addEventListener("click", disconnectServer);
 $("server-add-form").addEventListener("submit", addServer);
+$("servers-refresh").addEventListener("click", () => { refreshServers().catch((err) => toast(err.message)); });
 document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
 
 const params = new URLSearchParams(location.search);

@@ -73,7 +73,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <div class="conn-pill" id="conn-pill"><span class="dot" id="conn-dot"></span><strong id="conn-kind">—</strong><span>·</span><span id="conn-server">sin conexión</span></div>
+        <div class="conn-pill" id="conn-pill"><span class="dot" id="conn-dot"></span><strong id="conn-kind">—</strong><span>·</span><span id="conn-flag" class="flag"></span><span id="conn-server">sin conexión</span></div>
         <span id="user-name" style="color:var(--muted);font-size:11px;white-space:nowrap"></span>
         <button class="icon-btn" id="theme-quick" aria-label="Cambiar tema"><svg class="icon"><use href="#i-moon"/></svg></button>
         <button class="icon-btn" id="options-btn" aria-label="Opciones de vista"><svg class="icon"><use href="#i-sliders"/></svg></button>
@@ -226,7 +226,7 @@
           <div class="panel-head"><h2>Servidor conectado</h2><span class="status" id="server-status"><span class="dot"></span>Sin conexión</span></div>
           <div class="panel-body">
             <div class="server-hero">
-              <div class="server-name"><div class="server-logo"><svg class="icon"><use href="#i-server"/></svg></div><div><h3 id="server-name">Sin conexión</h3><p id="server-addr">Conecta a un servidor eD2k.</p></div></div>
+              <div class="server-name"><div class="server-logo"><svg class="icon"><use href="#i-server"/></svg></div><div><h3><span class="flag flag-big" id="server-flag"></span><span id="server-name">Sin conexión</span></h3><p id="server-addr">Conecta a un servidor eD2k.</p></div></div>
               <button class="btn ghost" id="disconnect-btn">Desconectar</button>
             </div>
             <div class="server-stats">
@@ -234,12 +234,16 @@
               <div class="stat"><div class="k">Tipo</div><div class="v" id="server-kind">—</div></div>
               <div class="stat"><div class="k">Usuarios</div><div class="v" id="server-users">—</div></div>
               <div class="stat"><div class="k">Archivos</div><div class="v" id="server-files">—</div></div>
+              <div class="stat"><div class="k">Ping</div><div class="v" id="server-ping">—</div></div>
+              <div class="stat"><div class="k">Versión</div><div class="v" id="server-version">—</div></div>
             </div>
+            <div class="server-description" id="server-description">Sin descripción.</div>
+            <div class="server-message" id="server-message">Sin mensaje de bienvenida.</div>
           </div>
         </div>
 
         <div class="panel section-gap">
-          <div class="toolbar"><div class="toolbar-left"><strong style="font-size:12px">Servidores conocidos</strong><span class="hint">20 en server.met</span></div><div class="toolbar-right"><button class="btn small ghost"><svg class="icon"><use href="#i-refresh"/></svg>Actualizar lista</button></div></div>
+          <div class="toolbar"><div class="toolbar-left"><strong style="font-size:12px">Servidores conocidos</strong><span class="hint" id="servers-count">0 servidores</span></div><div class="toolbar-right"><button class="btn small ghost" id="servers-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Actualizar lista</button></div></div>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Servidor</th><th class="num">Usuarios</th><th class="num">Archivos</th><th class="num">Ping</th><th>Estado</th><th></th></tr></thead>
@@ -359,6 +363,18 @@
   </div>
   <div class="drawer-foot"><button class="btn ghost" id="drawer-cancel">Cerrar</button><button class="btn primary" id="drawer-apply">Aplicar</button></div>
 </aside>
+
+<!-- Modal quitar descarga -->
+<div class="modal" id="delete-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><h2>Quitar descarga</h2><button class="icon-btn" id="delete-close" aria-label="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body">
+      <p style="margin:0;color:var(--muted);font-size:12px" id="delete-name"></p>
+      <div class="toggle-row"><div class="txt"><strong>Borrar también el archivo</strong><span id="delete-file-hint">Se eliminará el archivo parcial o completado del disco.</span></div><button class="switch" id="delete-files" aria-label="Borrar archivo"></button></div>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="delete-cancel">Cancelar</button><button class="btn danger" id="delete-confirm"><svg class="icon"><use href="#i-trash"/></svg>Quitar</button></div>
+  </div>
+</div>
 
 <!-- Modal añadir enlace -->
 <div class="modal" id="add-modal">

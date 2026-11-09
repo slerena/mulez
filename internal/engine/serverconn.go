@@ -126,7 +126,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		if err != nil {
 			return err
 		}
-		s.e.onServerIdent(tagString(v.Tags, ed2k.TagServerName))
+		s.e.onServerIdent(tagString(v.Tags, ed2k.TagServerName), tagString(v.Tags, ed2k.TagServerDesc), tagString(v.Tags, ed2k.TagServerVer))
 		return nil
 
 	case ed2k.OpServerStatus:
@@ -160,6 +160,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 			return err
 		}
 		s.e.log.Info("sources received", "hash", v.Hash.String(), "count", len(v.Sources))
+		s.e.log.Debug("found sources raw", "bytes", len(p.Payload), "payload", hex.EncodeToString(p.Payload))
 		s.e.onFoundSources(v.Hash, v.Sources)
 		return nil
 
@@ -176,7 +177,9 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		if len(p.Payload) >= 2 {
 			n := int(binary.LittleEndian.Uint16(p.Payload[:2]))
 			if n <= len(p.Payload)-2 {
-				s.e.log.Info("server message", "text", string(p.Payload[2:2+n]))
+				text := string(p.Payload[2 : 2+n])
+				s.e.log.Info("server message", "text", text)
+				s.e.onServerMessage(text)
 			}
 		}
 		return nil
@@ -206,7 +209,9 @@ func (s *ServerConn) Addr() string { return s.addr }
 
 func tagString(tags []wire.Tag, id byte) string {
 	for _, t := range tags {
-		if t.Name == "" && t.NameID == id {
+		numeric := t.Name == "" && t.NameID == id
+		compact := len(t.Name) == 1 && t.Name[0] == id
+		if numeric || compact {
 			if t.Type == wire.TagString || (t.Type >= wire.TagStr1 && t.Type <= wire.TagStr16) {
 				return t.Str
 			}
@@ -286,9 +291,23 @@ func peerUDPVersion(tags []wire.Tag) uint8 {
 	return uint8((tagUint(tags, ed2k.TagClientMisc1) >> 24) & 0x0F)
 }
 
+func tagUintNamed(tags []wire.Tag, name string) uint64 {
+	for _, t := range tags {
+		if t.Name != "" && strings.EqualFold(t.Name, name) {
+			switch t.Type {
+			case wire.TagUint8, wire.TagUint16, wire.TagUint32, wire.TagUint64:
+				return t.Uint
+			}
+		}
+	}
+	return 0
+}
+
 func tagUint(tags []wire.Tag, id byte) uint64 {
 	for _, t := range tags {
-		if t.Name == "" && t.NameID == id {
+		numeric := t.Name == "" && t.NameID == id
+		compact := len(t.Name) == 1 && t.Name[0] == id
+		if numeric || compact {
 			switch t.Type {
 			case wire.TagUint8, wire.TagUint16, wire.TagUint32, wire.TagUint64:
 				return t.Uint

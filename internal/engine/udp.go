@@ -184,9 +184,15 @@ func (e *Engine) handleServerUDP(p *wire.Packet, addr *net.UDPAddr) {
 // Servers returns the known servers.
 func (e *Engine) Servers() []store.ServerState {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	out := make([]store.ServerState, len(e.knownServers))
 	copy(out, e.knownServers)
+	e.mu.RUnlock()
+	for i := range out {
+		out[i].CountryCode = e.countryCode(out[i].Addr)
+		if out[i].PingMS == 0 {
+			e.pingServer(out[i].Addr)
+		}
+	}
 	return out
 }
 
