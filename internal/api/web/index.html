@@ -217,8 +217,8 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Archivo</th><th class="num">Progreso</th><th class="num">Velocidad</th><th class="num">Fuentes</th><th>Estado</th><th></th></tr></thead>
-              <tbody id="downloads-body"><tr class="empty"><td colspan="6">Sin descargas todavía.</td></tr></tbody>
+              <thead><tr><th>Archivo</th><th>Red</th><th class="num">Progreso</th><th class="num">Velocidad</th><th class="num">Fuentes</th><th>Estado</th><th></th></tr></thead>
+              <tbody id="downloads-body"><tr class="empty"><td colspan="7">Sin descargas todavía.</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -361,6 +361,8 @@
               <div class="field" style="grid-column:1/-1"><label>Dirección web/API (host:puerto)</label><input id="set-api"></div>
               <div class="field"><label>Máx. peers por archivo</label><input id="set-peers"></div>
               <div class="field"><label>Reask UDP (segundos)</label><input id="set-reask" inputmode="numeric"></div>
+              <div class="field"><label>Máx. conexiones entrantes</label><input id="set-max-incoming" inputmode="numeric"></div>
+              <div class="field"><label>Máx. conexiones por IP</label><input id="set-max-per-ip" inputmode="numeric"></div>
               <div class="field" style="grid-column:1/-1"><label>Servidor al iniciar</label><input id="set-server"></div>
             </div>
           </div>
@@ -370,6 +372,7 @@
               <div class="field" style="grid-column:1/-1"><label>Carpeta de descargas</label><input id="set-download-dir"></div>
               <div class="field"><label>Límite de descarga (KB/s)</label><input id="set-dl-limit" inputmode="numeric"></div>
               <div class="field"><label>Límite de subida (KB/s)</label><input id="set-ul-limit" inputmode="numeric"></div>
+              <div class="field"><label>Slots de subida</label><input id="set-upload-slots" inputmode="numeric"></div>
               <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Compartir descargas completadas</strong><span>Los archivos verificados se publican en la red.</span></div><button class="switch on" id="set-share" aria-label="Compartir"></button></div>
             </div>
           </div>
@@ -478,6 +481,7 @@
             <div class="detail-stats">
               <div class="stat"><div class="k">Velocidad</div><div class="v" id="detail-speed">—</div></div>
               <div class="stat"><div class="k">Fuentes</div><div class="v" id="detail-sources">—</div></div>
+              <div class="stat"><div class="k">Red</div><div class="v" id="detail-network">—</div></div>
               <div class="stat"><div class="k">Partes</div><div class="v" id="detail-parts">—</div></div>
               <div class="stat"><div class="k">Peers activos</div><div class="v" id="detail-active">—</div></div>
               <div class="stat"><div class="k">Estado</div><div class="v"><span class="status" id="detail-state">—</span></div></div>

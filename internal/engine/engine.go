@@ -23,19 +23,24 @@ import (
 
 // Config is the daemon configuration needed by the engine.
 type Config struct {
-	ClientName      string
-	ListenAddr      string
-	ListenPort      uint16
-	UDPPort         uint16
-	ReaskInterval   time.Duration
-	MaxPeersPerFile int
-	DisableSharing  bool
-	ForceClientID   uint32
-	UserHash        hash.Hash
-	DownloadDir     string
-	StatePath       string
-	KadNodesPath    string
-	Logger          *slog.Logger
+	ClientName        string
+	ListenAddr        string
+	ListenPort        uint16
+	UDPPort           uint16
+	ReaskInterval     time.Duration
+	MaxPeersPerFile   int
+	MaxIncomingConns  int
+	MaxIncomingPerIP  int
+	MaxUploadSlots    int
+	DownloadLimitKBps int
+	UploadLimitKBps   int
+	DisableSharing    bool
+	ForceClientID     uint32
+	UserHash          hash.Hash
+	DownloadDir       string
+	StatePath         string
+	KadNodesPath      string
+	Logger            *slog.Logger
 }
 
 // Status is the public snapshot of the server connection.
@@ -99,6 +104,10 @@ type Engine struct {
 	reconnectMax      time.Duration
 	manualDisconnect  bool
 	activeConns       int
+	activeByIP        map[string]int
+	uploadGate        *uploadGate
+	downLimiter       *rateLimiter
+	upLimiter         *rateLimiter
 	downloads         map[hash.Hash]*Download
 	downloadOrder     []hash.Hash
 	callbacks         map[uint32]hash.Hash
@@ -152,6 +161,15 @@ func New(cfg Config) *Engine {
 	if cfg.MaxPeersPerFile <= 0 {
 		cfg.MaxPeersPerFile = 4
 	}
+	if cfg.MaxIncomingConns < 8 {
+		cfg.MaxIncomingConns = 128
+	}
+	if cfg.MaxIncomingPerIP < 1 {
+		cfg.MaxIncomingPerIP = 8
+	}
+	if cfg.MaxUploadSlots < 1 {
+		cfg.MaxUploadSlots = 8
+	}
 	if cfg.DownloadDir == "" {
 		cfg.DownloadDir = "./downloads"
 	}
@@ -165,6 +183,10 @@ func New(cfg Config) *Engine {
 	e := &Engine{
 		cfg:           cfg,
 		geo:           geo.New(),
+		activeByIP:    make(map[string]int),
+		uploadGate:    newUploadGate(cfg.MaxUploadSlots),
+		downLimiter:   newRateLimiter(cfg.DownloadLimitKBps),
+		upLimiter:     newRateLimiter(cfg.UploadLimitKBps),
 		reconnectBase: 30 * time.Second,
 		reconnectMax:  5 * time.Minute,
 		log:           cfg.Logger,
@@ -240,6 +262,7 @@ func (e *Engine) persist() {
 		d.mu.RLock()
 		ds := store.DownloadState{
 			Hash:        d.Hash.String(),
+			Network:     d.Network,
 			Name:        d.Name,
 			Size:        d.Size,
 			Dir:         d.Dir,
@@ -280,6 +303,7 @@ func (e *Engine) restoreState(st store.State) {
 		}
 		d := &Download{
 			Hash:        h,
+			Network:     normalizeNetwork(ds.Network),
 			Name:        ds.Name,
 			Size:        ds.Size,
 			Dir:         ds.Dir,

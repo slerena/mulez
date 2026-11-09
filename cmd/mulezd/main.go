@@ -130,18 +130,23 @@ func main() {
 	serverMetPath := cfg.ServerMet
 
 	e := engine.New(engine.Config{
-		ClientName:      cfg.ClientName,
-		ListenAddr:      cfg.ListenAddr,
-		ListenPort:      uint16(port),
-		UDPPort:         cfg.UDPPort,
-		ReaskInterval:   time.Duration(cfg.ReaskIntervalSeconds) * time.Second,
-		MaxPeersPerFile: cfg.MaxPeersPerFile,
-		DisableSharing:  !cfg.ShareCompleted,
-		DownloadDir:     cfg.DownloadDir,
-		StatePath:       filepath.Join(*dataDir, "state.json"),
-		KadNodesPath:    filepath.Join(*dataDir, "nodes.dat"),
-		ForceClientID:   uint32(*forceID),
-		Logger:          log,
+		ClientName:        cfg.ClientName,
+		ListenAddr:        cfg.ListenAddr,
+		ListenPort:        uint16(port),
+		UDPPort:           cfg.UDPPort,
+		ReaskInterval:     time.Duration(cfg.ReaskIntervalSeconds) * time.Second,
+		MaxPeersPerFile:   cfg.MaxPeersPerFile,
+		MaxIncomingConns:  cfg.MaxIncomingConns,
+		MaxIncomingPerIP:  cfg.MaxIncomingPerIP,
+		MaxUploadSlots:    cfg.MaxUploadSlots,
+		DownloadLimitKBps: cfg.DownloadLimitKBps,
+		UploadLimitKBps:   cfg.UploadLimitKBps,
+		DisableSharing:    !cfg.ShareCompleted,
+		DownloadDir:       cfg.DownloadDir,
+		StatePath:         filepath.Join(*dataDir, "state.json"),
+		KadNodesPath:      filepath.Join(*dataDir, "nodes.dat"),
+		ForceClientID:     uint32(*forceID),
+		Logger:            log,
 	})
 	e.SetDebugEvents(cfg.DebugEvents)
 	e.StartPersistence()

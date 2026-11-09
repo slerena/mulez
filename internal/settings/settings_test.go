@@ -40,3 +40,19 @@ func TestValidate(t *testing.T) {
 		t.Fatal("expected UDP port error")
 	}
 }
+
+func TestDefaultConnectionLimits(t *testing.T) {
+	st := Defaults()
+	if st.MaxIncomingConns != 128 || st.MaxIncomingPerIP != 8 || st.MaxUploadSlots != 8 {
+		t.Fatalf("unsafe defaults: %+v", st)
+	}
+	st.MaxIncomingConns = 7
+	if err := Validate(st); err == nil {
+		t.Fatal("expected max incoming connections error")
+	}
+	st = Defaults()
+	st.MaxIncomingPerIP = 0
+	if err := Validate(st); err == nil {
+		t.Fatal("expected max incoming per IP error")
+	}
+}

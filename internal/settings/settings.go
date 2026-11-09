@@ -28,6 +28,9 @@ type Settings struct {
 	TLSKey               string `json:"tls_key,omitempty"`
 	DownloadDir          string `json:"download_dir"`
 	MaxPeersPerFile      int    `json:"max_peers_per_file"`
+	MaxIncomingConns     int    `json:"max_incoming_connections"`
+	MaxIncomingPerIP     int    `json:"max_incoming_per_ip"`
+	MaxUploadSlots       int    `json:"max_upload_slots"`
 	ReaskIntervalSeconds int    `json:"reask_interval_seconds"`
 	DownloadLimitKBps    int    `json:"download_limit_kbps"`
 	UploadLimitKBps      int    `json:"upload_limit_kbps"`
@@ -48,6 +51,9 @@ func Defaults() Settings {
 		APIAddr:              "0.0.0.0:8080",
 		DownloadDir:          "./downloads",
 		MaxPeersPerFile:      4,
+		MaxIncomingConns:     128,
+		MaxIncomingPerIP:     8,
+		MaxUploadSlots:       8,
 		ReaskIntervalSeconds: 60,
 		ShareCompleted:       true,
 		Theme:                "dark",
@@ -165,6 +171,15 @@ func mergeDefaults(st *Settings, d Settings) {
 	if st.MaxPeersPerFile == 0 {
 		st.MaxPeersPerFile = d.MaxPeersPerFile
 	}
+	if st.MaxIncomingConns == 0 {
+		st.MaxIncomingConns = d.MaxIncomingConns
+	}
+	if st.MaxIncomingPerIP == 0 {
+		st.MaxIncomingPerIP = d.MaxIncomingPerIP
+	}
+	if st.MaxUploadSlots == 0 {
+		st.MaxUploadSlots = d.MaxUploadSlots
+	}
 	if st.ReaskIntervalSeconds == 0 {
 		st.ReaskIntervalSeconds = d.ReaskIntervalSeconds
 	}
@@ -191,6 +206,15 @@ func Validate(st Settings) error {
 	}
 	if st.MaxPeersPerFile < 1 || st.MaxPeersPerFile > 32 {
 		return errors.New("settings: max peers per file must be 1..32")
+	}
+	if st.MaxIncomingConns < 8 || st.MaxIncomingConns > 4096 {
+		return errors.New("settings: max incoming connections must be 8..4096")
+	}
+	if st.MaxIncomingPerIP < 1 || st.MaxIncomingPerIP > 256 {
+		return errors.New("settings: max incoming connections per IP must be 1..256")
+	}
+	if st.MaxUploadSlots < 1 || st.MaxUploadSlots > 64 {
+		return errors.New("settings: max upload slots must be 1..64")
 	}
 	if st.ReaskIntervalSeconds < 10 || st.ReaskIntervalSeconds > 86400 {
 		return errors.New("settings: reask interval must be 10..86400 seconds")

@@ -91,19 +91,44 @@ func (e *Engine) acceptLoop(ln net.Listener) {
 			e.log.Warn("peer accept failed", "err", err)
 			continue
 		}
+		ip := remoteIP(c)
 		e.mu.Lock()
-		if e.activeConns >= 128 {
+		maxConns := e.cfg.MaxIncomingConns
+		maxPerIP := e.cfg.MaxIncomingPerIP
+		if maxConns < 8 {
+			maxConns = 128
+		}
+		if maxPerIP < 1 {
+			maxPerIP = 8
+		}
+		if e.activeConns >= maxConns {
 			e.mu.Unlock()
 			_ = c.Close()
-			e.RecordEvent("security", "warn", "Conexión entrante rechazada", "Límite de 128 conexiones activas alcanzado")
+			e.RecordEvent("security", "warn", "Conexión entrante rechazada", "Límite global de conexiones alcanzado")
+			continue
+		}
+		if e.activeByIP[ip] >= maxPerIP {
+			e.mu.Unlock()
+			_ = c.Close()
+			e.RecordEvent("security", "warn", "Conexión entrante rechazada", "Límite por IP alcanzado: "+ip)
 			continue
 		}
 		e.activeConns++
+		e.activeByIP[ip]++
 		e.mu.Unlock()
-		go func() {
-			defer func() { e.mu.Lock(); e.activeConns--; e.mu.Unlock() }()
+		go func(ip string) {
+			defer func() {
+				e.mu.Lock()
+				e.activeConns--
+				if e.activeByIP[ip] <= 1 {
+					delete(e.activeByIP, ip)
+				} else {
+					e.activeByIP[ip]--
+				}
+				e.mu.Unlock()
+			}()
 			e.handleIncoming(c)
-		}()
+		}(ip)
 	}
 }
 
@@ -380,6 +405,8 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 	if path == "" {
 		return errors.New("file is not complete")
 	}
+	e.uploadGate.acquire()
+	defer e.uploadGate.release()
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -403,6 +430,7 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 		if err != nil {
 			return err
 		}
+		e.upLimiter.wait(n)
 		if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpSendingPart, payload); err != nil {
 			return err
 		}
@@ -474,4 +502,15 @@ func hashPrefix(payload []byte) (hash.Hash, error) {
 	}
 	copy(h[:], payload[:16])
 	return h, nil
+}
+
+func remoteIP(c net.Conn) string {
+	if tcp, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		return tcp.IP.String()
+	}
+	host, _, err := net.SplitHostPort(c.RemoteAddr().String())
+	if err != nil {
+		return c.RemoteAddr().String()
+	}
+	return host
 }

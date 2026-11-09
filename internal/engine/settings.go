@@ -25,10 +25,22 @@ func (e *Engine) ApplySettings(st settings.Settings) []string {
 	if st.MaxPeersPerFile > 0 {
 		e.cfg.MaxPeersPerFile = st.MaxPeersPerFile
 	}
+	if st.MaxIncomingConns > 0 {
+		e.cfg.MaxIncomingConns = st.MaxIncomingConns
+	}
+	if st.MaxIncomingPerIP > 0 {
+		e.cfg.MaxIncomingPerIP = st.MaxIncomingPerIP
+	}
 	if st.ReaskIntervalSeconds >= 10 {
 		e.cfg.ReaskInterval = time.Duration(st.ReaskIntervalSeconds) * time.Second
 	}
 	e.cfg.DisableSharing = !st.ShareCompleted
 	e.mu.Unlock()
+
+	if st.MaxUploadSlots > 0 {
+		e.uploadGate.setLimit(st.MaxUploadSlots)
+	}
+	e.downLimiter.setKBps(st.DownloadLimitKBps)
+	e.upLimiter.setKBps(st.UploadLimitKBps)
 	return restart
 }
