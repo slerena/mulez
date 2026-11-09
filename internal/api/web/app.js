@@ -146,7 +146,7 @@ function downloadSpeed(d) {
     return 0;
   }
   let bps = state.speeds.get(d.hash) || 0;
-  if (prev && now > prev.t && d.done >= prev.bytes) {
+  if (prev && now > prev.t && d.done > prev.bytes) {
     bps = Math.max(0, (d.done - prev.bytes) * 1000 / (now - prev.t));
   }
   state.speeds.set(d.hash, bps);
