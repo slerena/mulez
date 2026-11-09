@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 )
@@ -41,6 +44,7 @@ type EventPage struct {
 const eventLogLimit = 5000
 
 func (e *Engine) appendEvent(kind, severity, title, detail string) EventLogEntry {
+	e.eventMu.Lock()
 	e.eventSeq++
 	entry := EventLogEntry{
 		ID:       e.eventSeq,
@@ -51,7 +55,6 @@ func (e *Engine) appendEvent(kind, severity, title, detail string) EventLogEntry
 		Detail:   detail,
 		Source:   "daemon",
 	}
-	e.eventMu.Lock()
 	if n := len(e.events); n > 0 {
 		last := &e.events[n-1]
 		if last.Kind == kind && last.Title == title && last.Detail == detail && time.Since(last.Time) < 2*time.Second {
@@ -67,7 +70,115 @@ func (e *Engine) appendEvent(kind, severity, title, detail string) EventLogEntry
 		e.events = append([]EventLogEntry(nil), e.events[len(e.events)-eventLogLimit:]...)
 	}
 	e.eventMu.Unlock()
+	e.persistEvent(entry)
 	return entry
+}
+
+func (e *Engine) loadEvents() {
+	if e.eventPath == "" {
+		return
+	}
+	f, err := os.Open(e.eventPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	events := make([]EventLogEntry, 0, eventLogLimit)
+	var maxID uint64
+	for scanner.Scan() {
+		var entry EventLogEntry
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil || entry.ID == 0 {
+			continue
+		}
+		if entry.ID > maxID {
+			maxID = entry.ID
+		}
+		events = append(events, entry)
+		if len(events) > eventLogLimit {
+			events = events[len(events)-eventLogLimit:]
+		}
+	}
+	if info, err := f.Stat(); err == nil {
+		e.eventBytes = info.Size()
+	}
+	e.events = events
+	e.eventSeq = maxID
+}
+
+func (e *Engine) persistEvent(entry EventLogEntry) {
+	e.eventFileMu.Lock()
+	defer e.eventFileMu.Unlock()
+	if e.eventClosed || e.eventPath == "" {
+		return
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	if e.eventFile == nil {
+		f, err := os.OpenFile(e.eventPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		e.eventFile = f
+	}
+	n, err := e.eventFile.Write(line)
+	if err != nil {
+		e.eventFile.Close()
+		e.eventFile = nil
+		return
+	}
+	e.eventBytes += int64(n)
+	if e.eventBytes > 8*1024*1024 {
+		e.compactEventsLocked()
+	}
+}
+
+func (e *Engine) compactEventsLocked() {
+	if e.eventFile != nil {
+		_ = e.eventFile.Close()
+		e.eventFile = nil
+	}
+	e.eventMu.Lock()
+	events := append([]EventLogEntry(nil), e.events...)
+	e.eventMu.Unlock()
+	f, err := os.OpenFile(e.eventPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return
+	}
+	w := bufio.NewWriter(f)
+	var written int64
+	for _, entry := range events {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			continue
+		}
+		line = append(line, '\n')
+		n, err := w.Write(line)
+		if err != nil {
+			break
+		}
+		written += int64(n)
+	}
+	if err := w.Flush(); err != nil {
+		_ = f.Close()
+		return
+	}
+	e.eventFile = f
+	e.eventBytes = written
+}
+
+func (e *Engine) closeEvents() {
+	e.eventFileMu.Lock()
+	e.eventClosed = true
+	if e.eventFile != nil {
+		_ = e.eventFile.Close()
+		e.eventFile = nil
+	}
+	e.eventFileMu.Unlock()
 }
 
 // RecordEvent adds an event and broadcasts it to SSE subscribers.

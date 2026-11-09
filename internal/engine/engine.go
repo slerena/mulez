@@ -118,9 +118,14 @@ type Engine struct {
 	geo               *geo.Resolver
 	saveCancel        context.CancelFunc
 
-	eventMu  sync.Mutex
-	events   []EventLogEntry
-	eventSeq uint64
+	eventMu     sync.Mutex
+	events      []EventLogEntry
+	eventSeq    uint64
+	eventPath   string
+	eventFileMu sync.Mutex
+	eventFile   *os.File
+	eventBytes  int64
+	eventClosed bool
 
 	subMu sync.Mutex
 	subs  map[int]chan Event
@@ -150,6 +155,7 @@ func New(cfg Config) *Engine {
 	if cfg.DownloadDir == "" {
 		cfg.DownloadDir = "./downloads"
 	}
+	statePathExplicit := cfg.StatePath != ""
 	if cfg.StatePath == "" {
 		cfg.StatePath = filepath.Join(filepath.Dir(cfg.DownloadDir), "state.json")
 	}
@@ -174,6 +180,10 @@ func New(cfg Config) *Engine {
 		},
 	}
 	e.log = slog.New(&eventHandler{next: cfg.Logger.Handler(), e: e})
+	if statePathExplicit {
+		e.eventPath = filepath.Join(filepath.Dir(cfg.StatePath), "events.jsonl")
+		e.loadEvents()
+	}
 	if st, err := store.Open(cfg.StatePath); err != nil {
 		cfg.Logger.Warn("cannot load state", "path", cfg.StatePath, "err", err)
 	} else {

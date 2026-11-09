@@ -642,6 +642,10 @@ func (e *Engine) runWorker(d *Download, peerAddr string) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, errDiskWrite) {
+			e.failDownload(d, err)
+			return
+		}
 		e.scoreSource(peerAddr, -5)
 		e.log.Warn("peer worker failed", "hash", d.Hash.String(), "peer", peerAddr, "err", err)
 	} else {
@@ -666,6 +670,10 @@ func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
 	all := d.allDoneLocked()
 	d.mu.Unlock()
 	if err != nil {
+		if errors.Is(err, errDiskWrite) {
+			e.failDownload(d, err)
+			return
+		}
 		e.log.Warn("incoming peer worker failed", "hash", d.Hash.String(), "err", err)
 	}
 	if all {
@@ -674,6 +682,8 @@ func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
 	}
 	e.checkStalled(d)
 }
+
+var errDiskWrite = errors.New("disk write failed")
 
 func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn) error {
 	conn := incoming
@@ -707,7 +717,7 @@ func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn)
 	partPath := filepath.Join(d.Dir, d.Hash.String()+".part")
 	f, err := os.OpenFile(partPath, os.O_RDWR, 0o644)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errDiskWrite, err)
 	}
 	defer f.Close()
 	if incoming != nil {
@@ -786,6 +796,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 		d.mu.Unlock()
 		e.emitDownloads()
 		e.persist()
+		e.RecordEvent("download", "error", "Error al verificar descarga", err.Error())
 		return
 	}
 	final, err := finalPath(dir, name, h)
@@ -797,6 +808,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 		d.mu.Unlock()
 		e.emitDownloads()
 		e.persist()
+		e.RecordEvent("download", "error", "Error al preparar archivo final", err.Error())
 		return
 	}
 	if err := os.Rename(partPath, final); err != nil {
@@ -807,6 +819,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 		d.mu.Unlock()
 		e.emitDownloads()
 		e.persist()
+		e.RecordEvent("download", "error", "Error al mover archivo final", err.Error())
 		return
 	}
 	d.mu.Lock()
@@ -1008,7 +1021,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 				return fmt.Errorf("unexpected chunk %d-%d (part %d, expected one of %v)", sp.Start, sp.End, partIndex, want)
 			}
 			if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
-				return err
+				return fmt.Errorf("%w: %v", errDiskWrite, err)
 			}
 			e.log.Debug("recv part chunk", "part", partIndex, "start", sp.Start, "end", sp.End, "bytes", len(sp.Data))
 			want[idx] = sp.End + 1
@@ -1028,7 +1041,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		want := d.PartHashes[partIndex]
 		got, err := hashPart(f, int64(partStart), int64(partEnd-partStart+1))
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %v", errDiskWrite, err)
 		}
 		if got != want {
 			return fmt.Errorf("part %d hash mismatch: got %s want %s", partIndex, got, want)

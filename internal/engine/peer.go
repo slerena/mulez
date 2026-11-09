@@ -75,6 +75,7 @@ func (e *Engine) Close() {
 	if e.stateStore != nil {
 		_ = e.stateStore.Save()
 	}
+	e.closeEvents()
 }
 
 func (e *Engine) acceptLoop(ln net.Listener) {
