@@ -203,7 +203,7 @@
     color: var(--muted);
   }
   .icon-btn:hover { color: var(--text); border-color: var(--field-border); background: var(--panel-3); }
-  .icon { width: 17px; height: 17px; display: block; }
+  .icon { width: 17px; height: 17px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
   .content { padding: 18px 22px 30px; min-width: 0; }
   .screen { display: none; }
@@ -298,6 +298,19 @@
   .actions .icon-only:hover { color: var(--text); border-color: var(--field-border); background: var(--hover); }
   .actions [data-remove] { color: var(--red); }
   .actions [data-remove]:hover { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+  .actions [data-retry] { color: var(--accent); }
+  [data-tip] { position: relative; }
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute; bottom: calc(100% + 7px); left: 50%;
+    transform: translateX(-50%);
+    padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel-3); color: var(--text);
+    font-size: 10px; font-weight: 600; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 20;
+  }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }
+  .actions [data-tip]::after { left: auto; right: 0; transform: none; }
   th[data-sort] { cursor: pointer; user-select: none; }
   th[data-sort]::after { content: "↕"; opacity: .3; margin-left: 4px; font-size: 9px; }
   th[data-sort].asc::after { content: "↑"; opacity: 1; }

@@ -149,12 +149,12 @@ function downloadRow(d, compact) {
   const sub = compact
     ? `${formatBytes(d.size)} · ${d.sources || 0} fuentes`
     : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
-  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-copy-download="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-link"/></svg></button>`;
-  const remove = `<button class="btn small icon-only" title="Quitar descarga" data-remove="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
-  const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-retry="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
+  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-link"/></svg></button>`;
+  const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
+  const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
   const pause = d.state === "paused"
-    ? `<button class="btn small icon-only" title="Reanudar" data-resume="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-play"/></svg></button>`
-    : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-pause="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
+    ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-play"/></svg></button>`
+    : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${escapeHTML(d.hash)}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
   const status = `<span class="status ${info.cls}"><span class="dot"></span>${info.label}</span>`;
   if (compact) {
     return `

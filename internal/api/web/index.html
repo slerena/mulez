@@ -75,8 +75,8 @@
       <div class="topbar-actions">
         <div class="conn-pill" id="conn-pill"><span class="dot" id="conn-dot"></span><strong id="conn-kind">—</strong><span>·</span><span id="conn-flag" class="flag"></span><span id="conn-server">sin conexión</span></div>
         <span id="user-name" style="color:var(--muted);font-size:11px;white-space:nowrap"></span>
-        <button class="icon-btn" id="theme-quick" aria-label="Cambiar tema"><svg class="icon"><use href="#i-moon"/></svg></button>
-        <button class="icon-btn" id="options-btn" aria-label="Opciones de vista"><svg class="icon"><use href="#i-sliders"/></svg></button>
+        <button class="icon-btn" id="theme-quick" aria-label="Cambiar tema" data-tip="Cambiar tema"><svg class="icon"><use href="#i-moon"/></svg></button>
+        <button class="icon-btn" id="options-btn" aria-label="Opciones de vista" data-tip="Opciones de vista"><svg class="icon"><use href="#i-sliders"/></svg></button>
         <button class="btn small ghost" id="logout-btn" type="button">Salir</button>
       </div>
     </header>
@@ -330,7 +330,7 @@
 <!-- Drawer de opciones -->
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Opciones de vista">
-  <div class="drawer-head"><h2>Opciones de vista</h2><button class="icon-btn" id="drawer-close" aria-label="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <div class="drawer-head"><h2>Opciones de vista</h2><button class="icon-btn" id="drawer-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
   <div class="drawer-body">
     <div class="option-group">
       <label>Tema</label>
@@ -367,7 +367,7 @@
 <!-- Modal quitar descarga -->
 <div class="modal" id="delete-modal">
   <div class="modal-card">
-    <div class="drawer-head"><h2>Quitar descarga</h2><button class="icon-btn" id="delete-close" aria-label="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="drawer-head"><h2>Quitar descarga</h2><button class="icon-btn" id="delete-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div class="modal-body">
       <p style="margin:0;color:var(--muted);font-size:12px" id="delete-name"></p>
       <div class="toggle-row"><div class="txt"><strong>Borrar también el archivo</strong><span id="delete-file-hint">Se eliminará el archivo parcial o completado del disco.</span></div><button class="switch" id="delete-files" aria-label="Borrar archivo"></button></div>
@@ -379,7 +379,7 @@
 <!-- Modal añadir enlace -->
 <div class="modal" id="add-modal">
   <div class="modal-card">
-    <div class="drawer-head"><h2>Añadir enlace eD2k</h2><button class="icon-btn" id="add-close" aria-label="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="drawer-head"><h2>Añadir enlace eD2k</h2><button class="icon-btn" id="add-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div class="modal-body">
       <div class="field"><label>Enlace</label><input id="add-link" placeholder="ed2k://|file|nombre|tamaño|hash|/"></div>
       <div class="field"><label>Carpeta de destino</label><input id="add-dir"></div>
