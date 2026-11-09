@@ -96,7 +96,7 @@ function addActivity(text, kind = "") {
 }
 
 function eventKindLabel(kind) {
-  return ({ connection: "Conexión", kad: "Kad", search: "Búsqueda", download: "Descarga", share: "Compartición", security: "Seguridad", system: "Sistema" })[kind] || kind || "Sistema";
+  return ({ connection: "Conexión", kad: "Kad", search: "Búsqueda", download: "Descarga", share: "Compartición", security: "Seguridad", protocol: "Protocolo", system: "Sistema" })[kind] || kind || "Sistema";
 }
 
 function eventDate(ev, long = false) {
@@ -139,7 +139,7 @@ function renderActivity() {
     <div class="activity-row event-row" data-event-id="${ev.id}">
       <div class="activity-time">${escapeHTML(eventDate(ev))}</div>
       <div class="event-sev ${eventSeverityClass(ev.severity)}"><svg class="icon"><use href="#${eventIcon(ev.severity)}"/></svg></div>
-      <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
+      <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${ev.count > 1 ? ` ×${ev.count}` : ""}${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
     </div>
   `).join("");
   el.querySelectorAll("[data-event-id]").forEach((row) => {
@@ -159,7 +159,7 @@ function renderEvents() {
         <div class="event-date">${escapeHTML(eventDate(ev))}</div>
         <div class="event-sev ${eventSeverityClass(ev.severity)}"><svg class="icon"><use href="#${eventIcon(ev.severity)}"/></svg></div>
         <div class="event-kind">${escapeHTML(eventKindLabel(ev.kind))}</div>
-        <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
+        <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${ev.count > 1 ? ` ×${ev.count}` : ""}${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
       </div>
     `).join("");
     list.querySelectorAll("[data-event-id]").forEach((row) => {
@@ -182,6 +182,7 @@ async function refreshEvents() {
     limit: String(state.eventsPageSize),
     q: $("events-q") ? $("events-q").value.trim() : "",
     type: $("events-type") ? $("events-type").value : "all",
+    severity: $("events-severity") ? $("events-severity").value : "all",
   });
   if ($("events-from") && $("events-from").value) params.set("from", $("events-from").value);
   if ($("events-to") && $("events-to").value) params.set("to", $("events-to").value);
@@ -849,6 +850,7 @@ function renderSettings() {
   $("set-ul-limit").value = s.upload_limit_kbps || 0;
   $("set-share").classList.toggle("on", !!s.share_completed);
   $("set-language").value = s.language || "es";
+  $("set-debug-events").classList.toggle("on", !!s.debug_events);
   $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
   $("set-tls-cert").value = s.tls_cert || "";
   $("set-tls-key").value = s.tls_key || "";
@@ -877,6 +879,7 @@ function readSettingsForm() {
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
     tls_key: $("set-tls-key").value.trim(),
+    debug_events: $("set-debug-events").classList.contains("on"),
   };
 }
 
@@ -1263,6 +1266,7 @@ $("download-modal").addEventListener("click", (e) => {
 $("activity-all").addEventListener("click", () => setView("events"));
 $("events-q").addEventListener("input", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
 $("events-type").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-severity").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
 $("events-from").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
 $("events-to").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
 $("events-range").addEventListener("change", () => {
@@ -1279,7 +1283,7 @@ $("events-range").addEventListener("change", () => {
   refreshEvents().catch(() => {});
 });
 $("events-clear").addEventListener("click", () => {
-  $("events-q").value = ""; $("events-type").value = "all"; $("events-from").value = ""; $("events-to").value = ""; $("events-range").value = "";
+  $("events-q").value = ""; $("events-type").value = "all"; $("events-severity").value = "all"; $("events-from").value = ""; $("events-to").value = ""; $("events-range").value = "";
   state.eventsPage = 1; refreshEvents().catch(() => {});
 });
 $("events-page-size").addEventListener("change", (e) => { state.eventsPageSize = Number(e.target.value) || 50; state.eventsPage = 1; refreshEvents().catch(() => {}); });

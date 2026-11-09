@@ -116,6 +116,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	old := a.settings.Get()
+	a.e.SetDebugEvents(next.DebugEvents)
 	restart := a.e.ApplySettings(next)
 	if next.APIAddr != old.APIAddr {
 		restart = append(restart, "api_addr")
@@ -330,7 +331,7 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 	from := parseEventTime(q.Get("from"), false)
 	to := parseEventTime(q.Get("to"), true)
 	page := a.e.Events(engine.EventQuery{
-		Offset: offset, Limit: limit, Text: q.Get("q"), Type: q.Get("type"),
+		Offset: offset, Limit: limit, Text: q.Get("q"), Type: q.Get("type"), Severity: q.Get("severity"),
 		From: from, To: to,
 	})
 	writeJSON(w, http.StatusOK, page)

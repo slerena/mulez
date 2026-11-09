@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mulez/internal/ed2k"
@@ -92,6 +93,7 @@ type Engine struct {
 	callbacks     map[uint32]hash.Hash
 	pendingReasks map[string]hash.Hash
 	sourceScore   map[string]int
+	debugEvents   atomic.Bool
 	uploadMu      sync.Mutex
 	uploads       map[net.Conn]*uploadSession
 	listener      net.Listener
@@ -687,6 +689,14 @@ func (e *Engine) onDisconnected(err error) {
 		e.RecordEvent("connection", "warn", "Desconectado del servidor eD2k", "Conexión cerrada")
 	}
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
+}
+
+func (e *Engine) SetDebugEvents(enabled bool) {
+	e.debugEvents.Store(enabled)
+}
+
+func (e *Engine) DebugEvents() bool {
+	return e.debugEvents.Load()
 }
 
 func ptr[T any](v T) *T { return &v }

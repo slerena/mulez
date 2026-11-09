@@ -36,6 +36,7 @@ type Settings struct {
 	ServerMet            string `json:"server_met,omitempty"`
 	Theme                string `json:"theme"`
 	Language             string `json:"language"`
+	DebugEvents          bool   `json:"debug_events"`
 }
 
 func Defaults() Settings {

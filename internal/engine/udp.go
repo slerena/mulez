@@ -27,7 +27,11 @@ func (e *Engine) udpLoop(conn *net.UDPConn) {
 			continue
 		}
 		p, err := wire.ParseUDP(buf[:n])
-		if err != nil || len(p.Payload) == 0 {
+		if err != nil {
+			e.RecordEvent("protocol", "warn", "Datagrama UDP inválido", fmt.Sprintf("Desde: %s\nBytes: %d\nError: %v", addr.String(), n, err))
+			continue
+		}
+		if len(p.Payload) == 0 {
 			continue
 		}
 		switch p.Protocol {

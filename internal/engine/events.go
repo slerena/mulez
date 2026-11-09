@@ -16,16 +16,18 @@ type EventLogEntry struct {
 	Title    string    `json:"title"`
 	Detail   string    `json:"detail,omitempty"`
 	Source   string    `json:"source,omitempty"`
+	Count    int       `json:"count,omitempty"`
 }
 
 // EventQuery selects and paginates the event log.
 type EventQuery struct {
-	Offset int
-	Limit  int
-	Text   string
-	Type   string
-	From   time.Time
-	To     time.Time
+	Offset   int
+	Limit    int
+	Text     string
+	Type     string
+	Severity string
+	From     time.Time
+	To       time.Time
 }
 
 // EventPage is the public event history response.
@@ -50,6 +52,16 @@ func (e *Engine) appendEvent(kind, severity, title, detail string) EventLogEntry
 		Source:   "daemon",
 	}
 	e.eventMu.Lock()
+	if n := len(e.events); n > 0 {
+		last := &e.events[n-1]
+		if last.Kind == kind && last.Title == title && last.Detail == detail && time.Since(last.Time) < 2*time.Second {
+			last.Time = time.Now()
+			last.Count++
+			entry = *last
+			e.eventMu.Unlock()
+			return entry
+		}
+	}
 	e.events = append(e.events, entry)
 	if len(e.events) > eventLogLimit {
 		e.events = append([]EventLogEntry(nil), e.events[len(e.events)-eventLogLimit:]...)
@@ -86,6 +98,9 @@ func (e *Engine) Events(q EventQuery) EventPage {
 		if q.Type != "" && q.Type != "all" && ev.Kind != q.Type {
 			continue
 		}
+		if q.Severity != "" && q.Severity != "all" && ev.Severity != q.Severity {
+			continue
+		}
 		if !q.From.IsZero() && ev.Time.Before(q.From) {
 			continue
 		}
@@ -120,10 +135,20 @@ type eventHandler struct {
 }
 
 func (h *eventHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	if level < slog.LevelInfo {
+		return h.e.DebugEvents()
+	}
 	return h.next.Enabled(ctx, level)
 }
 
 func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level < slog.LevelInfo {
+		if !h.e.DebugEvents() {
+			return nil
+		}
+		h.record(r)
+		return nil
+	}
 	err := h.next.Handle(ctx, r)
 	if err != nil || r.Level < slog.LevelWarn {
 		return err
@@ -142,6 +167,8 @@ func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
 		kind = "security"
 	case strings.Contains(msg, "kad"):
 		kind = "kad"
+	case strings.Contains(msg, "chunk") || strings.Contains(msg, "packet") || strings.Contains(msg, "protocol") || strings.Contains(msg, "opcode") || strings.Contains(msg, "frame") || strings.Contains(msg, "tag"):
+		kind = "protocol"
 	case strings.Contains(msg, "server") || strings.Contains(msg, "peer") || strings.Contains(msg, "disconnect"):
 		kind = "connection"
 	case strings.Contains(msg, "download") || strings.Contains(msg, "source") || strings.Contains(msg, "part"):
@@ -153,8 +180,38 @@ func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelError {
 		severity = "error"
 	}
-	h.e.RecordEvent(kind, severity, r.Message, strings.Join(attrs, "\n"))
+	detail := strings.Join(attrs, "\n")
+	if len(detail) > 2000 {
+		detail = detail[:2000] + "…"
+	}
+	h.e.RecordEvent(kind, severity, r.Message, detail)
 	return nil
+}
+
+func (h *eventHandler) record(r slog.Record) {
+	var attrs []string
+	r.Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, a.Key+"="+a.Value.String())
+		return true
+	})
+	kind := "protocol"
+	msg := strings.ToLower(r.Message)
+	if strings.Contains(msg, "kad") {
+		kind = "kad"
+	} else if strings.Contains(msg, "peer") || strings.Contains(msg, "server") || strings.Contains(msg, "connection") {
+		kind = "connection"
+	}
+	severity := "info"
+	if r.Level >= slog.LevelError {
+		severity = "error"
+	} else if r.Level >= slog.LevelWarn {
+		severity = "warn"
+	}
+	detail := strings.Join(attrs, "\n")
+	if len(detail) > 2000 {
+		detail = detail[:2000] + "…"
+	}
+	h.e.RecordEvent(kind, severity, r.Message, detail)
 }
 
 func (h *eventHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

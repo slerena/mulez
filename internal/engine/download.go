@@ -475,6 +475,7 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 	if d == nil {
 		return
 	}
+	invalidSources := 0
 	for _, src := range sources {
 		if ed2k.IsLowID(src.ClientID) {
 			// LowID sources cannot be dialled directly: ask the server to
@@ -484,10 +485,14 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 		}
 		ip := ed2k.IPFromHighID(src.ClientID)
 		if !validPeerIP(ip) {
+			invalidSources++
 			continue
 		}
 		addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(src.Port)))
 		e.startDownload(d, addr)
+	}
+	if invalidSources > 0 {
+		e.RecordEvent("protocol", "warn", "Fuentes inválidas descartadas", fmt.Sprintf("Fuentes: %d\nDescarga: %s", invalidSources, h.String()))
 	}
 	e.startNextSource(d)
 }

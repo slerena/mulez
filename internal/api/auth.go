@@ -40,6 +40,7 @@ func (a *API) securityHeaders(next http.Handler) http.Handler {
 func (a *API) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !a.sameOrigin(r) {
+			a.e.RecordEvent("security", "warn", "Petición cross-origin rechazada", r.Method+" "+r.URL.Path+"\nIP: "+remoteIP(r))
 			writeError(w, http.StatusForbidden, "cross-origin request rejected")
 			return
 		}
@@ -119,6 +120,7 @@ type loginRequest struct {
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !a.sameOrigin(r) {
+		a.e.RecordEvent("security", "warn", "Login cross-origin rechazado", remoteIP(r))
 		writeError(w, http.StatusForbidden, "cross-origin request rejected")
 		return
 	}
@@ -135,6 +137,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
 	key := ip + "|" + strings.ToLower(req.Username)
 	if ok, wait := a.limiter.Allow(key); !ok {
+		a.e.RecordEvent("security", "warn", "Login bloqueado por rate limit", fmt.Sprintf("IP: %s\nUsuario: %s\nEspera: %s", ip, req.Username, wait))
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds()+0.5)))
 		writeError(w, http.StatusTooManyRequests, "demasiados intentos; espera unos minutos")
 		return

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,6 +29,13 @@ import (
 	"mulez/internal/settings"
 	"mulez/internal/tlsutil"
 )
+
+type eventLogWriter struct{ e *engine.Engine }
+
+func (w eventLogWriter) Write(p []byte) (int, error) {
+	w.e.RecordEvent("security", "warn", "Error TLS/HTTP del servidor web", strings.TrimSpace(string(p)))
+	return len(p), nil
+}
 
 func main() {
 	var (
@@ -129,6 +137,7 @@ func main() {
 		ForceClientID:   uint32(*forceID),
 		Logger:          log,
 	})
+	e.SetDebugEvents(cfg.DebugEvents)
 	e.StartPersistence()
 	if _, err := e.Start(); err != nil {
 		log.Error("cannot start peer listener", "addr", cfg.ListenAddr, "err", err)
@@ -181,6 +190,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              apiListen,
+		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
 		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
