@@ -7,8 +7,9 @@ y multiplataforma (macOS, Linux y Windows).
 > login eD2k real
 > (HighID y LowID), búsqueda TCP y UDP global, fuentes con reintento y varias
 > conexiones simultáneas, descarga por partes con verificación MD4, subida,
-> callbacks LowID, persistencia/resume, cola con reask UDP e interop parcial con
-> aMule. Kad queda para más adelante.
+> callbacks LowID, persistencia/resume, cola con reask UDP, nodo Kad con
+> bootstrap/búsqueda de fuentes e interop parcial con aMule. La búsqueda Kad
+> por palabras clave queda como siguiente fase.
 
 ## Web, autenticación y ajustes
 
@@ -175,6 +176,9 @@ Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, criterios de aceptación y
   riesgos.
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — puertos y pruebas reales.
+- Kad: nodo bootstrap desde `nodes.dat`, tabla de contactos, `FIND_NODE` y
+  `SEARCH_SOURCE` por hash; `nodes.dat` se descarga de
+  `https://upd.emule-security.org/nodes.dat` si falta.
 - [`docs/INTEROP.md`](docs/INTEROP.md) — interop con aMule/eMule y diferencias
   de protocolo descubiertas.
 

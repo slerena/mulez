@@ -125,6 +125,7 @@ func main() {
 		DisableSharing:  !cfg.ShareCompleted,
 		DownloadDir:     cfg.DownloadDir,
 		StatePath:       filepath.Join(*dataDir, "state.json"),
+		KadNodesPath:    filepath.Join(*dataDir, "nodes.dat"),
 		ForceClientID:   uint32(*forceID),
 		Logger:          log,
 	})

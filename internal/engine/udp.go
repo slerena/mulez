@@ -35,6 +35,8 @@ func (e *Engine) udpLoop(conn *net.UDPConn) {
 			e.handlePeerUDP(p, addr)
 		case wire.ProtocolED2K:
 			e.handleServerUDP(p, addr)
+		case wire.ProtocolKad, wire.ProtocolKadPacked:
+			e.handleKadDatagram(p, addr)
 		}
 	}
 }

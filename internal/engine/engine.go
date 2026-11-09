@@ -32,6 +32,7 @@ type Config struct {
 	UserHash        hash.Hash
 	DownloadDir     string
 	StatePath       string
+	KadNodesPath    string
 	Logger          *slog.Logger
 }
 
@@ -52,6 +53,7 @@ type Status struct {
 	Message     string    `json:"message,omitempty"`
 	Version     string    `json:"version,omitempty"`
 	CountryCode string    `json:"country_code,omitempty"`
+	Kad         KadStatus `json:"kad"`
 	Updated     time.Time `json:"updated"`
 }
 
@@ -92,6 +94,7 @@ type Engine struct {
 	udpConn       *net.UDPConn
 	stateStore    *store.Store
 	knownServers  []store.ServerState
+	kad           *kadNode
 	pingInflight  map[string]bool
 	geo           *geo.Resolver
 	saveCancel    context.CancelFunc
@@ -354,6 +357,7 @@ func (e *Engine) Status() Status {
 	st := e.status
 	e.mu.RUnlock()
 	st.CountryCode = e.countryCode(st.ServerAddr)
+	st.Kad = e.KadStatus()
 	return st
 }
 
@@ -485,6 +489,7 @@ func (e *Engine) Search(query string) error {
 
 // GetSources asks the server for sources of a file.
 func (e *Engine) GetSources(h hash.Hash, size uint64) error {
+	e.SearchSources(h, size)
 	e.mu.RLock()
 	c := e.server
 	e.mu.RUnlock()

@@ -536,6 +536,12 @@ function renderStatus() {
   $("server-message").textContent = s.message || "Sin mensaje de bienvenida.";
   $("disconnect-btn").disabled = !connected;
 
+  const kad = s.kad || {};
+  $("kad-state").textContent = kad.bootstrapped
+    ? `${formatInt(kad.contacts)} nodos`
+    : (kad.running ? "buscando nodos" : "no disponible");
+  $("kad-dot").className = "dot " + (kad.bootstrapped ? "green" : (kad.running ? "amber" : ""));
+
   const key = `${connected}|${s.server_addr || ""}|${s.client_id_hex || ""}|${low}`;
   if (state._statusKey !== key) {
     state._statusKey = key;

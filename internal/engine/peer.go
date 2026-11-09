@@ -42,6 +42,7 @@ func (e *Engine) Start() (net.Addr, error) {
 			e.udpConn = udp
 			e.mu.Unlock()
 			go e.udpLoop(udp)
+			go e.startKad()
 		}
 	}
 	e.log.Info("peer listener started", "addr", ln.Addr().String(), "udp_port", e.cfg.UDPPort)
@@ -50,6 +51,7 @@ func (e *Engine) Start() (net.Addr, error) {
 
 // Close stops the listener and the server connection.
 func (e *Engine) Close() {
+	e.stopKad()
 	e.mu.Lock()
 	ln := e.listener
 	e.listener = nil
