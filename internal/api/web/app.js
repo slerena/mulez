@@ -277,6 +277,12 @@ function downloadActionsHTML(d) {
   return `${pause}${retry}${probe}${copy}${remove}`;
 }
 
+function networkTag(network) {
+  const label = network || "eD2k";
+  const cls = label === "Kad" ? "kad" : label === "WEB" ? "web" : label === "Torrent" ? "torrent" : "ed2k";
+  return `<span class="net-tag ${cls}">${escapeHTML(label)}</span>`;
+}
+
 function downloadRow(d, compact, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
@@ -302,6 +308,7 @@ function downloadRowHTML(d, speed) {
   const sub = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
   return `
       <td class="name-cell"><div class="file-name dl-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub dl-sub">${escapeHTML(sub)}</div></td>
+      <td class="dl-network">${networkTag(d.network)}</td>
       <td class="num"><div class="progress dl-progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta dl-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
       <td class="num dl-speed">${speed ? formatSpeed(speed) : "—"}</td>
       <td class="num dl-sources">${d.sources || 0}</td>
@@ -323,6 +330,7 @@ function updateDownloadRow(tr, d, speed) {
   if (sub) sub.textContent = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
   if (progress) { progress.className = `progress dl-progress ${progressClass(d)}`; const bar = progress.querySelector("span"); if (bar) bar.style.width = `${pct}%`; }
   if (meta) meta.innerHTML = `<span>${formatBytes(d.done)}</span><span>${pct}%</span>`;
+  const network = tr.querySelector(".dl-network"); if (network) network.innerHTML = networkTag(d.network);
   const speedEl = tr.querySelector(".dl-speed"); if (speedEl) speedEl.textContent = speed ? formatSpeed(speed) : "—";
   const sources = tr.querySelector(".dl-sources"); if (sources) sources.textContent = d.sources || 0;
   if (status) { status.className = `status dl-status ${info.cls}`; status.innerHTML = `<span class="dot"></span>${info.label}`; }
@@ -490,7 +498,7 @@ function renderDownloadDetail() {
   const speed = state.currentSpeeds.get(hash) || 0;
 
   $("detail-title").textContent = d.name || d.hash;
-  $("detail-sub").textContent = `${formatBytes(d.size)} · eD2k · ${shortHash(d.hash)}`;
+  $("detail-sub").textContent = `${formatBytes(d.size)} · ${d.network || "eD2k"} · ${shortHash(d.hash)}`;
   $("detail-done").innerHTML = `${formatBytes(d.done)}<small>de ${formatBytes(d.size)}</small>`;
   $("detail-pct").textContent = `${pct}%`;
   $("detail-progress-bar").style.width = `${pct}%`;
@@ -500,6 +508,7 @@ function renderDownloadDetail() {
   if (progress) progress.className = `progress detail-progress ${progressClass(d)}`;
   $("detail-speed").textContent = speed ? formatSpeed(speed) : "—";
   $("detail-sources").textContent = `${d.sources || 0} · ${d.active || 0} activas`;
+  $("detail-network").textContent = d.network || "eD2k";
   $("detail-active").textContent = d.active || 0;
   $("detail-parts").textContent = `${d.parts_done || 0} / ${d.parts || 0}`;
   $("detail-state").className = `status ${info.cls}`;
@@ -732,7 +741,7 @@ function renderResults() {
         <td class="num">${formatBytes(r.size)}</td>
         <td class="num">${r.sources > 0 ? formatInt(r.sources) : "—"}</td>
         <td>${escapeHTML(r.type || "Otro")}</td>
-        <td><span class="net-tag ${r.network === "Kad" ? "kad" : "ed2k"}">${escapeHTML(r.network || "eD2k")}</span></td>
+        <td>${networkTag(r.network)}</td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
         <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
       </tr>`).join("")
@@ -919,10 +928,13 @@ function renderSettings() {
   $("set-api").value = s.api_addr || "";
   $("set-peers").value = s.max_peers_per_file || 4;
   $("set-reask").value = s.reask_interval_seconds || 60;
+  $("set-max-incoming").value = s.max_incoming_connections || 128;
+  $("set-max-per-ip").value = s.max_incoming_per_ip || 8;
   $("set-server").value = s.server || "";
   $("set-download-dir").value = s.download_dir || "";
   $("set-dl-limit").value = s.download_limit_kbps || 0;
   $("set-ul-limit").value = s.upload_limit_kbps || 0;
+  $("set-upload-slots").value = s.max_upload_slots || 8;
   $("set-share").classList.toggle("on", !!s.share_completed);
   $("set-language").value = s.language || "es";
   $("set-debug-events").classList.toggle("on", !!s.debug_events);
@@ -945,10 +957,13 @@ function readSettingsForm() {
     api_addr: $("set-api").value.trim(),
     max_peers_per_file: Number($("set-peers").value) || 4,
     reask_interval_seconds: Number($("set-reask").value) || 60,
+    max_incoming_connections: Number($("set-max-incoming").value) || 128,
+    max_incoming_per_ip: Number($("set-max-per-ip").value) || 8,
     server: $("set-server").value.trim(),
     download_dir: $("set-download-dir").value.trim(),
     download_limit_kbps: Number($("set-dl-limit").value) || 0,
     upload_limit_kbps: Number($("set-ul-limit").value) || 0,
+    max_upload_slots: Number($("set-upload-slots").value) || 8,
     share_completed: $("set-share").classList.contains("on"),
     theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
     language: $("set-language").value,
@@ -1057,7 +1072,7 @@ async function addResultDownload(hash) {
       method: "POST",
       body: JSON.stringify({
         hash: r.hash, size: r.size, name: r.name,
-        client_id: r.client_id, port: r.port,
+        client_id: r.client_id, port: r.port, network: r.network || "eD2k",
         dir: state.settings ? state.settings.download_dir : "",
       }),
     });

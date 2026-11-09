@@ -645,6 +645,9 @@
 .net-tag { display:inline-flex; align-items:center; padding:2px 6px; border-radius:999px; font-size:9px; font-weight:700; letter-spacing:.02em; }
 .net-tag.ed2k { background: var(--accent-soft); color: var(--accent); }
 .net-tag.kad { background: var(--green-soft); color: var(--green); }
+.net-tag.web { background: var(--amber-soft, rgba(234,179,8,.14)); color: var(--amber, #eab308); }
+.net-tag.torrent { background: var(--violet-soft, rgba(139,92,246,.14)); color: var(--violet, #8b5cf6); }
+.dl-network { white-space: nowrap; }
 
 /* Fixed sidebar and event log */
 .app { height: 100vh; min-height: 0; overflow: hidden; }

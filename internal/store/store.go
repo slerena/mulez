@@ -36,6 +36,7 @@ type KadContactState struct {
 // DownloadState is the durable part of a download.
 type DownloadState struct {
 	Hash        string    `json:"hash"`
+	Network     string    `json:"network,omitempty"`
 	Name        string    `json:"name"`
 	Size        uint64    `json:"size"`
 	Dir         string    `json:"dir"`

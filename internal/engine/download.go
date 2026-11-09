@@ -36,6 +36,7 @@ const (
 // DownloadSnapshot is the public view of a download.
 type DownloadSnapshot struct {
 	Hash        string    `json:"hash"`
+	Network     string    `json:"network"`
 	Name        string    `json:"name"`
 	Size        uint64    `json:"size"`
 	Done        uint64    `json:"done"`
@@ -59,6 +60,7 @@ type Download struct {
 	mu sync.RWMutex
 
 	Hash           hash.Hash
+	Network        string
 	Name           string
 	Size           uint64
 	Dir            string
@@ -172,6 +174,7 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 	}
 	return DownloadSnapshot{
 		Hash:        d.Hash.String(),
+		Network:     normalizeNetwork(d.Network),
 		Name:        d.Name,
 		Size:        d.Size,
 		Done:        d.Done,
@@ -202,8 +205,30 @@ func (d *Download) setState(state string, err error) {
 	d.mu.Unlock()
 }
 
-// AddDownload registers a download and asks the connected server for sources.
+// AddDownload registers an eD2k download and asks the connected server for sources.
 func (e *Engine) AddDownload(ctx context.Context, h hash.Hash, size uint64, name, dir string) (DownloadSnapshot, error) {
+	return e.addDownload(ctx, h, size, name, dir, "eD2k")
+}
+
+// AddDownloadNetwork registers a download with an explicit source network.
+func (e *Engine) AddDownloadNetwork(ctx context.Context, h hash.Hash, size uint64, name, dir, network string) (DownloadSnapshot, error) {
+	return e.addDownload(ctx, h, size, name, dir, network)
+}
+
+func normalizeNetwork(network string) string {
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "kad", "kademlia":
+		return "Kad"
+	case "web", "http", "https":
+		return "WEB"
+	case "torrent", "bittorrent":
+		return "Torrent"
+	default:
+		return "eD2k"
+	}
+}
+
+func (e *Engine) addDownload(ctx context.Context, h hash.Hash, size uint64, name, dir, network string) (DownloadSnapshot, error) {
 	if size == 0 {
 		return DownloadSnapshot{}, errors.New("file size is required")
 	}
@@ -227,6 +252,7 @@ func (e *Engine) AddDownload(ctx context.Context, h hash.Hash, size uint64, name
 	parts := int((size + hash.PartSize - 1) / hash.PartSize)
 	d := &Download{
 		Hash:    h,
+		Network: normalizeNetwork(network),
 		Name:    name,
 		Size:    size,
 		Dir:     dir,
@@ -393,8 +419,8 @@ func (e *Engine) RemoveDownload(h hash.Hash, deleteFiles bool) error {
 // AddDownloadFromPeer registers a download and immediately tries the source
 // reported by a search result. A LowID source goes through the server
 // callback path; a HighID source is dialled directly.
-func (e *Engine) AddDownloadFromPeer(ctx context.Context, h hash.Hash, size uint64, name, dir string, clientID uint32, port uint16) (DownloadSnapshot, error) {
-	snap, err := e.AddDownload(ctx, h, size, name, dir)
+func (e *Engine) AddDownloadFromPeer(ctx context.Context, h hash.Hash, size uint64, name, dir string, clientID uint32, port uint16, network string) (DownloadSnapshot, error) {
+	snap, err := e.AddDownloadNetwork(ctx, h, size, name, dir, network)
 	if err != nil {
 		return snap, err
 	}
@@ -420,7 +446,7 @@ func (e *Engine) AddLink(ctx context.Context, raw, dir string) (DownloadSnapshot
 	if err != nil {
 		return DownloadSnapshot{}, err
 	}
-	snap, err := e.AddDownload(ctx, l.Hash, l.Size, l.Name, dir)
+	snap, err := e.AddDownloadNetwork(ctx, l.Hash, l.Size, l.Name, dir, "eD2k")
 	if err != nil {
 		return snap, err
 	}
@@ -1020,6 +1046,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 				}
 				return fmt.Errorf("unexpected chunk %d-%d (part %d, expected one of %v)", sp.Start, sp.End, partIndex, want)
 			}
+			e.downLimiter.wait(len(sp.Data))
 			if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
 				return fmt.Errorf("%w: %v", errDiskWrite, err)
 			}
