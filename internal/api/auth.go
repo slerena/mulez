@@ -103,6 +103,7 @@ func (a *API) serveEmbedded(w http.ResponseWriter, r *http.Request, name, conten
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }
 
