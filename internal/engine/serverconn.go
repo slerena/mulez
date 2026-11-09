@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -101,6 +102,7 @@ func (s *ServerConn) readLoop() {
 			}
 			p = u
 		}
+		s.e.log.Debug("server packet", "opcode", fmt.Sprintf("0x%02X", p.Opcode), "bytes", len(p.Payload), "payload", hex.EncodeToString(p.Payload))
 		if err := s.handle(p); err != nil {
 			s.e.log.Warn("server packet error", "addr", s.addr, "opcode", fmt.Sprintf("0x%02X", p.Opcode), "err", err)
 		}

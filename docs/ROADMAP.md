@@ -32,16 +32,27 @@ los tests de framing pasan; fuzz sin pánicos.
 **Aceptación:** descargar el archivo del fake peer, verificarlo y volver a
 servirlo a otro nodo; login LowID y descarga desde un peer LowID vía callback.
 
-## M1b — Servidor real y robustez (siguiente)
+## M1b — Servidor real y robustez (en curso)
 
-- Probar contra un servidor eD2k real desde `server`.
-- Carga/guardado de `server.met` y lista de servidores.
-- Reintentos de conexión, timeout de login y reconexión.
+Hecho:
+
+- Login contra un servidor eD2k real desde `server`.
+- **HighID verificado** con TCP 12000 redirigido y firewall abierto.
+- Búsqueda TCP real y petición de fuentes.
+- Varias fuentes por archivo con reintento al fallar una.
+- Links con `sources,IP:PUERTO` para pruebas directas.
+- Transferencia MuleZ → MuleZ por LAN verificada en ambos sentidos.
+- Carga inicial de `server.met` (`-server-met`).
+
+Pendiente:
+
+- Persistencia de la lista de servidores y de descargas.
+- Reconexión y timeout de login más finos.
 - Resume de `.part` entre reinicios (leer/escribir metadatos).
-- Varias fuentes por archivo y selección de la mejor.
+- Selección de la mejor fuente y límite de conexiones simultáneas.
 - Manejo de cola real (`OP_QUEUERANK`/`OP_QUEUERANKING`) y reask UDP.
 - Corregir/limitar peers que envían datos corruptos.
-- Persistencia de descargas y estado.
+- Interop con aMule/eMule real en ambos sentidos.
 
 **Aceptación:** descargar un archivo de prueba de dominio público desde un
 servidor real, reanudarlo tras reiniciar y compartirlo con aMule en ambos

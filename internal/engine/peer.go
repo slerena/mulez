@@ -18,7 +18,13 @@ func (e *Engine) Start() (net.Addr, error) {
 	if e.cfg.ListenAddr == "" {
 		return nil, nil
 	}
-	ln, err := net.Listen("tcp", e.cfg.ListenAddr)
+	network := "tcp"
+	if host, _, err := net.SplitHostPort(e.cfg.ListenAddr); err == nil {
+		if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+			network = "tcp4"
+		}
+	}
+	ln, err := net.Listen(network, e.cfg.ListenAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +98,7 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		e.log.Debug("cannot answer incoming hello", "peer", c.RemoteAddr().String(), "err", err)
 		return
 	}
+	_ = e.sendEmuleInfo(c)
 	e.serveLoop(c)
 }
 
@@ -110,6 +117,7 @@ func (e *Engine) handleCallbackUpload(ip net.IP, port uint16) {
 		e.log.Debug("callback hello answer failed", "addr", addr, "err", err)
 		return
 	}
+	_ = e.sendEmuleInfo(conn)
 	e.serveLoop(conn)
 }
 
@@ -140,6 +148,26 @@ func (e *Engine) sendHelloAnswer(c net.Conn) error {
 		return err
 	}
 	return sendPeer(c, wire.ProtocolED2K, ed2k.OpHelloAnswer, payload)
+}
+
+func (e *Engine) sendEmuleInfo(c net.Conn) error {
+	tags := []wire.Tag{
+		wire.NewTagUint32(0x20, 1), // compression version
+		wire.NewTagUint32(0x21, 0), // UDP port (not implemented yet)
+		wire.NewTagUint32(0x22, 0), // UDP version
+		wire.NewTagUint32(0x23, 3), // source exchange version
+		wire.NewTagUint32(0x24, 0), // comments version
+		wire.NewTagUint32(0x25, 2), // extended requests version
+		wire.NewTagUint32(0x26, uint32(ed2k.SoftwareAMule)),
+		wire.NewTagUint32(0x27, 0), // features
+		wire.NewTagString(0x55, "MuleZ"),
+	}
+	body, err := wire.WriteTags(tags, false)
+	if err != nil {
+		return err
+	}
+	payload := append([]byte{0x3C, 0x01}, body...)
+	return sendPeer(c, wire.ProtocolEMule, ed2k.OpEmuleInfo, payload)
 }
 
 func (e *Engine) helloTags() []wire.Tag {

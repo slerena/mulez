@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"mulez/internal/api"
+	"mulez/internal/ed2k"
 	"mulez/internal/engine"
 )
 
@@ -24,6 +25,7 @@ func main() {
 		listenAddr = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
 		apiAddr    = flag.String("api", "127.0.0.1:8080", "HTTP API and web UI listen address")
 		server     = flag.String("server", "", "eD2k server address to connect to at startup")
+		serverMet  = flag.String("server-met", "", "server.met file used when -server is empty")
 		name       = flag.String("name", "MuleZ", "client name shown to other peers")
 		dataDir    = flag.String("data", "./data", "data directory")
 		logLevel   = flag.String("log-level", "info", "log level: debug, info, warn, error")
@@ -60,6 +62,18 @@ func main() {
 		os.Exit(1)
 	}
 	defer e.Close()
+
+	if *server == "" && *serverMet != "" {
+		entries, err := loadServerMet(*serverMet)
+		if err != nil {
+			log.Warn("cannot load server.met", "path", *serverMet, "err", err)
+		} else if len(entries) == 0 {
+			log.Warn("server.met is empty", "path", *serverMet)
+		} else {
+			*server = net.JoinHostPort(entries[0].IP.String(), strconv.Itoa(int(entries[0].Port)))
+			log.Info("using server from server.met", "name", entries[0].Name, "addr", *server)
+		}
+	}
 
 	if *server != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -98,6 +112,15 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	fmt.Println("bye")
+}
+
+func loadServerMet(path string) ([]ed2k.ServerMetEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ed2k.ParseServerMet(f)
 }
 
 func newLogger(level string) *slog.Logger {

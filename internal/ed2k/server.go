@@ -208,11 +208,12 @@ func ParseIDChange(payload []byte) (*IDChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	flags, err := readU32(r)
-	if err != nil {
-		return nil, err
+	out := &IDChange{ClientID: id}
+	// Older servers send only the new ID; the flags and the rest are optional.
+	if r.Len() < 4 {
+		return out, nil
 	}
-	out := &IDChange{ClientID: id, TCPFlags: flags}
+	out.TCPFlags, _ = readU32(r)
 	if r.Len() >= 4 {
 		out.AuxPort, _ = readU32(r)
 	}

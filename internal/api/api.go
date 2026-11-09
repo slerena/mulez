@@ -104,11 +104,13 @@ func (a *API) downloads(w http.ResponseWriter, r *http.Request) {
 }
 
 type downloadRequest struct {
-	Link string `json:"link"`
-	Hash string `json:"hash"`
-	Size uint64 `json:"size"`
-	Name string `json:"name"`
-	Dir  string `json:"dir"`
+	Link     string `json:"link"`
+	Hash     string `json:"hash"`
+	Size     uint64 `json:"size"`
+	Name     string `json:"name"`
+	Dir      string `json:"dir"`
+	ClientID uint32 `json:"client_id"`
+	Port     uint16 `json:"port"`
 }
 
 func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +136,7 @@ func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
 	}
-	d, err := a.e.AddDownload(ctx, h, req.Size, req.Name, req.Dir)
+	d, err := a.e.AddDownloadFromPeer(ctx, h, req.Size, req.Name, req.Dir, req.ClientID, req.Port)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

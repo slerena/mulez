@@ -58,6 +58,9 @@ type Download struct {
 	PartHashes []hash.Hash
 	Path       string
 	started    bool
+	running    bool
+	Sources    []string
+	nextSource int
 }
 
 func (d *Download) snapshot() DownloadSnapshot {
@@ -140,13 +143,49 @@ func (e *Engine) AddDownload(ctx context.Context, h hash.Hash, size uint64, name
 	return d.snapshot(), nil
 }
 
+// AddDownloadFromPeer registers a download and immediately tries the source
+// reported by a search result. A LowID source goes through the server
+// callback path; a HighID source is dialled directly.
+func (e *Engine) AddDownloadFromPeer(ctx context.Context, h hash.Hash, size uint64, name, dir string, clientID uint32, port uint16) (DownloadSnapshot, error) {
+	snap, err := e.AddDownload(ctx, h, size, name, dir)
+	if err != nil {
+		return snap, err
+	}
+	if clientID == 0 || port == 0 {
+		return snap, nil
+	}
+	d := e.findDownload(h)
+	if d == nil {
+		return snap, nil
+	}
+	if ed2k.IsLowID(clientID) {
+		e.requestCallback(h, ed2k.Source{ClientID: clientID, Port: port})
+		return snap, nil
+	}
+	ip := ed2k.IPFromHighID(clientID)
+	e.startDownload(d, net.JoinHostPort(ip.String(), strconv.Itoa(int(port))))
+	return e.downloads[h].snapshot(), nil
+}
+
 // AddLink parses an ed2k link and registers its file.
 func (e *Engine) AddLink(ctx context.Context, raw, dir string) (DownloadSnapshot, error) {
 	l, err := link.ParseFile(raw)
 	if err != nil {
 		return DownloadSnapshot{}, err
 	}
-	return e.AddDownload(ctx, l.Hash, l.Size, l.Name, dir)
+	snap, err := e.AddDownload(ctx, l.Hash, l.Size, l.Name, dir)
+	if err != nil {
+		return snap, err
+	}
+	d := e.findDownload(l.Hash)
+	if d == nil {
+		return snap, nil
+	}
+	for _, src := range l.Sources {
+		addr := net.JoinHostPort(src.Addr, strconv.Itoa(int(src.Port)))
+		e.startDownload(d, addr)
+	}
+	return snap, nil
 }
 
 // Downloads returns all downloads in insertion order.
@@ -188,27 +227,73 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 		ip := ed2k.IPFromHighID(src.ClientID)
 		addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(src.Port)))
 		e.startDownload(d, addr)
-		return
 	}
+	e.startNextSource(d)
 }
 
 func (e *Engine) startDownload(d *Download, peerAddr string) {
 	d.mu.Lock()
-	if d.started {
+	for _, existing := range d.Sources {
+		if existing == peerAddr {
+			d.mu.Unlock()
+			return
+		}
+	}
+	d.Sources = append(d.Sources, peerAddr)
+	d.mu.Unlock()
+	e.startNextSource(d)
+}
+
+// startNextSource picks the next untried source. If none is left, the
+// download is marked failed; otherwise a goroutine tries the source.
+func (e *Engine) startNextSource(d *Download) {
+	d.mu.Lock()
+	if d.running || d.State == DownloadComplete {
 		d.mu.Unlock()
 		return
 	}
+	if d.nextSource >= len(d.Sources) {
+		if len(d.Sources) > 0 {
+			d.State = DownloadError
+			d.Err = "no reachable sources"
+		}
+		d.mu.Unlock()
+		e.emitDownloads()
+		return
+	}
+	addr := d.Sources[d.nextSource]
+	d.nextSource++
+	d.running = true
 	d.started = true
 	d.State = DownloadConnecting
+	d.Err = ""
 	d.mu.Unlock()
 	e.emitDownloads()
-	go e.runDownload(d, peerAddr)
+	go e.runDownload(d, addr)
+}
+
+func (e *Engine) retryOrFail(d *Download, err error) {
+	d.mu.Lock()
+	d.running = false
+	hasMore := d.nextSource < len(d.Sources)
+	if !hasMore {
+		d.State = DownloadError
+		d.Err = err.Error()
+	}
+	d.mu.Unlock()
+	e.emitDownloads()
+	if hasMore {
+		e.log.Warn("source failed, trying next", "hash", d.Hash.String(), "err", err)
+		e.startNextSource(d)
+		return
+	}
+	e.log.Warn("download failed", "hash", d.Hash.String(), "err", err)
 }
 
 func (e *Engine) runDownload(d *Download, peerAddr string) {
 	conn, err := net.DialTimeout("tcp", peerAddr, 15*time.Second)
 	if err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	defer conn.Close()
@@ -220,18 +305,18 @@ func (e *Engine) runDownload(d *Download, peerAddr string) {
 // connected to us and already sent its hello.
 func (e *Engine) runDownloadConn(d *Download, conn net.Conn, outgoing bool) {
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	partPath := filepath.Join(d.Dir, d.Hash.String()+".part")
 	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	if err := f.Truncate(int64(d.Size)); err != nil {
 		f.Close()
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 
@@ -242,51 +327,46 @@ func (e *Engine) runDownloadConn(d *Download, conn net.Conn, outgoing bool) {
 	}
 	if err != nil {
 		f.Close()
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 
 	if err := f.Sync(); err != nil {
 		f.Close()
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	if err := f.Close(); err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 
 	d.setState(DownloadVerifying, nil)
 	e.emitDownloads()
 	if err := verifyFile(partPath, d.Size, d.Hash); err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	final, err := finalPath(d.Dir, d.Name, d.Hash)
 	if err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	if err := os.Rename(partPath, final); err != nil {
-		e.failDownload(d, err)
+		e.retryOrFail(d, err)
 		return
 	}
 	d.mu.Lock()
 	d.State = DownloadComplete
 	d.Done = d.Size
 	d.Path = final
+	d.running = false
 	for i := range d.Parts {
 		d.Parts[i] = true
 	}
 	d.mu.Unlock()
 	e.emitDownloads()
 	e.log.Info("download complete", "hash", d.Hash.String(), "path", final)
-}
-
-func (e *Engine) failDownload(d *Download, err error) {
-	d.setState(DownloadError, err)
-	e.emitDownloads()
-	e.log.Warn("download failed", "hash", d.Hash.String(), "err", err)
 }
 
 func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error {
@@ -314,6 +394,7 @@ func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error 
 	if _, err := readUntil(conn, ed2k.OpHelloAnswer); err != nil {
 		return fmt.Errorf("hello answer: %w", err)
 	}
+	_ = e.sendEmuleInfo(conn)
 	return e.downloadFile(conn, d, f)
 }
 
@@ -323,6 +404,7 @@ func (e *Engine) downloadFromPeerIncoming(conn net.Conn, d *Download, f *os.File
 	if err := e.sendHelloAnswer(conn); err != nil {
 		return err
 	}
+	_ = e.sendEmuleInfo(conn)
 	return e.downloadFile(conn, d, f)
 }
 

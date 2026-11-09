@@ -528,3 +528,85 @@ func mustReadPacket(t *testing.T, conn net.Conn) *wire.Packet {
 	}
 	return p
 }
+
+func TestEngineRetriesNextSource(t *testing.T) {
+	data := make([]byte, 256*1024)
+	for i := range data {
+		data[i] = byte(i*5 + 2)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   "retry.bin",
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peerPort := peer.Addr().(*net.TCPAddr).Port
+
+	dir := t.TempDir()
+	e := New(Config{ClientName: "retry", ListenPort: 12000, DownloadDir: dir, Logger: testLogger()})
+	ctx := context.Background()
+	if _, err := e.AddDownload(ctx, fileHash, uint64(len(data)), "retry.bin", dir); err != nil {
+		t.Fatal(err)
+	}
+	deadPort := freePort(t)
+	e.onFoundSources(fileHash, []ed2k.Source{
+		{ClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")), Port: uint16(deadPort)},
+		{ClientID: ed2k.HighIDFromIP(net.ParseIP("127.0.0.1")), Port: uint16(peerPort)},
+	})
+	waitFor(t, 10*time.Second, func() bool {
+		ds := e.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+}
+
+func TestEngineAddLinkWithSource(t *testing.T) {
+	data := make([]byte, 128*1024)
+	for i := range data {
+		data[i] = byte(i*3 + 9)
+	}
+	fileHash, parts, err := hash.File(bytes.NewReader(data), uint64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := fakeserver.NewPeer(fakeserver.PeerConfig{
+		Addr:       "127.0.0.1:0",
+		ServerAddr: "127.0.0.1:4661",
+		FileName:   "link-source.bin",
+		FileHash:   fileHash,
+		PartHashes: parts,
+		Data:       data,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+
+	dir := t.TempDir()
+	e := New(Config{ClientName: "link", ListenPort: 12000, DownloadDir: dir, Logger: testLogger()})
+	raw := fmt.Sprintf("ed2k://|file|link-source.bin|%d|%s|sources,127.0.0.1:%d|/", len(data), fileHash, peer.Addr().(*net.TCPAddr).Port)
+	if _, err := e.AddLink(context.Background(), raw, dir); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, func() bool {
+		ds := e.Downloads()
+		return len(ds) == 1 && ds[0].State == DownloadComplete
+	})
+}

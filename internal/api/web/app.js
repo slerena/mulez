@@ -120,7 +120,7 @@ async function downloadFile(index, btn) {
   try {
     await api("/api/downloads", {
       method: "POST",
-      body: JSON.stringify({ hash: r.hash, size: r.size, name: r.name }),
+      body: JSON.stringify({ hash: r.hash, size: r.size, name: r.name, client_id: r.client_id, port: r.port }),
     });
     btn.textContent = "Añadida";
   } catch (err) {

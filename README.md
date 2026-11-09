@@ -3,11 +3,11 @@
 Cliente P2P compatible con las redes **eD2k** y **Kad** de eMule, escrito en Go
 y multiplataforma (macOS, Linux y Windows).
 
-> Estado: **M1a funcional**. Hay daemon + API HTTP + web UI, fake server y fake
-> peer, login eD2k (HighID y LowID), búsqueda, petición de fuentes, descarga por
-> partes con verificación MD4, subida de archivos completos y callbacks LowID.
-> Falta la prueba contra un servidor real, la lista de servidores, el resume
-> entre reinicios y Kad.
+> Estado: **M1b en curso**. Hay daemon + API HTTP + web UI, fake server y fake
+> peer, login eD2k real (HighID y LowID), búsqueda, fuentes con reintento,
+> descarga por partes con verificación MD4, subida de archivos completos,
+> callbacks LowID y transferencia MuleZ ↔ MuleZ por LAN. Falta persistencia,
+> resume entre reinicios y Kad.
 
 ## Arranque rápido (local)
 
@@ -46,6 +46,18 @@ La máquina de pruebas es **192.0.2.10** y el router redirige TCP
 > Solo hay TCP redirigido. eD2k TCP/HighID funciona; para reasks UDP, búsqueda
 > global de fuentes y Kad hay que abrir también UDP 12000–12010.
 
+## Pruebas reales
+
+`server` está desplegado con HighID y conectado al servidor real. Para
+reproducir:
+
+```sh
+SERVER=192.0.2.1:4725 sh scripts/deploy-server.sh
+sh scripts/check-server.sh
+```
+
+Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
 ## API
 
 | Método | Ruta | Uso |
@@ -55,7 +67,7 @@ La máquina de pruebas es **192.0.2.10** y el router redirige TCP
 | POST | `/api/disconnect` | desconectar |
 | POST | `/api/search` | `{"query":"texto"}` |
 | GET | `/api/results` | resultados de búsqueda |
-| POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name"}` |
+| POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name","client_id","port"}` |
 | GET | `/api/downloads` | descargas y progreso |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
 
