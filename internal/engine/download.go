@@ -76,13 +76,14 @@ type Download struct {
 	PeerUDPVersion uint8
 	QueueRank      uint16
 
-	claims        []bool
-	activeWorkers int
-	finalizing    bool
-	cancelled     bool
-	paused        bool
-	conns         map[net.Conn]struct{}
-	workerWG      sync.WaitGroup
+	claims         []bool
+	activeWorkers  int
+	finalizing     bool
+	cancelled      bool
+	paused         bool
+	retryScheduled bool
+	conns          map[net.Conn]struct{}
+	workerWG       sync.WaitGroup
 }
 
 func (d *Download) allDoneLocked() bool {
@@ -327,6 +328,7 @@ func (e *Engine) RetryDownload(h hash.Hash) error {
 		return errors.New("download is already complete")
 	}
 	d.paused = false
+	d.retryScheduled = false
 	d.State = DownloadQueued
 	d.Err = ""
 	// Drop the previous source list: older builds and stale server
@@ -445,6 +447,17 @@ func (e *Engine) emitDownloads() {
 	e.emit(Event{Type: "downloads", Downloads: e.Downloads()})
 }
 
+func validPeerIP(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	if v4[0] == 0 || v4[0] >= 240 {
+		return false
+	}
+	return !ip.IsUnspecified() && !ip.IsMulticast()
+}
+
 func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 	e.mu.RLock()
 	d := e.downloads[h]
@@ -460,6 +473,9 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 			continue
 		}
 		ip := ed2k.IPFromHighID(src.ClientID)
+		if !validPeerIP(ip) {
+			continue
+		}
 		addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(src.Port)))
 		e.startDownload(d, addr)
 	}
@@ -467,6 +483,10 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 }
 
 func (e *Engine) startDownload(d *Download, peerAddr string) {
+	host, _, err := net.SplitHostPort(peerAddr)
+	if err != nil || !validPeerIP(net.ParseIP(host)) {
+		return
+	}
 	d.mu.Lock()
 	for _, existing := range d.Sources {
 		if existing == peerAddr {
@@ -545,15 +565,41 @@ func (e *Engine) checkStalled(d *Download) {
 	d.mu.Lock()
 	stalled := !d.cancelled && !d.paused && d.activeWorkers == 0 && !d.finalizing && d.State != DownloadComplete &&
 		d.State != DownloadPaused && !d.allDoneLocked() && d.nextSource >= len(d.Sources) && d.started
+	schedule := false
 	if stalled {
 		d.State = DownloadError
 		d.Err = "no reachable sources"
+		if !d.retryScheduled {
+			d.retryScheduled = true
+			schedule = true
+		}
 	}
+	h := d.Hash
 	d.mu.Unlock()
 	if stalled {
 		e.emitDownloads()
 		e.persist()
 	}
+	if schedule {
+		time.AfterFunc(30*time.Second, func() { e.autoRetry(h) })
+	}
+}
+
+func (e *Engine) autoRetry(h hash.Hash) {
+	d := e.findDownload(h)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.cancelled || d.paused || d.State != DownloadError || d.activeWorkers != 0 {
+		d.retryScheduled = false
+		d.mu.Unlock()
+		return
+	}
+	d.retryScheduled = false
+	d.mu.Unlock()
+	e.log.Info("retrying stalled download", "hash", h.String())
+	_ = e.RetryDownload(h)
 }
 
 func (e *Engine) runWorker(d *Download, peerAddr string) {
@@ -903,6 +949,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 			want[j] = req.Starts[j]
 		}
 		remaining := count
+		emptyChunks := 0
 		for remaining > 0 {
 			p, err := readUntil(conn, ed2k.OpSendingPart)
 			if err != nil {
@@ -927,6 +974,11 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 				}
 			}
 			if idx < 0 {
+				if sp.Start == 0 && sp.End == 0 && len(sp.Data) <= 1 && emptyChunks < 3 {
+					emptyChunks++
+					e.log.Debug("ignoring empty chunk", "part", partIndex, "peer", conn.RemoteAddr().String())
+					continue
+				}
 				return fmt.Errorf("unexpected chunk %d-%d (part %d, expected one of %v)", sp.Start, sp.End, partIndex, want)
 			}
 			if _, err := f.WriteAt(sp.Data, int64(sp.Start)); err != nil {
