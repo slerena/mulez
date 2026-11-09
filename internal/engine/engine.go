@@ -491,28 +491,45 @@ func (e *Engine) Disconnect() {
 
 // Search sends a keyword search to the connected server.
 func (e *Engine) Search(query string) error {
+	return e.SearchNetwork(query, "all")
+}
+
+// SearchNetwork searches eD2k, Kad, or both.
+func (e *Engine) SearchNetwork(query, network string) error {
 	e.mu.RLock()
 	c := e.server
 	kad := e.kad
 	e.mu.RUnlock()
-	if c == nil && kad == nil {
-		return errors.New("not connected to a server and Kad is not running")
+	useED2K := network == "all" || network == "ed2k"
+	useKad := network == "all" || network == "kad"
+	if useED2K && c == nil && !useKad {
+		return errors.New("not connected to a server")
 	}
-	payload, err := ed2k.BuildSearchRequest(query)
-	if err != nil {
-		return err
+	if useKad && kad == nil && !useED2K {
+		return errors.New("Kad is not running")
 	}
-	e.mu.Lock()
-	e.results = nil
-	e.mu.Unlock()
-	e.emit(Event{Type: "results", Results: []SearchResult{}})
-	if c != nil {
+	if useED2K && c != nil {
+		payload, err := ed2k.BuildSearchRequest(query)
+		if err != nil {
+			return err
+		}
+		e.mu.Lock()
+		e.results = nil
+		e.mu.Unlock()
+		e.emit(Event{Type: "results", Results: []SearchResult{}})
 		if err := c.Send(ed2k.OpSearchRequest, payload); err != nil {
 			return err
 		}
+		e.sendGlobalSearch(query)
+	} else {
+		e.mu.Lock()
+		e.results = nil
+		e.mu.Unlock()
+		e.emit(Event{Type: "results", Results: []SearchResult{}})
 	}
-	e.sendGlobalSearch(query)
-	e.SearchKeyword(query)
+	if useKad {
+		e.SearchKeyword(query)
+	}
 	return nil
 }
 

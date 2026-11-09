@@ -151,7 +151,7 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |
 | POST | `/api/disconnect` | desconectar |
-| POST | `/api/search` | `{"query":"texto"}` |
+| POST | `/api/search` | `{"query":"texto","network":"all\|ed2k\|kad"}` |
 | GET | `/api/results` | resultados de búsqueda |
 | POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name","client_id","port"}` |
 | GET | `/api/downloads` | descargas y progreso |

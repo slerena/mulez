@@ -164,7 +164,8 @@ func (a *API) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 type searchRequest struct {
-	Query string `json:"query"`
+	Query   string `json:"query"`
+	Network string `json:"network"`
 }
 
 func (a *API) search(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +178,16 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "query is required")
 		return
 	}
-	if err := a.e.Search(req.Query); err != nil {
+	if req.Network == "" {
+		req.Network = "all"
+	}
+	switch req.Network {
+	case "all", "ed2k", "kad":
+	default:
+		writeError(w, http.StatusBadRequest, "network must be all, ed2k or kad")
+		return
+	}
+	if err := a.e.SearchNetwork(req.Query, req.Network); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

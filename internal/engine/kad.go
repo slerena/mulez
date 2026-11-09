@@ -33,6 +33,9 @@ const (
 	kadRes          = 0x29
 	kadSearchSource = 0x34
 	kadSearchRes    = 0x3B
+	kadPublishKey   = 0x43
+	kadPublishSrc   = 0x44
+	kadPublishRes   = 0x4B
 	kadPing         = 0x60
 	kadPong         = 0x61
 	kadVersion      = 8
@@ -96,6 +99,7 @@ type kadNode struct {
 	lastErr      string
 	searches     map[hash.Hash]kadSearch
 	seed         []store.KadContactState
+	published    map[hash.Hash]time.Time
 }
 
 func (e *Engine) startKad() {
@@ -124,6 +128,7 @@ func (e *Engine) startKad() {
 		stop:      make(chan struct{}),
 		contacts:  make(map[string]kadContact),
 		searches:  make(map[hash.Hash]kadSearch),
+		published: make(map[hash.Hash]time.Time),
 		seed:      seed,
 	}
 	e.mu.Lock()
@@ -189,6 +194,7 @@ func (k *kadNode) run() {
 		}
 	}
 	k.bootstrap()
+	time.AfterFunc(8*time.Second, k.publishExisting)
 	ticker := time.NewTicker(45 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -438,6 +444,8 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 	case kadSearchSource, kadSearchKey:
 		// We are a consumer, not a Kad indexer. Still answer with an empty result.
 		k.sendSearchRes(ip, addr.Port, p.Payload)
+	case kadPublishRes:
+		k.e.log.Debug("Kad publish response", "from", addr.String())
 	case kadPing:
 		c := kadContact{IP: ip, UDPPort: uint16(addr.Port)}
 		k.send(c, kadPong, nil)
@@ -793,6 +801,182 @@ func (k *kadNode) snapshotContacts() []store.KadContactState {
 		})
 	}
 	return out
+}
+
+func (k *kadNode) publishExisting() {
+	if k.e == nil {
+		return
+	}
+	for _, f := range k.e.Sharing().Files {
+		if f.Paused {
+			continue
+		}
+		h, err := hash.Parse(f.Hash)
+		if err != nil {
+			continue
+		}
+		k.publishFile(h, f.Name, f.Size)
+	}
+}
+
+// PublishKad publishes a completed file to Kad. It is safe to call from the
+// engine after a download completes.
+func (e *Engine) PublishKad(h hash.Hash) {
+	e.mu.RLock()
+	k := e.kad
+	e.mu.RUnlock()
+	if k == nil {
+		return
+	}
+	d := e.findDownload(h)
+	if d == nil {
+		return
+	}
+	d.mu.RLock()
+	if d.State != DownloadComplete || d.Path == "" {
+		d.mu.RUnlock()
+		return
+	}
+	name, size := d.Name, d.Size
+	d.mu.RUnlock()
+	k.publishFile(h, name, size)
+}
+
+func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
+	if h.IsZero() || name == "" {
+		return
+	}
+	k.mu.Lock()
+	if last := k.published[h]; !last.IsZero() && time.Since(last) < time.Hour {
+		k.mu.Unlock()
+		return
+	}
+	k.published[h] = time.Now()
+	k.mu.Unlock()
+
+	k.e.mu.RLock()
+	cfg := k.e.cfg
+	status := k.e.status
+	k.e.mu.RUnlock()
+	if cfg.DisableSharing {
+		return
+	}
+	var sourceIP net.IP
+	if !status.LowID && status.ClientID != 0 {
+		sourceIP = ed2k.IPFromHighID(status.ClientID)
+	}
+	if sourceIP == nil {
+		// Without a public HighID we cannot publish a dialable source.
+		return
+	}
+
+	sourceTags := []wire.Tag{
+		wire.NewTagUint8(0xFF, 1), // high-ID ed2k source
+		wire.NewTagUint16(0xFD, cfg.ListenPort),
+		wire.NewTagUint16(0xFC, cfg.UDPPort),
+		wire.NewTagUint32(0xFE, ed2k.HighIDFromIP(sourceIP)),
+		wire.NewTagUint64(0x02, size),
+	}
+	var sourceBody bytes.Buffer
+	sourceBody.Write(h[:])
+	sourceBody.Write(k.e.cfg.UserHash[:])
+	sourceBody.WriteByte(byte(len(sourceTags)))
+	for _, t := range sourceTags {
+		raw, err := t.Marshal(false)
+		if err != nil {
+			return
+		}
+		sourceBody.Write(raw)
+	}
+	k.startPublish(h, kadPublishSrc, sourceBody.Bytes())
+
+	// Publish the file under its meaningful name keywords.
+	keyTags := []wire.Tag{
+		wire.NewTagString(0x01, name),
+		wire.NewTagUint64(0x02, size),
+		wire.NewTagUint32(0x15, 1),
+		wire.NewTagString(0x03, kadFileType(name)),
+	}
+	seen := map[string]bool{}
+	for _, token := range kadKeywords(name) {
+		if seen[token] {
+			continue
+		}
+		seen[token] = true
+		key := hash.Sum([]byte(token))
+		var body bytes.Buffer
+		body.Write(key[:])
+		var count [2]byte
+		binary.LittleEndian.PutUint16(count[:], 1)
+		body.Write(count[:])
+		body.Write(h[:])
+		body.WriteByte(byte(len(keyTags)))
+		for _, t := range keyTags {
+			raw, err := t.Marshal(false)
+			if err != nil {
+				return
+			}
+			body.Write(raw)
+		}
+		k.startPublish(key, kadPublishKey, body.Bytes())
+		if len(seen) >= 8 {
+			break
+		}
+	}
+	k.e.log.Info("Kad publishing file", "hash", h.String(), "name", name, "keywords", len(seen))
+}
+
+func kadKeywords(name string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r >= 0x80)
+	}) {
+		if len(f) >= 3 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func kadFileType(name string) string {
+	t := normalizeFileType("", name)
+	switch t {
+	case "Vídeo":
+		return "Video"
+	case "Audio":
+		return "Audio"
+	case "Imagen":
+		return "Image"
+	case "Documento":
+		return "Doc"
+	case "Archivo comprimido", "Imagen de disco":
+		return "Pro"
+	default:
+		return "Pro"
+	}
+}
+
+func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
+	go func() {
+		for round := 0; round < 3; round++ {
+			contacts := k.closest(target, 8)
+			if len(contacts) == 0 {
+				return
+			}
+			for _, c := range contacts {
+				var req bytes.Buffer
+				req.WriteByte(11) // request 11 closest contacts
+				req.Write(target[:])
+				req.Write(c.ID[:])
+				k.send(c, kadReq, req.Bytes())
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		for _, c := range k.closest(target, 12) {
+			k.send(c, opcode, payload)
+		}
+		k.e.log.Info("Kad publish sent", "target", target.String(), "opcode", opcode)
+	}()
 }
 
 func (k *kadNode) debugContacts() string {

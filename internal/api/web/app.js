@@ -856,7 +856,8 @@ async function search(event) {
   if (!query) { toast("Escribe algo que buscar."); return; }
   try {
     state.searchPage = 1;
-    await api("/api/search", { method: "POST", body: JSON.stringify({ query }) });
+    const network = $("network") ? $("network").value : "all";
+    await api("/api/search", { method: "POST", body: JSON.stringify({ query, network }) });
     toast("Búsqueda iniciada");
     setTimeout(refreshResults, 1500);
   } catch (err) { toast(err.message); }

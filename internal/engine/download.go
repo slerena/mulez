@@ -807,6 +807,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 	e.emitDownloads()
 	e.persist()
 	e.log.Info("download complete", "hash", h.String(), "path", final)
+	e.PublishKad(h)
 }
 
 func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error {
