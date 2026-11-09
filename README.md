@@ -162,6 +162,10 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/downloads/{hash}/peers` | resultado del sondeo de fuentes |
 | DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
+| GET | `/api/shared` | archivos compartidos y subidas activas |
+| POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |
+| POST | `/api/shared/{hash}/pause` | pausa un archivo compartido |
+| POST | `/api/shared/{hash}/resume` | reanuda un archivo compartido |
 
 Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.
 
