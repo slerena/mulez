@@ -158,6 +158,7 @@ func New(cfg Config) *Engine {
 			UDPPort: cfg.UDPPort,
 		},
 	}
+	e.log = slog.New(&eventHandler{next: cfg.Logger.Handler(), e: e})
 	if st, err := store.Open(cfg.StatePath); err != nil {
 		cfg.Logger.Warn("cannot load state", "path", cfg.StatePath, "err", err)
 	} else {

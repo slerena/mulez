@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -108,4 +110,57 @@ func (e *Engine) Events(q EventQuery) EventPage {
 	}
 	items := append([]EventLogEntry(nil), filtered[q.Offset:end]...)
 	return EventPage{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit}
+}
+
+// eventHandler forwards WARN and ERROR records into the UI event log while
+// preserving the normal slog output. It keeps low-level debug noise out.
+type eventHandler struct {
+	next slog.Handler
+	e    *Engine
+}
+
+func (h *eventHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.next.Enabled(ctx, level)
+}
+
+func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
+	err := h.next.Handle(ctx, r)
+	if err != nil || r.Level < slog.LevelWarn {
+		return err
+	}
+	var attrs []string
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "err" || a.Key == "error" || strings.Contains(strings.ToLower(a.Key), "hash") || strings.Contains(strings.ToLower(a.Key), "peer") || strings.Contains(strings.ToLower(a.Key), "addr") || strings.Contains(strings.ToLower(a.Key), "opcode") {
+			attrs = append(attrs, a.Key+"="+a.Value.String())
+		}
+		return true
+	})
+	kind := "system"
+	msg := strings.ToLower(r.Message)
+	switch {
+	case strings.Contains(msg, "login") || strings.Contains(msg, "auth") || strings.Contains(msg, "password"):
+		kind = "security"
+	case strings.Contains(msg, "kad"):
+		kind = "kad"
+	case strings.Contains(msg, "server") || strings.Contains(msg, "peer") || strings.Contains(msg, "disconnect"):
+		kind = "connection"
+	case strings.Contains(msg, "download") || strings.Contains(msg, "source") || strings.Contains(msg, "part"):
+		kind = "download"
+	case strings.Contains(msg, "share") || strings.Contains(msg, "upload"):
+		kind = "share"
+	}
+	severity := "warn"
+	if r.Level >= slog.LevelError {
+		severity = "error"
+	}
+	h.e.RecordEvent(kind, severity, r.Message, strings.Join(attrs, "\n"))
+	return nil
+}
+
+func (h *eventHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &eventHandler{next: h.next.WithAttrs(attrs), e: h.e}
+}
+
+func (h *eventHandler) WithGroup(name string) slog.Handler {
+	return &eventHandler{next: h.next.WithGroup(name), e: h.e}
 }

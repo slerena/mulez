@@ -142,6 +142,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !a.auth.Verify(req.Username, req.Password) {
 		a.limiter.Fail(key)
 		a.log.Warn("login failed", "ip", ip, "user", req.Username)
+		a.e.RecordEvent("security", "warn", "Login web fallido", fmt.Sprintf("Usuario: %s\nIP: %s", req.Username, ip))
 		writeError(w, http.StatusUnauthorized, "usuario o contraseña incorrectos")
 		return
 	}
