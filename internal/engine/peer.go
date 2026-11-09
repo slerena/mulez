@@ -1,0 +1,369 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"time"
+
+	"mulez/internal/ed2k"
+	"mulez/internal/hash"
+	"mulez/internal/wire"
+)
+
+// Start opens the peer TCP listener if ListenAddr is configured.
+func (e *Engine) Start() (net.Addr, error) {
+	if e.cfg.ListenAddr == "" {
+		return nil, nil
+	}
+	ln, err := net.Listen("tcp", e.cfg.ListenAddr)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	e.listener = ln
+	e.mu.Unlock()
+	go e.acceptLoop(ln)
+	e.log.Info("peer listener started", "addr", ln.Addr().String())
+	return ln.Addr(), nil
+}
+
+// Close stops the listener and the server connection.
+func (e *Engine) Close() {
+	e.mu.Lock()
+	ln := e.listener
+	e.listener = nil
+	e.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
+	e.Disconnect()
+}
+
+func (e *Engine) acceptLoop(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			e.mu.RLock()
+			closed := e.listener == nil
+			e.mu.RUnlock()
+			if closed {
+				return
+			}
+			e.log.Warn("peer accept failed", "err", err)
+			continue
+		}
+		go e.handleIncoming(c)
+	}
+}
+
+func (e *Engine) handleIncoming(c net.Conn) {
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	p, err := readPacket(c)
+	if err != nil {
+		e.log.Debug("incoming peer closed before hello", "peer", c.RemoteAddr().String(), "err", err)
+		return
+	}
+	if p.Opcode != ed2k.OpHello {
+		e.log.Debug("incoming peer did not start with hello", "peer", c.RemoteAddr().String(), "opcode", fmt.Sprintf("0x%02X", p.Opcode))
+		return
+	}
+	hello, err := ed2k.ParseHello(p.Payload)
+	if err != nil {
+		e.log.Debug("incoming peer hello invalid", "peer", c.RemoteAddr().String(), "err", err)
+		return
+	}
+	if h := e.takeCallback(hello.ClientID); !h.IsZero() {
+		d := e.findDownload(h)
+		if d != nil {
+			d.mu.Lock()
+			d.started = true
+			d.State = DownloadConnecting
+			d.mu.Unlock()
+			e.emitDownloads()
+			e.runDownloadConn(d, c, false)
+			return
+		}
+	}
+	if err := e.sendHelloAnswer(c); err != nil {
+		e.log.Debug("cannot answer incoming hello", "peer", c.RemoteAddr().String(), "err", err)
+		return
+	}
+	e.serveLoop(c)
+}
+
+func (e *Engine) handleCallbackUpload(ip net.IP, port uint16) {
+	addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(port)))
+	conn, err := net.DialTimeout("tcp", addr, 15*time.Second)
+	if err != nil {
+		e.log.Warn("callback dial failed", "addr", addr, "err", err)
+		return
+	}
+	defer conn.Close()
+	if err := e.sendHello(conn); err != nil {
+		return
+	}
+	if _, err := readUntil(conn, ed2k.OpHelloAnswer); err != nil {
+		e.log.Debug("callback hello answer failed", "addr", addr, "err", err)
+		return
+	}
+	e.serveLoop(conn)
+}
+
+func (e *Engine) sendHello(c net.Conn) error {
+	payload, err := ed2k.Hello{
+		UserHash: e.cfg.UserHash,
+		ClientID: e.Status().ClientID,
+		Port:     e.cfg.ListenPort,
+		Tags:     e.helloTags(),
+	}.Marshal()
+	if err != nil {
+		return err
+	}
+	return sendPeer(c, wire.ProtocolED2K, ed2k.OpHello, payload)
+}
+
+func (e *Engine) sendHelloAnswer(c net.Conn) error {
+	ip, port := e.serverEndpoint()
+	payload, err := ed2k.HelloAnswer{
+		UserHash:   e.cfg.UserHash,
+		ClientID:   e.Status().ClientID,
+		Port:       e.cfg.ListenPort,
+		Tags:       e.helloTags(),
+		ServerIP:   ip,
+		ServerPort: port,
+	}.Marshal()
+	if err != nil {
+		return err
+	}
+	return sendPeer(c, wire.ProtocolED2K, ed2k.OpHelloAnswer, payload)
+}
+
+func (e *Engine) helloTags() []wire.Tag {
+	return []wire.Tag{
+		wire.NewTagString(ed2k.TagClientName, e.cfg.ClientName),
+		wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
+		wire.NewTagUint32(ed2k.TagClientUDPPorts, 0),
+		wire.NewTagUint32(ed2k.TagClientMisc1, 0),
+		wire.NewTagUint32(ed2k.TagClientMisc2, 0),
+		wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareAMule)<<24)|0x00010000),
+	}
+}
+
+func (e *Engine) serverEndpoint() (net.IP, uint16) {
+	addr := e.Status().ServerAddr
+	if addr == "" {
+		return net.IPv4zero, 0
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return net.IPv4zero, 0
+	}
+	port, _ := strconv.Atoi(portStr)
+	return net.ParseIP(host), uint16(port)
+}
+
+// serveLoop handles a peer that wants to download one of our completed files.
+func (e *Engine) serveLoop(c net.Conn) {
+	var current *Download
+	for {
+		p, err := readPacket(c)
+		if err != nil {
+			return
+		}
+		switch p.Opcode {
+		case ed2k.OpHello:
+			if p.Protocol == wire.ProtocolEMule {
+				continue
+			}
+			_ = e.sendHelloAnswer(c)
+		case ed2k.OpRequestFilename:
+			h, err := hashPrefix(p.Payload)
+			if err != nil {
+				return
+			}
+			d := e.findCompleted(h)
+			if d == nil {
+				_ = sendPeer(c, wire.ProtocolED2K, ed2k.OpFileReqAnsNoFil, p.Payload[:16])
+				continue
+			}
+			current = d
+			payload, err := ed2k.FileAnswer{Hash: d.Hash, Size: uint32(d.Size), Name: d.Name}.Marshal()
+			if err != nil {
+				return
+			}
+			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpReqFilenameAnswer, payload); err != nil {
+				return
+			}
+		case ed2k.OpSetReqFileID:
+			h, err := hashPrefix(p.Payload)
+			if err != nil {
+				return
+			}
+			if current == nil || current.Hash != h {
+				current = e.findCompleted(h)
+			}
+			if current == nil {
+				_ = sendPeer(c, wire.ProtocolED2K, ed2k.OpFileReqAnsNoFil, p.Payload[:16])
+				continue
+			}
+			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpFileStatus, ed2k.FileStatus{Hash: h}.Marshal()); err != nil {
+				return
+			}
+		case ed2k.OpHashSetRequest:
+			h, err := hashPrefix(p.Payload)
+			if err != nil {
+				return
+			}
+			d := e.findCompleted(h)
+			if d == nil {
+				continue
+			}
+			f, err := os.Open(d.Path)
+			if err != nil {
+				continue
+			}
+			_, parts, err := hash.FileAt(f, d.Size)
+			f.Close()
+			if err != nil {
+				continue
+			}
+			var hashes []hash.Hash
+			if len(parts) > 1 {
+				hashes = parts
+			}
+			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpHashSetAnswer, ed2k.HashSet{Hash: h, Hashes: hashes}.Marshal()); err != nil {
+				return
+			}
+		case ed2k.OpStartUploadReq:
+			h, err := hashPrefix(p.Payload)
+			if err != nil {
+				return
+			}
+			if current == nil || current.Hash != h {
+				current = e.findCompleted(h)
+			}
+			if current == nil {
+				_ = sendPeer(c, wire.ProtocolED2K, ed2k.OpFileReqAnsNoFil, p.Payload[:16])
+				continue
+			}
+			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpAcceptUploadReq, nil); err != nil {
+				return
+			}
+		case ed2k.OpRequestParts:
+			req, err := ed2k.ParseRequestParts(p.Payload)
+			if err != nil {
+				return
+			}
+			d := current
+			if d == nil || d.Hash != req.Hash {
+				d = e.findCompleted(req.Hash)
+			}
+			if d == nil {
+				continue
+			}
+			if err := e.serveParts(c, d, req); err != nil {
+				e.log.Debug("serve parts failed", "hash", req.Hash.String(), "err", err)
+				return
+			}
+		case ed2k.OpCancelTransfer:
+			return
+		default:
+			// Ignore control packets we do not implement yet.
+		}
+	}
+}
+
+func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) error {
+	d.mu.RLock()
+	path := d.Path
+	size := d.Size
+	d.mu.RUnlock()
+	if path == "" {
+		return errors.New("file is not complete")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	for i := 0; i < 3; i++ {
+		start, end := req.Starts[i], req.Ends[i]
+		if end <= start {
+			continue
+		}
+		if uint64(end) >= size {
+			return fmt.Errorf("range %d-%d beyond file size %d", start, end, size)
+		}
+		n := int(end-start) + 1
+		buf := make([]byte, n)
+		if _, err := f.ReadAt(buf, int64(start)); err != nil {
+			return err
+		}
+		payload, err := ed2k.SendingPart{Hash: req.Hash, Start: start, End: end, Data: buf}.Marshal()
+		if err != nil {
+			return err
+		}
+		if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpSendingPart, payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) findCompleted(h hash.Hash) *Download {
+	e.mu.RLock()
+	d := e.downloads[h]
+	e.mu.RUnlock()
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.State != DownloadComplete || d.Path == "" {
+		return nil
+	}
+	return d
+}
+
+func (e *Engine) findDownload(h hash.Hash) *Download {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.downloads[h]
+}
+
+func (e *Engine) takeCallback(id uint32) hash.Hash {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	h, ok := e.callbacks[id]
+	if !ok {
+		return hash.Hash{}
+	}
+	delete(e.callbacks, id)
+	return h
+}
+
+func (e *Engine) requestCallback(h hash.Hash, src ed2k.Source) {
+	e.mu.Lock()
+	e.callbacks[src.ClientID] = h
+	srv := e.server
+	e.mu.Unlock()
+	if srv == nil {
+		return
+	}
+	e.log.Info("requesting LowID callback", "hash", h.String(), "target", fmt.Sprintf("0x%08X", src.ClientID))
+	_ = srv.Send(ed2k.OpCallbackRequest, ed2k.CallbackRequest{ClientID: src.ClientID}.Marshal())
+}
+
+func hashPrefix(payload []byte) (hash.Hash, error) {
+	var h hash.Hash
+	if len(payload) < 16 {
+		return h, ed2k.ErrShort
+	}
+	copy(h[:], payload[:16])
+	return h, nil
+}

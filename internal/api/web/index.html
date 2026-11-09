@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MuleZ</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">M</span>
+      <div>
+        <h1>MuleZ</h1>
+        <p class="tagline">daemon eD2k</p>
+      </div>
+    </div>
+    <div id="status-pill" class="pill pill-off">desconectado</div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head">
+        <h2>Servidor</h2>
+        <span id="server-badge" class="badge">sin conexión</span>
+      </div>
+
+      <form id="connect-form" class="row">
+        <input id="server-addr" type="text" placeholder="127.0.0.1:4661" autocomplete="off" spellcheck="false">
+        <button id="connect-btn" class="btn primary" type="submit">Conectar</button>
+        <button id="disconnect-btn" class="btn ghost" type="button" disabled>Desconectar</button>
+      </form>
+      <p id="connect-error" class="error" role="alert"></p>
+
+      <dl class="facts">
+        <div><dt>Nombre</dt><dd id="fact-name">—</dd></div>
+        <div><dt>Client ID</dt><dd id="fact-id">—</dd></div>
+        <div><dt>Tipo</dt><dd id="fact-kind">—</dd></div>
+        <div><dt>Usuarios</dt><dd id="fact-users">—</dd></div>
+        <div><dt>Archivos</dt><dd id="fact-files">—</dd></div>
+        <div><dt>Actualizado</dt><dd id="fact-updated">—</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Buscar</h2>
+        <span id="result-count" class="badge">0 resultados</span>
+      </div>
+
+      <form id="search-form" class="row">
+        <input id="search-query" type="search" placeholder="Buscar en el servidor…" autocomplete="off">
+        <button id="search-btn" class="btn primary" type="submit" disabled>Buscar</button>
+      </form>
+      <p id="search-error" class="error" role="alert"></p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Archivo</th>
+              <th class="num">Tamaño</th>
+              <th>Hash</th>
+              <th class="actions">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="results-body">
+            <tr class="empty"><td colspan="4">Conecta a un servidor y busca algo.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card downloads-card">
+      <div class="card-head">
+        <h2>Descargas</h2>
+        <span id="download-count" class="badge">0 archivos</span>
+      </div>
+      <p id="download-error" class="error" role="alert"></p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Archivo</th>
+              <th class="num">Tamaño</th>
+              <th>Progreso</th>
+              <th>Estado</th>
+              <th>Ruta</th>
+            </tr>
+          </thead>
+          <tbody id="downloads-body">
+            <tr class="empty"><td colspan="5">Todavía no hay descargas.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>MuleZ · eD2k</span>
+    <span id="connection-hint">conecta al fake server para empezar</span>
+  </footer>
+</body>
+</html>

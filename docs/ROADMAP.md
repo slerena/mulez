@@ -3,9 +3,9 @@
 Cada fase tiene un criterio de aceptación verificable. No se pasa a la
 siguiente sin cumplirlo y sin `go test -race ./...` en verde.
 
-## M0 — Cimientos (1–2 semanas)
+## M0 — Cimientos (hecho)
 
-- Repo, `go.mod`, CI, licencia y convenciones.
+- Repo, `go.mod`, licencia y convenciones.
 - `internal/wire`: framing TCP/UDP, tags, compresión, límites.
 - `internal/hash`: MD4 por partes, hash de archivo, hashset.
 - `internal/link`: parser `ed2k://` completo (sources, `p=`, `h=`, `%7C`).
@@ -13,22 +13,39 @@ siguiente sin cumplirlo y sin `go test -race ./...` en verde.
 - Tests: vectores MD4 conocidos, round-trip de tags y paquetes, fuzz.
 
 **Aceptación:** hashear un archivo y obtener el mismo link que aMule/eMule;
-los tests de framing pasan con paquetes capturados; fuzz sin pánicos.
+los tests de framing pasan; fuzz sin pánicos.
 
-## M1 — Descargar de un servidor (2–4 semanas)
+## M1a — Vertical slice (hecho)
 
-- Login TCP, `OP_IDCHANGE`, `OP_SERVERIDENT`, `OP_SERVERSTATUS`.
-- Carga/guardado de `server.met`.
-- Búsqueda TCP y petición de fuentes (`OP_GETSOURCES`).
-- Hello peer-peer (`OP_HELLO`/`OP_HELLOANSWER`, `OP_EMULEINFO`).
-- Petición de archivo, estado de partes y hashset.
-- Cola de subida mínima y petición de bloques.
-- Escritura dispersa, verificación por parte, resume `.part`.
-- Listener TCP para ser fuente (HighID).
+- Daemon `mulezd` con API HTTP y web embebida.
+- Fake server eD2k y fake peer que sirve un archivo.
+- Login TCP, `OP_IDCHANGE` (HighID y LowID), `OP_SERVERIDENT`,
+  `OP_SERVERSTATUS`.
+- Búsqueda TCP y petición de fuentes.
+- Hello peer-peer, petición de archivo, estado de partes, hashset.
+- Descarga por bloques de 180 KB, verificación MD4 por parte y del archivo.
+- Listener TCP y subida de archivos completos.
+- Callback LowID: petición al servidor, peer que conecta de vuelta, descarga
+  sobre la conexión entrante, y subida por callback.
+- Tests de integración con fake server/peer y `go test -race`.
+
+**Aceptación:** descargar el archivo del fake peer, verificarlo y volver a
+servirlo a otro nodo; login LowID y descarga desde un peer LowID vía callback.
+
+## M1b — Servidor real y robustez (siguiente)
+
+- Probar contra un servidor eD2k real desde `server`.
+- Carga/guardado de `server.met` y lista de servidores.
+- Reintentos de conexión, timeout de login y reconexión.
+- Resume de `.part` entre reinicios (leer/escribir metadatos).
+- Varias fuentes por archivo y selección de la mejor.
+- Manejo de cola real (`OP_QUEUERANK`/`OP_QUEUERANKING`) y reask UDP.
+- Corregir/limitar peers que envían datos corruptos.
+- Persistencia de descargas y estado.
 
 **Aceptación:** descargar un archivo de prueba de dominio público desde un
-servidor real, verificarlo, reanudarlo tras reiniciar y compartirlo con otro
-cliente. Sin pánicos ni fugas evidentes.
+servidor real, reanudarlo tras reiniciar y compartirlo con aMule en ambos
+sentidos.
 
 ## M2 — Compartir y escalar (3–4 semanas)
 

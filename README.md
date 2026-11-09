@@ -3,23 +3,61 @@
 Cliente P2P compatible con las redes **eD2k** y **Kad** de eMule, escrito en Go
 y multiplataforma (macOS, Linux y Windows).
 
-> Estado: **M0 en curso**. Ya existe el módulo Go, el codec de paquetes y tags,
-> el hashing eD2k, el parser de links y una CLI para hashear archivos. Todavía
-> no hay conexión a la red ni interfaz gráfica.
+> Estado: **M1a funcional**. Hay daemon + API HTTP + web UI, fake server y fake
+> peer, login eD2k (HighID y LowID), búsqueda, petición de fuentes, descarga por
+> partes con verificación MD4, subida de archivos completos y callbacks LowID.
+> Falta la prueba contra un servidor real, la lista de servidores, el resume
+> entre reinicios y Kad.
 
-## Uso rápido
+## Arranque rápido (local)
 
 ```sh
-go test ./...
-go run ./cmd/mulez-hash /ruta/a/archivo
+# Terminal 1: red eD2k falsa (servidor + peer + archivo de prueba)
+go run ./cmd/mulez-fake
+
+# Terminal 2: daemon
+go run ./cmd/mulezd \
+  -listen 0.0.0.0:12000 \
+  -api 127.0.0.1:8080 \
+  -server 127.0.0.1:4661 \
+  -data ./data
+
+# Navegador
+open http://127.0.0.1:8080/
 ```
 
-Salida:
+En la web puedes conectar, buscar el archivo de prueba y descargarlo. El
+archivo aparece en `./data/downloads/`.
 
+## Pruebas reales en `server`
+
+La máquina de pruebas es **192.0.2.10** y el router redirige TCP
+**12000–12010** a esa IP. Ver [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+```sh
+# En server
+./mulezd \
+  -listen 0.0.0.0:12000 \
+  -api 127.0.0.1:8080 \
+  -name "MuleZ@server" \
+  -server <IP_SERVIDOR_ED2K>:<PUERTO>
 ```
-A448017AAF21D8525FC10AE87AA6729D  /ruta/a/archivo
-ed2k://|file|archivo|3|A448017AAF21D8525FC10AE87AA6729D|/
-```
+
+> Solo hay TCP redirigido. eD2k TCP/HighID funciona; para reasks UDP, búsqueda
+> global de fuentes y Kad hay que abrir también UDP 12000–12010.
+
+## API
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET | `/api/status` | estado de la conexión |
+| POST | `/api/connect` | `{"addr":"host:puerto"}` |
+| POST | `/api/disconnect` | desconectar |
+| POST | `/api/search` | `{"query":"texto"}` |
+| GET | `/api/results` | resultados de búsqueda |
+| POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name"}` |
+| GET | `/api/downloads` | descargas y progreso |
+| GET | `/api/events` | SSE de estado/resultados/descargas |
 
 ## Documentación
 
@@ -31,30 +69,26 @@ ed2k://|file|archivo|3|A448017AAF21D8525FC10AE87AA6729D|/
   actores, paquetes, persistencia, red, UI y testing.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, criterios de aceptación y
   riesgos.
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) — puertos y pruebas reales.
 
-## Objetivo de la primera versión
+## Estructura
 
-Un cliente que:
-
-1. Se conecte a servidores eD2k y obtenga HighID.
-2. Busque archivos y pida fuentes.
-3. Descargue un archivo por partes, verificando MD4 y reanudando tras reinicio.
-4. Comparta archivos y atienda subidas con una cola justa.
-5. Funcione en macOS, Linux y Windows con el mismo núcleo.
-
-Kad, LowID, AICH, ofuscación, créditos, IPv6 y NAT traversal quedan para fases
-posteriores.
-
-## Decisiones pendientes
-
-- Nombre definitivo y licencia (GPL-2.0+ vs MIT).
-- UI: daemon + API + Fyne, app monolítica Fyne, o web.
-- Alcance de la v1: solo eD2k o también Kad; solo HighID o también LowID.
-- Repositorio remoto y convención de ramas.
+```
+cmd/mulez-hash/        CLI para hashear archivos y generar links
+cmd/mulez-fake/        fake server + fake peer para desarrollo
+cmd/mulezd/            daemon + API + web UI
+internal/wire/         framing TCP/UDP, tags, compresión
+internal/hash/         MD4, partes, hash compuesto
+internal/link/         parser ed2k://
+internal/ed2k/         paquetes de servidor y peer
+internal/fakeserver/   servidor y peer falsos
+internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks
+internal/api/          HTTP API + web embebida
+```
 
 ## Referencias
 
-- aMule: <https://github.com/amule-org/amule> (GPL-2.0-or-later).
-- eMule: <https://www.emule-project.com/> (GPL-2.0).
-- Prior art en Go: `monkeyWie/goed2k` (MIT), `XiaoYouChR/Kelpie` (MIT),
-  `i234dev/MyMule` (GPL-3.0).
+- aMule: <https://github.com/amule-org/amule> (GPL-2.0-or-later), usado solo
+  como referencia de protocolo.
+- Prior art MIT en Go: `monkeyWie/goed2k`, `XiaoYouChR/Kelpie`.
+- eMule: <https://www.emule-project.com/>.
