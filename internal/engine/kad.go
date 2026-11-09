@@ -213,6 +213,7 @@ func (k *kadNode) run() {
 			if empty {
 				k.bootstrap()
 			}
+			go k.publishExisting()
 		}
 	}
 }
