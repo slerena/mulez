@@ -75,6 +75,7 @@ type Event struct {
 	Status    *Status            `json:"status,omitempty"`
 	Results   []SearchResult     `json:"results,omitempty"`
 	Downloads []DownloadSnapshot `json:"downloads,omitempty"`
+	Log       *EventLogEntry     `json:"log,omitempty"`
 }
 
 // Engine holds the daemon state. It is safe for concurrent use.
@@ -103,6 +104,10 @@ type Engine struct {
 	pingInflight  map[string]bool
 	geo           *geo.Resolver
 	saveCancel    context.CancelFunc
+
+	eventMu  sync.Mutex
+	events   []EventLogEntry
+	eventSeq uint64
 
 	subMu sync.Mutex
 	subs  map[int]chan Event
@@ -467,6 +472,7 @@ func (e *Engine) Connect(ctx context.Context, addr string) error {
 	e.mu.Unlock()
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
 	e.rememberServerState(store.ServerState{Addr: addr, PingMS: ping, LastSeen: time.Now()})
+	e.RecordEvent("connection", "ok", "Conectado al servidor eD2k", fmt.Sprintf("Servidor: %s\nPing: %d ms", addr, ping))
 
 	go c.readLoop()
 	return nil
@@ -530,6 +536,7 @@ func (e *Engine) SearchNetwork(query, network string) error {
 	if useKad {
 		e.SearchKeyword(query)
 	}
+	e.RecordEvent("search", "info", "Búsqueda iniciada", fmt.Sprintf("Consulta: %s\nRed: %s", query, network))
 	return nil
 }
 
@@ -598,6 +605,7 @@ func (e *Engine) onIDChange(id uint32) {
 	low := e.status.LowID
 	e.mu.Unlock()
 	e.log.Info("eD2k client ID assigned", "id", hex, "low_id", low)
+	e.RecordEvent("connection", "ok", "Client ID asignado", fmt.Sprintf("Client ID: %s\nTipo: %s", hex, map[bool]string{true: "LowID", false: "HighID"}[low]))
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
 	e.persist()
 	e.resumeDownloads()
@@ -659,6 +667,9 @@ func (e *Engine) onSearchResults(results []SearchResult) {
 	copy(all, e.results)
 	e.mu.Unlock()
 	e.emit(Event{Type: "results", Results: all})
+	if len(results) > 0 {
+		e.RecordEvent("search", "ok", "Resultados de búsqueda recibidos", fmt.Sprintf("Nuevos resultados: %d\nTotal acumulado: %d", len(results), len(all)))
+	}
 }
 
 func (e *Engine) onDisconnected(err error) {
@@ -669,6 +680,11 @@ func (e *Engine) onDisconnected(err error) {
 		e.status.Error = err.Error()
 	}
 	e.mu.Unlock()
+	if err != nil {
+		e.RecordEvent("connection", "error", "Desconectado del servidor eD2k", err.Error())
+	} else {
+		e.RecordEvent("connection", "warn", "Desconectado del servidor eD2k", "Conexión cerrada")
+	}
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
 }
 

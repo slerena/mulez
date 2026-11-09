@@ -23,6 +23,11 @@ const state = {
   probes: {},
   probeTimers: {},
   sharing: null,
+  events: [],
+  eventsTotal: 0,
+  eventsPage: 1,
+  eventsPageSize: 50,
+  recentEvents: [],
   _downloadStates: new Map(),
 };
 
@@ -66,6 +71,10 @@ function formatInt(n) {
   return Number(n || 0).toLocaleString("es-ES");
 }
 
+function kadNodeCount(status) {
+  return status && status.kad && status.kad.contacts ? `${formatInt(status.kad.contacts)} nodos` : "—";
+}
+
 function flagEmoji(code) {
   if (!/^[A-Za-z]{2}$/.test(String(code || ""))) return "";
   return String.fromCodePoint(...String(code).toUpperCase().split("").map((c) => 0x1F1E6 + c.charCodeAt(0) - 65));
@@ -86,23 +95,120 @@ function addActivity(text, kind = "") {
   renderActivity();
 }
 
+function eventKindLabel(kind) {
+  return ({ connection: "Conexión", kad: "Kad", search: "Búsqueda", download: "Descarga", share: "Compartición", security: "Seguridad", system: "Sistema" })[kind] || kind || "Sistema";
+}
+
+function eventDate(ev, long = false) {
+  if (!ev || !ev.time) return "—";
+  const d = new Date(ev.time);
+  if (Number.isNaN(d.getTime())) return String(ev.time);
+  return d.toLocaleString("es-ES", long
+    ? { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }
+    : { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function eventSeverityClass(sev) {
+  if (sev === "ok") return "ok";
+  if (sev === "warn") return "warn";
+  if (sev === "error" || sev === "bad") return "error";
+  return "";
+}
+
+function eventIcon(sev) {
+  if (sev === "ok") return "i-check";
+  if (sev === "warn" || sev === "error" || sev === "bad") return "i-alert";
+  return "i-activity";
+}
+
+function eventSnippet(ev) {
+  const detail = String(ev.detail || "").split("\n")[0];
+  return detail ? detail : "";
+}
+
 function renderActivity() {
   const el = $("activity");
   if (!el) return;
-  if (!state.activity.length) {
+  const list = (state.recentEvents && state.recentEvents.length) ? state.recentEvents : [];
+  if (!list.length) {
     el.innerHTML = `<div class="empty"><strong>Sin actividad reciente.</strong>Conecta a un servidor para empezar.</div>`;
     return;
   }
-  el.innerHTML = state.activity.map((a) => `
-    <div class="activity-row">
-      <div class="activity-time">${escapeHTML(a.time)}</div>
-      <div class="activity-icon ${a.kind === "ok" ? "ok" : a.kind === "info" ? "info" : ""}">
-        <svg class="icon"><use href="#${a.kind === "ok" ? "i-check" : a.kind === "info" ? "i-share" : "i-activity"}"/></svg>
-      </div>
-      <div class="activity-text">${a.text}</div>
+  $("activity-hint").textContent = `${list.length} eventos recientes`;
+  el.innerHTML = list.slice(0, 6).map((ev) => `
+    <div class="activity-row event-row" data-event-id="${ev.id}">
+      <div class="activity-time">${escapeHTML(eventDate(ev))}</div>
+      <div class="event-sev ${eventSeverityClass(ev.severity)}"><svg class="icon"><use href="#${eventIcon(ev.severity)}"/></svg></div>
+      <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
     </div>
   `).join("");
+  el.querySelectorAll("[data-event-id]").forEach((row) => {
+    row.addEventListener("click", () => openEventModal(Number(row.dataset.eventId)));
+  });
 }
+
+function renderEvents() {
+  const list = $("events-list");
+  if (!list) return;
+  const events = state.events || [];
+  if (!events.length) {
+    list.innerHTML = `<div class="empty">No hay eventos para estos filtros.</div>`;
+  } else {
+    list.innerHTML = events.map((ev) => `
+      <div class="event-row" data-event-id="${ev.id}">
+        <div class="event-date">${escapeHTML(eventDate(ev))}</div>
+        <div class="event-sev ${eventSeverityClass(ev.severity)}"><svg class="icon"><use href="#${eventIcon(ev.severity)}"/></svg></div>
+        <div class="event-kind">${escapeHTML(eventKindLabel(ev.kind))}</div>
+        <div class="event-line"><strong>${escapeHTML(ev.title)}</strong>${eventSnippet(ev) ? " · " + escapeHTML(eventSnippet(ev)) : ""}</div>
+      </div>
+    `).join("");
+    list.querySelectorAll("[data-event-id]").forEach((row) => {
+      row.addEventListener("click", () => openEventModal(Number(row.dataset.eventId)));
+    });
+  }
+  const total = state.eventsTotal || 0;
+  const start = total ? (state.eventsPage - 1) * state.eventsPageSize + 1 : 0;
+  const end = Math.min(total, state.eventsPage * state.eventsPageSize);
+  $("events-count").textContent = `${total} evento${total === 1 ? "" : "s"}`;
+  $("events-page-info").textContent = `${start}–${end} de ${total}`;
+  $("events-prev").disabled = state.eventsPage <= 1;
+  $("events-next").disabled = end >= total;
+  $("nav-events").textContent = total;
+}
+
+async function refreshEvents() {
+  const params = new URLSearchParams({
+    offset: String((state.eventsPage - 1) * state.eventsPageSize),
+    limit: String(state.eventsPageSize),
+    q: $("events-q") ? $("events-q").value.trim() : "",
+    type: $("events-type") ? $("events-type").value : "all",
+  });
+  if ($("events-from") && $("events-from").value) params.set("from", $("events-from").value);
+  if ($("events-to") && $("events-to").value) params.set("to", $("events-to").value);
+  const page = await api("/api/events/history?" + params.toString());
+  state.events = page.items || [];
+  state.eventsTotal = page.total || 0;
+  renderEvents();
+}
+
+async function refreshRecentEvents() {
+  const page = await api("/api/events/history?limit=5&offset=0");
+  state.recentEvents = page.items || [];
+  renderActivity();
+}
+
+function openEventModal(id) {
+  const ev = (state.events || []).find((x) => x.id === id) || (state.recentEvents || []).find((x) => x.id === id);
+  if (!ev) return;
+  $("event-modal-title").textContent = ev.title || "Evento";
+  $("event-modal-sub").textContent = `${eventKindLabel(ev.kind)} · ${eventDate(ev, true)}`;
+  $("event-modal-kind").textContent = eventKindLabel(ev.kind);
+  $("event-modal-time").textContent = eventDate(ev, true);
+  $("event-modal-detail").textContent = ev.detail || "Sin detalle adicional.";
+  $("event-modal").classList.add("open");
+}
+
+function closeEventModal() { $("event-modal").classList.remove("open"); }
 
 function statusInfo(d) {
   switch (d.state) {
@@ -494,6 +600,7 @@ function renderStatus() {
 
   $("conn-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
   $("conn-server").textContent = connected ? name : "sin conexión";
+  $("conn-kad").textContent = `Kad ${kadNodeCount(s)}`;
   $("conn-dot").className = "dot " + (connected ? (low ? "amber" : "green") : "");
   $("conn-pill").className = "conn-pill";
 
@@ -525,6 +632,7 @@ function renderStatus() {
     ? `${formatInt(kad.contacts)} nodos`
     : (kad.running ? "buscando nodos" : "no disponible");
   $("kad-dot").className = "dot " + (kad.bootstrapped ? "green" : (kad.running ? "amber" : ""));
+  $("ed2k-state").textContent = connected ? (low ? "LowID" : "HighID") : "—";
 
   const ed2kState = $("ed2k-net-state");
   ed2kState.className = `status ${connected ? "ok" : ""}`;
@@ -1025,8 +1133,8 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared()]);
-  renderActivity();
+  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents()]);
+  if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
 }
 
 function subscribeEvents() {
@@ -1039,6 +1147,10 @@ function subscribeEvents() {
     if (ev.type === "status" && ev.status) { state.status = ev.status; renderStatus(); }
     if (ev.type === "results") { state.results = ev.results || []; renderResults(); }
     if (ev.type === "downloads") { state.downloads = ev.downloads || []; renderDownloads(); }
+    if (ev.type === "event") {
+      refreshRecentEvents().catch(() => {});
+      if (document.querySelector('[data-screen="events"]').classList.contains("active")) refreshEvents().catch(() => {});
+    }
   };
   es.onerror = () => {
     es.close();
@@ -1073,6 +1185,7 @@ function setView(view) {
     downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
+    events: ["Eventos", "Actividad completa del sistema"],
     settings: ["Ajustes", "Red, descargas, interfaz y servicio"],
   };
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
@@ -1080,6 +1193,7 @@ function setView(view) {
   const [title, sub] = titles[view] || titles.overview;
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
+  if (view === "events") refreshEvents().catch((err) => toast(err.message));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1146,6 +1260,35 @@ $("download-modal").addEventListener("click", (e) => {
   const btn = e.target.closest("button");
   if (btn) handleDownloadAction(btn);
 });
+$("activity-all").addEventListener("click", () => setView("events"));
+$("events-q").addEventListener("input", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-type").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-from").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-to").addEventListener("change", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-range").addEventListener("change", () => {
+  const v = $("events-range").value;
+  const now = new Date();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  let from = "";
+  if (v === "today") from = iso(now);
+  if (v === "24h") { const d = new Date(now); d.setDate(d.getDate() - 1); from = iso(d); }
+  if (v === "7d") { const d = new Date(now); d.setDate(d.getDate() - 7); from = iso(d); }
+  $("events-from").value = from;
+  $("events-to").value = "";
+  state.eventsPage = 1;
+  refreshEvents().catch(() => {});
+});
+$("events-clear").addEventListener("click", () => {
+  $("events-q").value = ""; $("events-type").value = "all"; $("events-from").value = ""; $("events-to").value = ""; $("events-range").value = "";
+  state.eventsPage = 1; refreshEvents().catch(() => {});
+});
+$("events-page-size").addEventListener("change", (e) => { state.eventsPageSize = Number(e.target.value) || 50; state.eventsPage = 1; refreshEvents().catch(() => {}); });
+$("events-prev").addEventListener("click", () => { if (state.eventsPage > 1) { state.eventsPage--; refreshEvents().catch(() => {}); } });
+$("events-next").addEventListener("click", () => { state.eventsPage++; refreshEvents().catch(() => {}); });
+$("event-modal-close").addEventListener("click", closeEventModal);
+$("event-modal-ok").addEventListener("click", closeEventModal);
+$("event-modal").addEventListener("click", (e) => { if (e.target === $("event-modal")) closeEventModal(); });
+$("event-modal-copy").addEventListener("click", () => { navigator.clipboard?.writeText($("event-modal-detail").textContent); });
 $("sharing-toggle").addEventListener("click", toggleSharing);
 $("shared-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-share-toggle]");

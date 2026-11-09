@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -148,6 +149,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	token, expires := a.sessions.Create(req.Username, ip)
 	a.setSessionCookie(w, token, expires)
 	a.log.Info("login ok", "ip", ip, "user", req.Username)
+	a.e.RecordEvent("security", "ok", "Login web correcto", fmt.Sprintf("Usuario: %s\nIP: %s", req.Username, ip))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "username": req.Username})
 }
 
@@ -200,6 +202,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 	token, expires := a.sessions.Create(s.Username, remoteIP(r))
 	a.setSessionCookie(w, token, expires)
 	a.log.Info("web password changed", "user", s.Username, "ip", remoteIP(r))
+	a.e.RecordEvent("security", "ok", "Contraseña web cambiada", fmt.Sprintf("Usuario: %s\nIP: %s", s.Username, remoteIP(r)))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

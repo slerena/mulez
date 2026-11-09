@@ -506,9 +506,14 @@ func (k *kadNode) handleBootstrapRes(payload []byte, ip net.IP, port int) {
 		off += 25
 	}
 	k.mu.Lock()
+	wasBootstrapped := k.bootstrapped
 	k.bootstrapped = len(k.contacts) > 0
+	contacts := len(k.contacts)
 	k.mu.Unlock()
 	k.setError(nil)
+	if !wasBootstrapped && contacts > 0 {
+		k.e.RecordEvent("kad", "ok", "Kad conectado y bootstrapped", fmt.Sprintf("Contactos: %d\nUDP: %d", contacts, k.udpPort))
+	}
 }
 
 func (k *kadNode) handleReq(payload []byte, ip net.IP, port int) {
@@ -925,6 +930,7 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		}
 	}
 	k.e.log.Info("Kad publishing file", "hash", h.String(), "name", name, "keywords", len(seen))
+	k.e.RecordEvent("share", "ok", "Archivo publicado en Kad", fmt.Sprintf("Archivo: %s\nHash: %s\nKeywords: %d", name, h.String(), len(seen)))
 }
 
 func kadKeywords(name string) []string {

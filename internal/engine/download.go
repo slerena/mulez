@@ -728,6 +728,7 @@ func (e *Engine) failDownload(d *Download, err error) {
 	e.emitDownloads()
 	e.persist()
 	e.log.Warn("download failed", "hash", d.Hash.String(), "err", err)
+	e.RecordEvent("download", "error", "Error en descarga", fmt.Sprintf("%s\n%s", d.Name, err.Error()))
 }
 
 func (e *Engine) completePart(d *Download, i int) {
@@ -807,6 +808,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 	e.emitDownloads()
 	e.persist()
 	e.log.Info("download complete", "hash", h.String(), "path", final)
+	e.RecordEvent("download", "ok", "Descarga completada", fmt.Sprintf("%s\n%s", d.Name, final))
 	e.PublishKad(h)
 }
 

@@ -53,11 +53,12 @@
       <button class="nav-item" data-view="shared"><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
       <button class="nav-item" data-view="servers"><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
+      <button class="nav-item" data-view="events"><svg class="icon"><use href="#i-activity"/></svg><span class="label">Eventos</span><span class="nav-badge" id="nav-events">0</span></button>
       <button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-settings"/></svg><span class="label">Ajustes</span></button>
     </nav>
 
     <div class="sidebar-foot">
-      <div class="net-row"><span class="net-name"><span class="dot green"></span> eD2k</span><span>HighID</span></div>
+      <div class="net-row"><span class="net-name"><span class="dot green"></span> eD2k</span><span id="ed2k-state">—</span></div>
       <div class="net-row"><span class="net-name"><span class="dot" id="kad-dot"></span> Kad</span><span id="kad-state">no disponible</span></div>
       <div class="version">v0.1.0 · motor MuleZ</div>
     </div>
@@ -73,7 +74,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <div class="conn-pill" id="conn-pill"><span class="dot" id="conn-dot"></span><strong id="conn-kind">—</strong><span>·</span><span id="conn-flag" class="flag"></span><span id="conn-server">sin conexión</span></div>
+        <div class="conn-pill" id="conn-pill"><span class="dot" id="conn-dot"></span><strong id="conn-kind">—</strong><span>·</span><span id="conn-flag" class="flag"></span><span id="conn-server">sin conexión</span><span>·</span><span id="conn-kad">Kad —</span></div>
         <span id="user-name" style="color:var(--muted);font-size:11px;white-space:nowrap"></span>
         <button class="icon-btn" id="theme-quick" aria-label="Cambiar tema" data-tip="Cambiar tema"><svg class="icon"><use href="#i-moon"/></svg></button>
         <button class="icon-btn" id="options-btn" aria-label="Opciones de vista" data-tip="Opciones de vista"><svg class="icon"><use href="#i-sliders"/></svg></button>
@@ -151,7 +152,7 @@
           </div>
 
           <div class="panel">
-            <div class="panel-head"><h2>Actividad reciente</h2><span class="hint">últimos 10 min</span></div>
+            <div class="panel-head"><h2>Actividad reciente</h2><div class="toolbar-right"><span class="hint" id="activity-hint">últimos eventos</span><button class="btn small ghost" id="activity-all">Ver todos</button></div></div>
             <div class="activity" id="activity" style="margin-top:6px"><div class="empty"><strong>Sin actividad reciente.</strong>Conecta a un servidor para empezar.</div>
             </div>
           </div>
@@ -295,6 +296,32 @@
               <input style="max-width:360px" id="server-link" placeholder="ed2k://|server|1.2.3.4|4661|/">
               <button class="btn primary" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button>
             </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- EVENTOS -->
+      <section class="screen" data-screen="events">
+        <div class="panel">
+          <div class="toolbar event-toolbar">
+            <div class="event-filters">
+              <label class="event-search"><svg class="icon"><use href="#i-search"/></svg><input id="events-q" placeholder="Buscar en eventos…" autocomplete="off"></label>
+              <select id="events-type"><option value="all">Todos los tipos</option><option value="connection">Conexión</option><option value="kad">Kad</option><option value="search">Búsquedas</option><option value="download">Descargas</option><option value="share">Compartición</option><option value="security">Seguridad</option></select>
+              <input type="date" id="events-from" aria-label="Desde"> <span class="hint">→</span> <input type="date" id="events-to" aria-label="Hasta">
+              <select id="events-range"><option value="">Rango rápido</option><option value="today">Hoy</option><option value="24h">Últimas 24 h</option><option value="7d">Últimos 7 días</option><option value="all">Todo</option></select>
+              <button class="btn small ghost" id="events-clear">Limpiar</button>
+            </div>
+          </div>
+          <div class="event-list" id="events-list"><div class="empty">Cargando eventos…</div></div>
+          <div class="event-pager">
+            <span class="hint" id="events-count">0 eventos</span>
+            <div class="toolbar-right">
+              <label class="hint" for="events-page-size">Por página</label>
+              <select id="events-page-size"><option selected>50</option><option>25</option><option>100</option></select>
+              <button class="btn small ghost" id="events-prev">‹</button>
+              <span class="hint" id="events-page-info">0–0 de 0</span>
+              <button class="btn small ghost" id="events-next">›</button>
+            </div>
           </div>
         </div>
       </section>
@@ -502,6 +529,18 @@
       <p class="help" style="color:var(--faint);font-size:10.5px;margin:0">También puedes pegar varios enlaces separados por líneas.</p>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="add-cancel">Cancelar</button><button class="btn primary" id="add-submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
+  </div>
+</div>
+
+<!-- Modal evento -->
+<div class="modal" id="event-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><div><h2 id="event-modal-title">Evento</h2><p class="hint" id="event-modal-sub">—</p></div><button class="icon-btn" id="event-modal-close" aria-label="Cerrar">×</button></div>
+    <div class="modal-body">
+      <div class="event-modal-meta"><span class="status" id="event-modal-kind">—</span><span class="mono" id="event-modal-time">—</span></div>
+      <pre class="event-modal-detail" id="event-modal-detail">—</pre>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="event-modal-copy">Copiar detalle</button><button class="btn primary" id="event-modal-ok">Cerrar</button></div>
   </div>
 </div>
 

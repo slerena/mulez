@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"mulez/internal/auth"
@@ -76,6 +78,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
 	protected.HandleFunc("GET /api/events", a.events)
+	protected.HandleFunc("GET /api/events/history", a.eventHistory)
 	protected.HandleFunc("GET /api/shared", a.shared)
 	protected.HandleFunc("POST /api/sharing", a.setSharing)
 	protected.HandleFunc("POST /api/shared/{hash}/pause", a.pauseSharedFile)
@@ -318,6 +321,36 @@ func (a *API) peerProbes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	from := parseEventTime(q.Get("from"), false)
+	to := parseEventTime(q.Get("to"), true)
+	page := a.e.Events(engine.EventQuery{
+		Offset: offset, Limit: limit, Text: q.Get("q"), Type: q.Get("type"),
+		From: from, To: to,
+	})
+	writeJSON(w, http.StatusOK, page)
+}
+
+func parseEventTime(value string, end bool) time.Time {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t
+	}
+	if t, err := time.ParseInLocation("2006-01-02", value, time.Local); err == nil {
+		if end {
+			return t.Add(24*time.Hour - time.Nanosecond)
+		}
+		return t
+	}
+	return time.Time{}
 }
 
 func (a *API) shared(w http.ResponseWriter, r *http.Request) {
