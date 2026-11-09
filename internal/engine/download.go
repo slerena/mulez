@@ -42,6 +42,8 @@ type DownloadSnapshot struct {
 	Error     string `json:"error,omitempty"`
 	Parts     int    `json:"parts"`
 	PartsDone int    `json:"parts_done"`
+	Sources   int    `json:"sources"`
+	Active    int    `json:"active"`
 	Path      string `json:"path,omitempty"`
 }
 
@@ -158,6 +160,8 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 		Error:     d.Err,
 		Parts:     len(d.Parts),
 		PartsDone: doneParts,
+		Sources:   len(d.Sources),
+		Active:    d.activeWorkers,
 		Path:      d.Path,
 	}
 }

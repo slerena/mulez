@@ -6,46 +6,116 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"mulez/internal/auth"
 	"mulez/internal/engine"
 	"mulez/internal/hash"
+	"mulez/internal/settings"
 )
 
 //go:embed web/*
 var webFS embed.FS
 
 type API struct {
-	e   *engine.Engine
-	log *slog.Logger
+	e        *engine.Engine
+	log      *slog.Logger
+	auth     *auth.Store
+	sessions *auth.Manager
+	limiter  *auth.Limiter
+	secure   bool
+	settings *settings.Store
 }
 
-func New(e *engine.Engine, log *slog.Logger) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
-	a := &API{e: e, log: log}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/status", a.status)
-	mux.HandleFunc("GET /api/servers", a.servers)
-	mux.HandleFunc("POST /api/connect", a.connect)
-	mux.HandleFunc("POST /api/disconnect", a.disconnect)
-	mux.HandleFunc("POST /api/search", a.search)
-	mux.HandleFunc("GET /api/results", a.results)
-	mux.HandleFunc("GET /api/downloads", a.downloads)
-	mux.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
-	mux.HandleFunc("POST /api/downloads", a.addDownload)
-	mux.HandleFunc("GET /api/events", a.events)
-
-	sub, err := fs.Sub(webFS, "web")
-	if err != nil {
-		panic(err)
+	if authStore == nil || sessions == nil {
+		panic("api: auth store and session manager are required")
 	}
-	mux.Handle("GET /", http.FileServer(http.FS(sub)))
-	return mux
+	a := &API{
+		e:        e,
+		log:      log,
+		auth:     authStore,
+		sessions: sessions,
+		limiter:  auth.NewLimiter(5, 10*time.Minute, 5*time.Minute),
+		secure:   secure,
+		settings: settingsStore,
+	}
+
+	public := http.NewServeMux()
+	public.HandleFunc("GET /login", a.loginPage)
+	public.HandleFunc("POST /api/login", a.login)
+	public.HandleFunc("GET /api/health", a.health)
+	public.HandleFunc("GET /login.css", a.staticFile("login.css"))
+	public.HandleFunc("GET /login.js", a.staticFile("login.js"))
+	public.HandleFunc("GET /style.css", a.staticFile("style.css"))
+	public.HandleFunc("GET /app.js", a.staticFile("app.js"))
+
+	protected := http.NewServeMux()
+	protected.HandleFunc("GET /{$}", a.index)
+	protected.HandleFunc("GET /index.html", a.index)
+	protected.HandleFunc("GET /api/me", a.me)
+	protected.HandleFunc("POST /api/logout", a.logout)
+	protected.HandleFunc("POST /api/auth/password", a.changePassword)
+	protected.HandleFunc("GET /api/status", a.status)
+	protected.HandleFunc("GET /api/servers", a.servers)
+	protected.HandleFunc("POST /api/connect", a.connect)
+	protected.HandleFunc("POST /api/disconnect", a.disconnect)
+	protected.HandleFunc("POST /api/search", a.search)
+	protected.HandleFunc("GET /api/results", a.results)
+	protected.HandleFunc("GET /api/downloads", a.downloads)
+	protected.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
+	protected.HandleFunc("POST /api/downloads", a.addDownload)
+	protected.HandleFunc("GET /api/events", a.events)
+	protected.HandleFunc("GET /api/settings", a.getSettings)
+	protected.HandleFunc("PUT /api/settings", a.putSettings)
+
+	public.Handle("/", a.requireAuth(protected))
+	return a.securityHeaders(public)
+}
+
+func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
+	if a.settings == nil {
+		writeError(w, http.StatusServiceUnavailable, "settings are not available")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.settings.Get())
+}
+
+func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
+	if a.settings == nil {
+		writeError(w, http.StatusServiceUnavailable, "settings are not available")
+		return
+	}
+	var next settings.Settings
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&next); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if next.Version == 0 {
+		next.Version = settings.CurrentVersion
+	}
+	if err := settings.Validate(next); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	old := a.settings.Get()
+	restart := a.e.ApplySettings(next)
+	if next.APIAddr != old.APIAddr {
+		restart = append(restart, "api_addr")
+	}
+	if next.TLSCert != old.TLSCert || next.TLSKey != old.TLSKey {
+		restart = append(restart, "tls")
+	}
+	if err := a.settings.Set(next); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": next, "restart_required": restart})
 }
 
 func (a *API) servers(w http.ResponseWriter, r *http.Request) {

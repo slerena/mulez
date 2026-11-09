@@ -1,0 +1,34 @@
+package engine
+
+import (
+	"mulez/internal/settings"
+	"time"
+)
+
+// ApplySettings updates the settings that can change while the daemon is
+// running. It returns the fields that need a restart.
+func (e *Engine) ApplySettings(st settings.Settings) []string {
+	var restart []string
+	e.mu.Lock()
+	if st.ListenAddr != "" && st.ListenAddr != e.cfg.ListenAddr {
+		restart = append(restart, "listen_addr")
+	}
+	if st.UDPPort != 0 && st.UDPPort != e.cfg.UDPPort {
+		restart = append(restart, "udp_port")
+	}
+	if st.ClientName != "" {
+		e.cfg.ClientName = st.ClientName
+	}
+	if st.DownloadDir != "" {
+		e.cfg.DownloadDir = st.DownloadDir
+	}
+	if st.MaxPeersPerFile > 0 {
+		e.cfg.MaxPeersPerFile = st.MaxPeersPerFile
+	}
+	if st.ReaskIntervalSeconds >= 10 {
+		e.cfg.ReaskInterval = time.Duration(st.ReaskIntervalSeconds) * time.Second
+	}
+	e.cfg.DisableSharing = !st.ShareCompleted
+	e.mu.Unlock()
+	return restart
+}

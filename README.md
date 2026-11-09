@@ -3,11 +3,55 @@
 Cliente P2P compatible con las redes **eD2k** y **Kad** de eMule, escrito en Go
 y multiplataforma (macOS, Linux y Windows).
 
-> Estado: **M1b avanzado**. Hay daemon + API HTTP + web UI, login eD2k real
+> Estado: **M1b avanzado + web autenticada**. Hay daemon + web UI con login,
+> login eD2k real
 > (HighID y LowID), búsqueda TCP y UDP global, fuentes con reintento y varias
 > conexiones simultáneas, descarga por partes con verificación MD4, subida,
 > callbacks LowID, persistencia/resume, cola con reask UDP e interop parcial con
 > aMule. Kad queda para más adelante.
+
+## Web, autenticación y ajustes
+
+`mulezd` sirve la web en `-api` (por defecto `0.0.0.0:8080`). La web y la API
+están protegidas por usuario y contraseña; solo `/login`, los estáticos y
+`/api/health` son públicos.
+
+- Contraseñas con **Argon2id**, sal aleatoria y archivo `auth.json` con permisos
+  `0600`.
+- Sesiones en memoria, cookie `HttpOnly`, `SameSite=Strict` y `Secure` cuando
+  hay TLS (o `-secure-cookies` detrás de un proxy HTTPS).
+- Límite de intentos fallidos por IP + usuario.
+- Los ajustes de red, descargas, interfaz, TLS y cuenta se cambian desde la web
+  y se guardan en el `settings.json` interno. No hace falta editar ficheros a
+  mano.
+- La interfaz conserva algunos controles del mockup (límites de velocidad,
+  autoarranque, notificaciones) que todavía no están aplicados en el motor.
+- Los cambios de puertos, dirección de escucha, TLS y dirección de la web se
+  guardan, pero requieren reiniciar el daemon; la web lo indica.
+
+En el primer arranque se genera una contraseña aleatoria y se imprime **una
+vez** en stderr. Cámbiala desde **Ajustes → Cuenta web** o por CLI:
+
+```sh
+mulezd -set-password -data ./data
+# o sin terminal interactiva:
+printf 'NuevaContraseña-123' | mulezd -set-password -password-stdin -data ./data
+```
+
+El cambio por CLI se aplica en el siguiente login **sin reiniciar** el daemon.
+
+### Exposición pública
+
+Para LAN/WAN usa TLS o un proxy inverso HTTPS:
+
+```sh
+mulezd -api 0.0.0.0:8080 -tls-cert /ruta/cert.pem -tls-key /ruta/key.pem
+```
+
+Si el TLS termina en un proxy inverso, activa **Cookie Secure** en
+**Ajustes → Servicio** (o usa `-secure-cookies` en el primer arranque) para que
+la cookie se marque `Secure`. Sin TLS, el daemon avisa en el log: no expongas
+la web a Internet en claro.
 
 ## Arranque rápido (local)
 
@@ -50,7 +94,7 @@ La máquina de pruebas es **192.0.2.10** y el router redirige TCP
 # En server
 ./mulezd \
   -listen 0.0.0.0:12000 \
-  -api 127.0.0.1:8080 \
+  -api 0.0.0.0:8080 \
   -name "MuleZ@server" \
   -server <IP_SERVIDOR_ED2K>:<PUERTO>
 ```
@@ -80,12 +124,21 @@ SERVER=192.0.2.1:4725 sh scripts/deploy-server.sh
 sh scripts/check-server.sh
 ```
 
+La web queda en `http://192.0.2.10:8080/` (o la IP pública si se abre el
+puerto 8080 en el router). La contraseña inicial se imprime en el arranque y se
+puede cambiar con `mulezd -set-password -data ~/mulez/data`.
+
 Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## API
 
 | Método | Ruta | Uso |
 |---|---|---|
+| POST | `/api/login` | `{"username","password"}` · público |
+| POST | `/api/logout` | cierra la sesión |
+| GET | `/api/me` | usuario autenticado |
+| POST | `/api/auth/password` | cambia la contraseña web |
+| GET/PUT | `/api/settings` | ajustes de la web |
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |
 | POST | `/api/disconnect` | desconectar |
@@ -94,6 +147,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name","client_id","port"}` |
 | GET | `/api/downloads` | descargas y progreso |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
+
+Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.
 
 ## Documentación
 

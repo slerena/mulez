@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -12,24 +14,36 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
 	"mulez/internal/api"
+	"mulez/internal/auth"
 	"mulez/internal/ed2k"
 	"mulez/internal/engine"
+	"mulez/internal/settings"
 )
 
 func main() {
 	var (
-		listenAddr = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
-		apiAddr    = flag.String("api", "127.0.0.1:8080", "HTTP API and web UI listen address")
-		server     = flag.String("server", "", "eD2k server address to connect to at startup")
-		serverMet  = flag.String("server-met", "", "server.met file used when -server is empty")
-		name       = flag.String("name", "MuleZ", "client name shown to other peers")
-		dataDir    = flag.String("data", "./data", "data directory")
-		logLevel   = flag.String("log-level", "info", "log level: debug, info, warn, error")
-		forceID    = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
+		listenAddr    = flag.String("listen", "0.0.0.0:12000", "eD2k TCP listen address (advertised to peers)")
+		apiAddr       = flag.String("api", "0.0.0.0:8080", "initial web UI listen address (only seeds a new settings.json)")
+		server        = flag.String("server", "", "initial eD2k server (only seeds a new settings.json)")
+		serverMet     = flag.String("server-met", "", "initial server.met (only seeds a new settings.json)")
+		udpPort       = flag.Uint("udp", 0, "initial UDP port (only seeds a new settings.json)")
+		name          = flag.String("name", "MuleZ", "initial client name (only seeds a new settings.json)")
+		dataDir       = flag.String("data", "./data", "data directory")
+		logLevel      = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		forceID       = flag.Uint("force-client-id", 0, "override the client ID sent in peer hellos (debug)")
+		setPass       = flag.Bool("set-password", false, "set web credentials and exit")
+		passStdin     = flag.Bool("password-stdin", false, "read the new password from stdin (with -set-password)")
+		authUser      = flag.String("user", "", "username for -set-password (default: current/admin)")
+		tlsCert       = flag.String("tls-cert", "", "initial TLS certificate (only seeds a new settings.json)")
+		tlsKey        = flag.String("tls-key", "", "initial TLS private key (only seeds a new settings.json)")
+		secureCookies = flag.Bool("secure-cookies", false, "initial Secure-cookie flag (only seeds a new settings.json)")
 	)
 	flag.Parse()
 
@@ -38,76 +52,154 @@ func main() {
 		log.Error("cannot create data directory", "dir", *dataDir, "err", err)
 		os.Exit(1)
 	}
-
-	host, portStr, err := net.SplitHostPort(*listenAddr)
+	authPath := filepath.Join(*dataDir, "auth.json")
+	if *setPass {
+		if err := setPasswordCLI(authPath, *authUser, *passStdin); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Credenciales actualizadas. El daemon las aplicará en el siguiente login.")
+		return
+	}
+	authStore, generated, created, err := auth.Ensure(authPath)
 	if err != nil {
-		log.Error("invalid -listen address", "addr", *listenAddr, "err", err)
+		log.Error("cannot load web credentials", "path", authPath, "err", err)
+		os.Exit(1)
+	}
+	if created {
+		fmt.Fprintf(os.Stderr, "\n============================================================\n")
+		fmt.Fprintf(os.Stderr, " MuleZ: credenciales web generadas\n")
+		fmt.Fprintf(os.Stderr, "   usuario:  %s\n", authStore.Username())
+		fmt.Fprintf(os.Stderr, "   password: %s\n", generated)
+		fmt.Fprintf(os.Stderr, "   cambia:   mulezd -set-password -data %s\n", *dataDir)
+		fmt.Fprintf(os.Stderr, "============================================================\n\n")
+	}
+
+	defaults := settings.Defaults()
+	defaults.ClientName = *name
+	defaults.ListenAddr = *listenAddr
+	defaults.APIAddr = *apiAddr
+	defaults.DownloadDir = filepath.Join(*dataDir, "downloads")
+	defaults.Server = *server
+	defaults.ServerMet = *serverMet
+	defaults.TLSCert = *tlsCert
+	defaults.TLSKey = *tlsKey
+	defaults.SecureCookies = *secureCookies
+	if *udpPort != 0 {
+		defaults.UDPPort = uint16(*udpPort)
+	}
+	settingsPath := filepath.Join(*dataDir, "settings.json")
+	st, err := settings.Open(settingsPath, defaults)
+	if err != nil {
+		log.Error("cannot load settings", "path", settingsPath, "err", err)
+		os.Exit(1)
+	}
+	cfg := st.Get()
+	apiListen := cfg.APIAddr
+
+	host, portStr, err := net.SplitHostPort(cfg.ListenAddr)
+	if err != nil {
+		log.Error("invalid listen address in settings", "addr", cfg.ListenAddr, "err", err)
 		os.Exit(2)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port <= 0 || port > 65535 {
-		log.Error("invalid port in -listen", "port", portStr)
+		log.Error("invalid port in settings", "port", portStr)
 		os.Exit(2)
 	}
 	_ = host
+	if cfg.UDPPort == 0 {
+		cfg.UDPPort = uint16(port + 3)
+	}
+
+	serverAddr := cfg.Server
+	serverMetPath := cfg.ServerMet
 
 	e := engine.New(engine.Config{
-		ClientName:    *name,
-		ListenAddr:    *listenAddr,
-		ListenPort:    uint16(port),
-		DownloadDir:   filepath.Join(*dataDir, "downloads"),
-		StatePath:     filepath.Join(*dataDir, "state.json"),
-		ForceClientID: uint32(*forceID),
-		Logger:        log,
+		ClientName:      cfg.ClientName,
+		ListenAddr:      cfg.ListenAddr,
+		ListenPort:      uint16(port),
+		UDPPort:         cfg.UDPPort,
+		ReaskInterval:   time.Duration(cfg.ReaskIntervalSeconds) * time.Second,
+		MaxPeersPerFile: cfg.MaxPeersPerFile,
+		DisableSharing:  !cfg.ShareCompleted,
+		DownloadDir:     cfg.DownloadDir,
+		StatePath:       filepath.Join(*dataDir, "state.json"),
+		ForceClientID:   uint32(*forceID),
+		Logger:          log,
 	})
 	e.StartPersistence()
 	if _, err := e.Start(); err != nil {
-		log.Error("cannot start peer listener", "addr", *listenAddr, "err", err)
+		log.Error("cannot start peer listener", "addr", cfg.ListenAddr, "err", err)
 		os.Exit(1)
 	}
 	defer e.Close()
 
-	if *serverMet != "" {
-		entries, err := loadServerMet(*serverMet)
+	if serverMetPath != "" {
+		entries, err := loadServerMet(serverMetPath)
 		if err != nil {
-			log.Warn("cannot load server.met", "path", *serverMet, "err", err)
+			log.Warn("cannot load server.met", "path", serverMetPath, "err", err)
 		} else if len(entries) == 0 {
-			log.Warn("server.met is empty", "path", *serverMet)
+			log.Warn("server.met is empty", "path", serverMetPath)
 		} else {
 			e.RememberServers(entries)
-			if *server == "" {
-				*server = net.JoinHostPort(entries[0].IP.String(), strconv.Itoa(int(entries[0].Port)))
-				log.Info("using server from server.met", "name", entries[0].Name, "addr", *server)
+			if serverAddr == "" {
+				serverAddr = net.JoinHostPort(entries[0].IP.String(), strconv.Itoa(int(entries[0].Port)))
+				log.Info("using server from server.met", "name", entries[0].Name, "addr", serverAddr)
 			}
 		}
 	}
 
-	if *server != "" {
+	if serverAddr != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if err := e.Connect(ctx, *server); err != nil {
-			log.Warn("startup connection failed", "server", *server, "err", err)
+		if err := e.Connect(ctx, serverAddr); err != nil {
+			log.Warn("startup connection failed", "server", serverAddr, "err", err)
 		}
 		cancel()
 	}
 
+	tlsCertPath := cfg.TLSCert
+	tlsKeyPath := cfg.TLSKey
+	secure := (tlsCertPath != "" && tlsKeyPath != "") || cfg.SecureCookies
+	if tlsCertPath == "" && tlsKeyPath != "" || tlsCertPath != "" && tlsKeyPath == "" {
+		log.Error("both TLS certificate and key are required")
+		os.Exit(2)
+	}
+	if !secure {
+		if host, _, err := net.SplitHostPort(apiListen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			log.Warn("web UI is exposed without TLS; use TLS or an HTTPS reverse proxy", "addr", apiListen)
+		}
+	}
 	srv := &http.Server{
-		Addr:              *apiAddr,
-		Handler:           api.New(e, log),
+		Addr:              apiListen,
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), secure, st),
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    1 << 20,
 	}
 	go func() {
-		log.Info("HTTP API listening", "addr", *apiAddr, "web", "http://"+*apiAddr+"/")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		scheme := "http"
+		if tlsCertPath != "" && tlsKeyPath != "" {
+			scheme = "https"
+		}
+		log.Info("web UI listening", "addr", apiListen, "url", scheme+"://"+apiListen+"/")
+		var err error
+		if scheme == "https" {
+			err = srv.ListenAndServeTLS(tlsCertPath, tlsKeyPath)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		if err != nil && err != http.ErrServerClosed {
 			log.Error("HTTP server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
 
 	log.Info("MuleZ daemon started",
-		"name", *name,
+		"name", cfg.ClientName,
 		"ed2k_port", port,
 		"data", filepath.Clean(*dataDir),
-		"server", *server,
+		"server", serverAddr,
 	)
 
 	sig := make(chan os.Signal, 1)
@@ -119,6 +211,56 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	fmt.Println("bye")
+}
+
+func setPasswordCLI(path, user string, stdinFlag bool) error {
+	if user == "" {
+		if s, err := auth.Open(path); err == nil {
+			user = s.Username()
+		} else {
+			user = auth.DefaultUser
+		}
+	}
+	var password string
+	if stdinFlag {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && len(line) == 0 {
+			return fmt.Errorf("read password from stdin: %w", err)
+		}
+		password = strings.TrimRight(line, "\r\n")
+	} else {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("stdin is not a terminal; use -password-stdin for scripts")
+		}
+		fmt.Printf("Usuario [%s]: ", user)
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if v := strings.TrimSpace(line); v != "" {
+			user = v
+		}
+		fmt.Print("Nueva contraseña: ")
+		p1, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		fmt.Print("Repite la contraseña: ")
+		p2, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		if string(p1) != string(p2) {
+			return errors.New("las contraseñas no coinciden")
+		}
+		password = string(p1)
+	}
+	if err := auth.ValidateUsername(user); err != nil {
+		return err
+	}
+	if err := auth.ValidatePassword(password); err != nil {
+		return err
+	}
+	return auth.Set(path, user, password)
 }
 
 func loadServerMet(path string) ([]ed2k.ServerMetEntry, error) {

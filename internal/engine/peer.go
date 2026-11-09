@@ -392,6 +392,12 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 
 func (e *Engine) findCompleted(h hash.Hash) *Download {
 	e.mu.RLock()
+	disabled := e.cfg.DisableSharing
+	e.mu.RUnlock()
+	if disabled {
+		return nil
+	}
+	e.mu.RLock()
 	d := e.downloads[h]
 	e.mu.RUnlock()
 	if d == nil {

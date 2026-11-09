@@ -1,274 +1,597 @@
 const $ = (id) => document.getElementById(id);
-
 const state = {
   status: null,
   results: [],
   downloads: [],
+  servers: [],
+  settings: null,
+  me: null,
+  activity: [],
+  speeds: new Map(),
+  lastBytes: new Map(),
+  lastTick: 0,
   eventSource: null,
   pollTimer: null,
+  _downloadStates: new Map(),
 };
 
 function api(path, opts = {}) {
   const init = { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } };
   return fetch(path, init).then(async (res) => {
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    const text = await res.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (_) {}
+    if (res.status === 401) {
+      const next = location.pathname + location.search;
+      location.assign("/login?next=" + encodeURIComponent(next));
+      throw new Error("sesión expirada");
+    }
+    if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
     return body;
   });
 }
 
-function setError(el, msg) {
-  el.textContent = msg || "";
-}
-
-function renderStatus(s) {
-  state.status = s;
-  const pill = $("status-pill");
-  const kind = $("fact-kind");
-  const badge = $("server-badge");
-
-  pill.className = "pill";
-  if (s.error) {
-    pill.classList.add("pill-error");
-    pill.textContent = "error";
-  } else if (s.connected) {
-    pill.classList.add("pill-on");
-    pill.textContent = s.low_id ? "LowID" : "HighID";
-  } else {
-    pill.classList.add("pill-off");
-    pill.textContent = "desconectado";
-  }
-
-  $("fact-name").textContent = s.server_name || "—";
-  $("fact-id").textContent = s.client_id_hex || "—";
-  $("fact-users").textContent = s.connected ? String(s.users ?? "—") : "—";
-  $("fact-files").textContent = s.connected ? String(s.files ?? "—") : "—";
-  $("fact-updated").textContent = s.updated ? new Date(s.updated).toLocaleTimeString() : "—";
-
-  if (s.connected) {
-    kind.textContent = s.low_id ? "LowID (callback)" : "HighID";
-    badge.textContent = s.server_addr || "conectado";
-  } else {
-    kind.textContent = "—";
-    badge.textContent = s.error ? "error" : "sin conexión";
-  }
-
-  $("connect-btn").disabled = s.connected;
-  $("disconnect-btn").disabled = !s.connected;
-  $("search-btn").disabled = !s.connected;
-  $("server-addr").disabled = s.connected;
-  $("connection-hint").textContent = s.error
-    ? s.error
-    : s.connected
-      ? `${s.server_name || s.server_addr} · ${s.low_id ? "LowID" : "HighID"}`
-      : "conecta al fake server para empezar";
-
-  if (s.error) setError($("connect-error"), s.error);
-  else setError($("connect-error"), "");
-}
-
-function renderResults(results) {
-  state.results = results || [];
-  const body = $("results-body");
-  $("result-count").textContent = `${state.results.length} resultado${state.results.length === 1 ? "" : "s"}`;
-
-  if (state.results.length === 0) {
-    body.innerHTML = `<tr class="empty"><td colspan="4">${
-      state.status && state.status.connected ? "Sin resultados todavía." : "Conecta a un servidor y busca algo."
-    }</td></tr>`;
-    return;
-  }
-
-  body.innerHTML = state.results.map((r, i) => `
-    <tr>
-      <td title="${escapeAttr(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</td>
-      <td class="num">${formatSize(r.size)}</td>
-      <td><span class="mono" title="${escapeAttr(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
-      <td class="actions">
-        <button class="btn small ghost" data-copy="${i}">Copiar link</button>
-        <button class="btn small primary" data-download="${i}">Descargar</button>
-      </td>
-    </tr>
-  `).join("");
-
-  body.querySelectorAll("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", () => copyLink(Number(btn.dataset.copy), btn));
-  });
-  body.querySelectorAll("[data-download]").forEach((btn) => {
-    btn.addEventListener("click", () => downloadFile(Number(btn.dataset.download), btn));
-  });
-}
-
-function copyLink(index, btn) {
-  const r = state.results[index];
-  if (!r) return;
-  const name = (r.name || "file.bin").replace(/\|/g, "_");
-  const link = `ed2k://|file|${name}|${r.size}|${r.hash}|/`;
-  navigator.clipboard.writeText(link).then(() => {
-    const old = btn.textContent;
-    btn.textContent = "Copiado";
-    setTimeout(() => (btn.textContent = old), 1200);
-  });
-}
-
-
-async function downloadFile(index, btn) {
-  const r = state.results[index];
-  if (!r) return;
-  setError($("download-error"), "");
-  btn.disabled = true;
-  try {
-    await api("/api/downloads", {
-      method: "POST",
-      body: JSON.stringify({ hash: r.hash, size: r.size, name: r.name, client_id: r.client_id, port: r.port }),
-    });
-    btn.textContent = "Añadida";
-  } catch (err) {
-    setError($("download-error"), err.message);
-    btn.disabled = false;
-  }
-}
-
-function renderDownloads(downloads) {
-  state.downloads = downloads || [];
-  const body = $("downloads-body");
-  $("download-count").textContent = `${state.downloads.length} archivo${state.downloads.length === 1 ? "" : "s"}`;
-  if (state.downloads.length === 0) {
-    body.innerHTML = `<tr class="empty"><td colspan="5">Todavía no hay descargas.</td></tr>`;
-    return;
-  }
-  body.innerHTML = state.downloads.map((d) => {
-    const pct = d.size ? Math.min(100, Math.round((d.done / d.size) * 100)) : 0;
-    const stateClass = ["complete", "error", "downloading", "verifying"].includes(d.state) ? d.state : "";
-    return `
-      <tr>
-        <td title="${escapeAttr(d.name)}">${escapeHTML(d.name)}<br><span class="mono">${escapeHTML(shortHash(d.hash))}</span></td>
-        <td class="num">${formatSize(d.size)}</td>
-        <td>
-          <div class="progress" title="${pct}%"><span style="width:${pct}%"></span></div>
-          <span class="mono">${formatSize(d.done)} · ${pct}%</span>
-        </td>
-        <td><span class="state ${stateClass}">${escapeHTML(d.state)}</span>${d.error ? `<br><span class="mono" title="${escapeAttr(d.error)}">${escapeHTML(d.error)}</span>` : ""}</td>
-        <td class="mono" title="${escapeAttr(d.path || "")}">${escapeHTML(d.path || "—")}</td>
-      </tr>
-    `;
-  }).join("");
-}
-
-function formatSize(n) {
-  if (!n && n !== 0) return "—";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let v = Number(n);
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
-function shortHash(h) {
-  if (!h) return "—";
-  return h.length > 16 ? `${h.slice(0, 8)}…${h.slice(-4)}` : h;
-}
-
-function escapeHTML(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
 }
 
-function escapeAttr(s) {
-  return escapeHTML(s).replace(/`/g, "&#96;");
+function formatBytes(n) {
+  n = Number(n || 0);
+  if (!n) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-async function connect(event) {
-  event.preventDefault();
-  setError($("connect-error"), "");
-  const addr = $("server-addr").value.trim();
-  if (!addr) {
-    setError($("connect-error"), "Escribe la dirección del servidor.");
+function formatSpeed(bps) {
+  if (!bps || bps < 1) return "—";
+  return `${formatBytes(bps)}/s`;
+}
+
+function formatInt(n) {
+  return Number(n || 0).toLocaleString("es-ES");
+}
+
+function shortHash(h) {
+  if (!h) return "—";
+  return h.length > 18 ? `${h.slice(0, 8)}…${h.slice(-4)}` : h;
+}
+
+function clock(date = new Date()) {
+  return date.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+}
+
+function addActivity(text, kind = "") {
+  state.activity.unshift({ text, kind, time: clock() });
+  state.activity = state.activity.slice(0, 8);
+  renderActivity();
+}
+
+function renderActivity() {
+  const el = $("activity");
+  if (!el) return;
+  if (!state.activity.length) {
+    el.innerHTML = `<div class="empty"><strong>Sin actividad reciente.</strong>Conecta a un servidor para empezar.</div>`;
     return;
   }
-  $("connect-btn").disabled = true;
-  try {
-    const s = await api("/api/connect", { method: "POST", body: JSON.stringify({ addr }) });
-    renderStatus(s);
-  } catch (err) {
-    setError($("connect-error"), err.message);
-    $("connect-btn").disabled = false;
+  el.innerHTML = state.activity.map((a) => `
+    <div class="activity-row">
+      <div class="activity-time">${escapeHTML(a.time)}</div>
+      <div class="activity-icon ${a.kind === "ok" ? "ok" : a.kind === "info" ? "info" : ""}">
+        <svg class="icon"><use href="#${a.kind === "ok" ? "i-check" : a.kind === "info" ? "i-share" : "i-activity"}"/></svg>
+      </div>
+      <div class="activity-text">${a.text}</div>
+    </div>
+  `).join("");
+}
+
+function statusInfo(d) {
+  switch (d.state) {
+    case "complete": return { label: "Completo", cls: "ok" };
+    case "error": return { label: "Error", cls: "bad" };
+    case "downloading": return { label: "Descargando", cls: "ok" };
+    case "verifying": return { label: "Verificando", cls: "warn" };
+    case "queued_peer": return { label: "En cola", cls: "warn" };
+    case "connecting": return { label: "Conectando", cls: "info" };
+    case "queued": return { label: "En cola", cls: "warn" };
+    default: return { label: d.state || "—", cls: "" };
   }
 }
 
-async function disconnect() {
-  try {
-    const s = await api("/api/disconnect", { method: "POST" });
-    renderStatus(s);
-    renderResults([]);
-  } catch (err) {
-    setError($("connect-error"), err.message);
+function progressClass(d) {
+  if (d.state === "complete") return "green";
+  if (d.state === "error") return "red";
+  if (d.state === "queued" || d.state === "queued_peer") return "amber";
+  return "";
+}
+
+function progressPct(d) {
+  if (!d.size) return 0;
+  return Math.min(100, Math.max(0, Math.round((d.done / d.size) * 100)));
+}
+
+function downloadSpeed(d) {
+  const now = Date.now();
+  const prev = state.lastBytes.get(d.hash);
+  if (d.state === "downloading" && prev && now > prev.t) {
+    const bps = Math.max(0, (d.done - prev.bytes) * 1000 / (now - prev.t));
+    state.speeds.set(d.hash, bps);
   }
+  state.lastBytes.set(d.hash, { bytes: d.done, t: now });
+  return state.speeds.get(d.hash) || 0;
+}
+
+function totalDownloadSpeed() {
+  let total = 0;
+  for (const d of state.downloads) total += downloadSpeed(d);
+  return total;
+}
+
+function downloadRow(d, compact) {
+  const info = statusInfo(d);
+  const pct = progressPct(d);
+  const speed = downloadSpeed(d);
+  const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
+  const sub = compact
+    ? `${formatBytes(d.size)} · ${d.sources || 0} fuentes`
+    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
+  const remove = `<button class="btn small icon-only" title="Quitar" data-remove="${d.hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
+  const status = `<span class="status ${info.cls}"><span class="dot"></span>${info.label}</span>`;
+  if (compact) {
+    return `
+      <tr>
+        <td class="name-cell"><div class="file-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub">${escapeHTML(sub)}</div></td>
+        <td class="num"><div class="progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
+        <td class="num">${speed ? formatSpeed(speed) : "—"}</td>
+        <td>${status}</td>
+      </tr>`;
+  }
+  return `
+    <tr>
+      <td class="name-cell"><div class="file-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub">${escapeHTML(sub)}</div></td>
+      <td class="num"><div class="progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
+      <td class="num">${speed ? formatSpeed(speed) : "—"}</td>
+      <td class="num">${d.sources || 0}</td>
+      <td>${status}</td>
+      <td class="actions">${remove}</td>
+    </tr>`;
+}
+
+function renderDownloads() {
+  const all = state.downloads || [];
+  for (const d of all) {
+    const prev = state._downloadStates && state._downloadStates.get(d.hash);
+    if (prev !== d.state && (d.state === "complete" || d.state === "error")) {
+      addActivity(d.state === "complete"
+        ? `Descarga completada: <strong>${escapeHTML(d.name)}</strong>`
+        : `Error en <strong>${escapeHTML(d.name)}</strong>: ${escapeHTML(d.error || "sin fuentes")}`,
+        d.state === "complete" ? "ok" : "");
+    }
+    if (!state._downloadStates) state._downloadStates = new Map();
+    state._downloadStates.set(d.hash, d.state);
+  }
+  const active = all.filter((d) => !["complete", "error"].includes(d.state));
+  const completed = all.filter((d) => d.state === "complete");
+  const queued = all.filter((d) => ["queued", "queued_peer", "connecting"].includes(d.state));
+  const sources = all.reduce((n, d) => n + (d.sources || 0), 0);
+  const completedBytes = completed.reduce((n, d) => n + (d.size || 0), 0);
+
+  $("nav-downloads").textContent = active.length;
+  $("downloads-hint").textContent = `${active.length} activa${active.length === 1 ? "" : "s"}`;
+  $("kpi-active").textContent = active.length;
+  $("kpi-active-note").textContent = `${completed.length} completadas`;
+  $("kpi-sources").textContent = sources;
+  $("kpi-queue").textContent = queued.length;
+  $("kpi-completed").textContent = completed.length;
+  $("kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
+  const down = totalDownloadSpeed();
+  $("speed-down").innerHTML = down ? `${formatBytes(down)}<span class="unit">/s</span>` : `—<span class="unit">MB/s</span>`;
+  $("speed-up").innerHTML = `—<span class="unit">KB/s</span>`;
+
+  const overview = $("overview-downloads");
+  if (overview) {
+    const rows = active.slice(0, 5);
+    overview.innerHTML = rows.length
+      ? rows.map((d) => downloadRow(d, true)).join("")
+      : `<tr class="empty"><td colspan="4">Sin descargas en curso.</td></tr>`;
+  }
+
+  const table = $("downloads-body");
+  if (table) {
+    table.innerHTML = all.length
+      ? all.map((d) => downloadRow(d, false)).join("")
+      : `<tr class="empty"><td colspan="6">Sin descargas todavía.</td></tr>`;
+  }
+
+  const shared = $("shared-body");
+  $("shared-count").textContent = completed.length;
+  $("shared-size").textContent = formatBytes(completedBytes);
+  $("shared-active").textContent = all.reduce((n, d) => n + (d.active || 0), 0);
+  if (shared) {
+    shared.innerHTML = completed.length
+      ? completed.map((d) => `
+        <tr>
+          <td><div class="file-name">${escapeHTML(d.name)}</div><div class="mono">${escapeHTML(shortHash(d.hash))}</div></td>
+          <td class="num">${formatBytes(d.size)}</td>
+          <td><span class="status ok"><span class="dot"></span>Compartido</span></td>
+          <td class="mono" title="${escapeHTML(d.path || "")}">${escapeHTML(d.path || "—")}</td>
+          <td class="actions"><button class="btn small ghost" data-copy="${escapeHTML(d.hash)}">Copiar link</button></td>
+        </tr>`).join("")
+      : `<tr class="empty"><td colspan="5">No hay archivos completos para compartir.</td></tr>`;
+  }
+
+  attachDownloadActions();
+  attachCopyActions();
+}
+
+function attachDownloadActions() {
+  document.querySelectorAll("[data-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => removeDownload(btn.dataset.remove));
+  });
+}
+
+function attachCopyActions() {
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = state.downloads.find((x) => x.hash === btn.dataset.copy);
+      if (!d) return;
+      const link = `ed2k://|file|${String(d.name || "file.bin").replace(/\|/g, "_")}|${d.size}|${d.hash}|/`;
+      navigator.clipboard.writeText(link).then(() => toast("Enlace copiado"));
+    });
+  });
+}
+
+function renderStatus() {
+  const s = state.status || {};
+  const connected = !!s.connected;
+  const name = s.server_name || s.server_addr || "sin conexión";
+  const low = !!s.low_id;
+
+  $("hero-title").textContent = connected ? `Conectado a ${name}` : "Sin conexión";
+  $("hero-sub").textContent = connected
+    ? `${s.server_addr || ""}${s.client_id_hex ? " · " + s.client_id_hex : ""}${s.error ? " · " + s.error : ""}`
+    : (s.error || "Conecta a un servidor eD2k para empezar.");
+
+  $("conn-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
+  $("conn-server").textContent = connected ? name : "sin conexión";
+  $("conn-dot").className = "dot " + (connected ? (low ? "amber" : "green") : "");
+  $("conn-pill").className = "conn-pill";
+
+  const chip = $("chip-id");
+  chip.className = "chip " + (connected ? (low ? "amber" : "green") : "");
+  chip.innerHTML = `<span class="dot ${connected ? (low ? "amber" : "green") : ""}"></span>${connected ? (low ? "LowID" : "HighID") : "—"}`;
+  $("chip-tcp").textContent = (state.settings && state.settings.listen_addr) ? state.settings.listen_addr.split(":").pop() : "—";
+  $("chip-udp").textContent = s.udp_port || "—";
+  $("chip-users").textContent = connected ? formatInt(s.users) : "—";
+  $("chip-files").textContent = connected ? formatInt(s.files) : "—";
+
+  $("server-status").innerHTML = `<span class="dot ${connected ? "green" : ""}"></span>${connected ? "Online" : "Sin conexión"}`;
+  $("server-name").textContent = connected ? name : "Sin conexión";
+  $("server-addr").textContent = connected ? (s.server_addr || "") : "Conecta a un servidor eD2k.";
+  $("server-client-id").textContent = s.client_id_hex || "—";
+  $("server-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
+  $("server-users").textContent = connected ? formatInt(s.users) : "—";
+  $("server-files").textContent = connected ? formatInt(s.files) : "—";
+  $("disconnect-btn").disabled = !connected;
+
+  const key = `${connected}|${s.server_addr || ""}|${s.client_id_hex || ""}|${low}`;
+  if (state._statusKey !== key) {
+    state._statusKey = key;
+    if (connected) {
+      addActivity(`Conectado a <strong>${escapeHTML(name)}</strong>${s.client_id_hex ? " · " + escapeHTML(s.client_id_hex) : ""}`, "ok");
+    } else if (state.status) {
+      addActivity("Sin servidor eD2k", "info");
+    }
+  }
+}
+
+function renderResults() {
+  const results = state.results || [];
+  $("search-count").textContent = `${results.length} resultado${results.length === 1 ? "" : "s"}`;
+  const body = $("search-results");
+  if (!body) return;
+  body.innerHTML = results.length
+    ? results.map((r, i) => `
+      <tr>
+        <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(shortHash(r.hash))}${r.type ? " · " + escapeHTML(r.type) : ""}</div></td>
+        <td class="num">${formatBytes(r.size)}</td>
+        <td class="num">—</td>
+        <td>${escapeHTML(r.type || "—")}</td>
+        <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
+        <td class="actions"><button class="btn small primary" data-download="${i}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
+      </tr>`).join("")
+    : `<tr class="empty"><td colspan="6">Busca un archivo para ver resultados.</td></tr>`;
+  body.querySelectorAll("[data-download]").forEach((btn) => {
+    btn.addEventListener("click", () => addResultDownload(Number(btn.dataset.download)));
+  });
+}
+
+function renderServers() {
+  const s = state.status || {};
+  const servers = state.servers || [];
+  const body = $("servers-body");
+  if (!body) return;
+  const connected = s.server_addr;
+  body.innerHTML = servers.length
+    ? servers.map((srv) => {
+        const isConn = srv.addr === connected;
+        return `
+          <tr>
+            <td><div class="file-name">${escapeHTML(srv.name || srv.addr)}</div><div class="mono">${escapeHTML(srv.addr)}</div></td>
+            <td class="num">—</td><td class="num">—</td><td class="num">—</td>
+            <td><span class="status ${isConn ? "ok" : ""}"><span class="dot ${isConn ? "green" : ""}"></span>${isConn ? "Conectado" : "Disponible"}</span></td>
+            <td class="actions">${isConn ? '<button class="btn small ghost" disabled>Conectado</button>' : `<button class="btn small ghost" data-connect="${escapeHTML(srv.addr)}">Conectar</button>`}</td>
+          </tr>`;
+      }).join("")
+    : `<tr class="empty"><td colspan="6">No hay servidores conocidos. Añade uno abajo.</td></tr>`;
+  body.querySelectorAll("[data-connect]").forEach((btn) => {
+    btn.addEventListener("click", () => connectServer(btn.dataset.connect));
+  });
+}
+
+function renderSettings() {
+  const s = state.settings;
+  if (!s) return;
+  $("set-name").value = s.client_name || "";
+  $("set-listen").value = s.listen_addr || "";
+  $("set-udp").value = s.udp_port || "";
+  $("set-api").value = s.api_addr || "";
+  $("set-peers").value = s.max_peers_per_file || 4;
+  $("set-reask").value = s.reask_interval_seconds || 60;
+  $("set-server").value = s.server || "";
+  $("set-download-dir").value = s.download_dir || "";
+  $("set-dl-limit").value = s.download_limit_kbps || 0;
+  $("set-ul-limit").value = s.upload_limit_kbps || 0;
+  $("set-share").classList.toggle("on", !!s.share_completed);
+  $("set-language").value = s.language || "es";
+  $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
+  $("set-tls-cert").value = s.tls_cert || "";
+  $("set-tls-key").value = s.tls_key || "";
+  $("set-secure-cookies").classList.toggle("on", !!s.secure_cookies);
+  $("service-api").textContent = s.api_addr || "—";
+  $("account-user").textContent = state.me ? state.me.username : "—";
+  setTheme(s.theme || "dark", false);
+  if (s.language) $("drawer-lang").value = s.language;
+}
+
+function readSettingsForm() {
+  const base = state.settings || {};
+  return {
+    ...base,
+    client_name: $("set-name").value.trim(),
+    listen_addr: $("set-listen").value.trim(),
+    udp_port: Number($("set-udp").value) || 0,
+    api_addr: $("set-api").value.trim(),
+    max_peers_per_file: Number($("set-peers").value) || 4,
+    reask_interval_seconds: Number($("set-reask").value) || 60,
+    server: $("set-server").value.trim(),
+    download_dir: $("set-download-dir").value.trim(),
+    download_limit_kbps: Number($("set-dl-limit").value) || 0,
+    upload_limit_kbps: Number($("set-ul-limit").value) || 0,
+    share_completed: $("set-share").classList.contains("on"),
+    theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
+    language: $("set-language").value,
+    tls_cert: $("set-tls-cert").value.trim(),
+    tls_key: $("set-tls-key").value.trim(),
+    secure_cookies: $("set-secure-cookies").classList.contains("on"),
+  };
+}
+
+async function saveSettings() {
+  try {
+    const next = readSettingsForm();
+    const res = await api("/api/settings", { method: "PUT", body: JSON.stringify(next) });
+    state.settings = res.settings || next;
+    renderSettings();
+    const restart = res.restart_required || [];
+    toast(restart.length ? `Guardado. Requiere reinicio: ${restart.join(", ")}` : "Ajustes guardados");
+  } catch (err) {
+    toast(`No se pudo guardar: ${err.message}`);
+  }
+}
+
+function setTheme(choice, save = true) {
+  const root = document.documentElement;
+  root.dataset.themeChoice = choice;
+  let resolved = choice;
+  if (choice === "auto") {
+    resolved = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+  root.dataset.theme = resolved;
+  document.querySelectorAll('[data-options="theme"] button').forEach((b) => b.classList.toggle("active", b.dataset.value === choice));
+  const quick = document.querySelector("#theme-quick use");
+  if (quick) quick.setAttribute("href", resolved === "light" ? "#i-sun" : "#i-moon");
+  const sel = $("settings-theme");
+  if (sel) sel.value = choice === "auto" ? "Automático" : resolved === "light" ? "Claro" : "Oscuro";
+  try { localStorage.setItem("mulez-theme", choice); } catch (_) {}
+  if (save && state.settings) {
+    state.settings.theme = choice;
+    api("/api/settings", { method: "PUT", body: JSON.stringify(state.settings) }).catch(() => {});
+  }
+}
+
+function setDensity(density) {
+  document.documentElement.dataset.density = density;
+  document.querySelectorAll('[data-options="density"] button').forEach((b) => b.classList.toggle("active", b.dataset.value === density));
+  $("settings-density").value = density;
+  try { localStorage.setItem("mulez-density", density); } catch (_) {}
+}
+
+function openDrawer() { $("drawer").classList.add("open"); $("scrim").classList.add("show"); }
+function closeDrawer() { $("drawer").classList.remove("open"); $("scrim").classList.remove("show"); }
+function openAdd() { $("add-modal").classList.add("open"); $("add-link").focus(); }
+function closeAdd() { $("add-modal").classList.remove("open"); }
+
+let toastTimer;
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+async function connectServer(addr) {
+  if (!addr) return;
+  try {
+    toast(`Conectando a ${addr}…`);
+    const s = await api("/api/connect", { method: "POST", body: JSON.stringify({ addr }) });
+    state.status = s;
+    renderStatus();
+    const servers = await api("/api/servers");
+    state.servers = servers || [];
+    renderServers();
+    addActivity(`Conexión iniciada con <strong>${escapeHTML(s.server_name || addr)}</strong>`, "ok");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function disconnectServer() {
+  try {
+    state.status = await api("/api/disconnect", { method: "POST" });
+    renderStatus();
+    addActivity("Desconectado del servidor eD2k", "info");
+  } catch (err) { toast(err.message); }
 }
 
 async function search(event) {
   event.preventDefault();
-  setError($("search-error"), "");
-  const query = $("search-query").value.trim();
-  if (!query) {
-    setError($("search-error"), "Escribe algo que buscar.");
-    return;
-  }
-  $("search-btn").disabled = true;
+  const query = $("q").value.trim();
+  if (!query) { toast("Escribe algo que buscar."); return; }
   try {
     await api("/api/search", { method: "POST", body: JSON.stringify({ query }) });
-  } catch (err) {
-    setError($("search-error"), err.message);
-  } finally {
-    $("search-btn").disabled = !(state.status && state.status.connected);
-  }
+    toast("Búsqueda iniciada");
+    setTimeout(refreshResults, 1500);
+  } catch (err) { toast(err.message); }
 }
 
-async function loadInitial() {
+async function addResultDownload(index) {
+  const r = state.results[index];
+  if (!r) return;
   try {
-    const [status, results, downloads] = await Promise.all([
-      api("/api/status"),
-      api("/api/results"),
-      api("/api/downloads"),
-    ]);
-    renderStatus(status);
-    renderResults(results);
-    renderDownloads(downloads);
-  } catch (err) {
-    setError($("connect-error"), err.message);
-  }
+    await api("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({
+        hash: r.hash, size: r.size, name: r.name,
+        client_id: r.client_id, port: r.port,
+        dir: state.settings ? state.settings.download_dir : "",
+      }),
+    });
+    toast("Añadido a descargas");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
 }
 
-function subscribe() {
-  if (!("EventSource" in window)) {
-    startPolling();
-    return;
+async function addLinkFromModal() {
+  const link = $("add-link").value.trim();
+  if (!link) { toast("Pega un enlace eD2k."); return; }
+  try {
+    await api("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({ link, dir: $("add-dir").value.trim() || (state.settings && state.settings.download_dir) || "" }),
+    });
+    closeAdd();
+    $("add-link").value = "";
+    toast("Enlace añadido");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function removeDownload(hash) {
+  if (!confirm("¿Quitar esta descarga y borrar el archivo parcial?")) return;
+  try {
+    await api(`/api/downloads/${encodeURIComponent(hash)}`, { method: "DELETE" });
+    toast("Descarga eliminada");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function addServer(event) {
+  event.preventDefault();
+  let value = $("server-link").value.trim();
+  if (!value) return;
+  if (value.toLowerCase().startsWith("ed2k://|server|")) {
+    const parts = value.split("|");
+    if (parts.length >= 5) value = `${parts[2]}:${parts[3]}`;
   }
+  await connectServer(value);
+  $("server-link").value = "";
+}
+
+async function changePassword() {
+  const current = $("auth-current").value;
+  const next = $("auth-new").value;
+  if (!current || !next) { toast("Rellena la contraseña actual y la nueva."); return; }
+  try {
+    await api("/api/auth/password", { method: "POST", body: JSON.stringify({ current_password: current, new_password: next }) });
+    $("auth-current").value = "";
+    $("auth-new").value = "";
+    toast("Contraseña actualizada");
+  } catch (err) { toast(err.message); }
+}
+
+async function logout() {
+  try { await api("/api/logout", { method: "POST" }); } catch (_) {}
+  location.assign("/login");
+}
+
+async function loadMe() {
+  try {
+    state.me = await api("/api/me");
+    if (state.me) {
+      $("user-name").textContent = state.me.username;
+      $("account-user").textContent = state.me.username;
+    }
+  } catch (_) {}
+}
+
+async function refreshStatus() {
+  state.status = await api("/api/status");
+  renderStatus();
+}
+async function refreshDownloads() {
+  state.downloads = await api("/api/downloads") || [];
+  renderDownloads();
+}
+async function refreshResults() {
+  state.results = await api("/api/results") || [];
+  renderResults();
+}
+async function refreshServers() {
+  state.servers = await api("/api/servers") || [];
+  renderServers();
+}
+async function refreshSettings() {
+  state.settings = await api("/api/settings");
+  renderSettings();
+}
+
+async function refreshAll() {
+  await loadMe();
+  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings()]);
+  renderActivity();
+}
+
+function subscribeEvents() {
+  if (!("EventSource" in window)) { startPolling(); return; }
   const es = new EventSource("/api/events");
   state.eventSource = es;
   es.onmessage = (msg) => {
     let ev;
-    try {
-      ev = JSON.parse(msg.data);
-    } catch {
-      return;
-    }
-    if (ev.type === "status" && ev.status) renderStatus(ev.status);
-    if (ev.type === "results") renderResults(ev.results || []);
-    if (ev.type === "downloads") renderDownloads(ev.downloads || []);
+    try { ev = JSON.parse(msg.data); } catch (_) { return; }
+    if (ev.type === "status" && ev.status) { state.status = ev.status; renderStatus(); }
+    if (ev.type === "results") { state.results = ev.results || []; renderResults(); }
+    if (ev.type === "downloads") { state.downloads = ev.downloads || []; renderDownloads(); }
   };
   es.onerror = () => {
     es.close();
     state.eventSource = null;
     startPolling();
-    setTimeout(() => {
-      stopPolling();
-      subscribe();
-    }, 5000);
+    setTimeout(() => { stopPolling(); subscribeEvents(); }, 5000);
   };
 }
 
@@ -276,30 +599,90 @@ function startPolling() {
   if (state.pollTimer) return;
   state.pollTimer = setInterval(async () => {
     try {
-      const [status, results, downloads] = await Promise.all([
-        api("/api/status"),
-        api("/api/results"),
-        api("/api/downloads"),
-      ]);
-      renderStatus(status);
-      renderResults(results);
-      renderDownloads(downloads);
-    } catch {
-      // daemon not ready yet
-    }
-  }, 3000);
+      await refreshStatus();
+      await refreshDownloads();
+      await refreshResults();
+    } catch (_) {}
+  }, 4000);
 }
 
 function stopPolling() {
-  if (state.pollTimer) {
-    clearInterval(state.pollTimer);
-    state.pollTimer = null;
-  }
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = null;
 }
 
-$("connect-form").addEventListener("submit", connect);
-$("disconnect-btn").addEventListener("click", disconnect);
-$("search-form").addEventListener("submit", search);
+function setView(view) {
+  const titles = {
+    overview: ["Resumen", "Estado de la conexión y actividad reciente"],
+    search: ["Buscar", "Busca archivos en el servidor y en la red global"],
+    downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
+    shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
+    servers: ["Servidores", "Conexión eD2k y lista de servidores"],
+    settings: ["Ajustes", "Red, descargas, interfaz y servicio"],
+  };
+  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.dataset.screen === view));
+  const [title, sub] = titles[view] || titles.overview;
+  $("page-title").textContent = title;
+  $("page-sub").textContent = sub;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 
-loadInitial();
-subscribe();
+// Bind controls
+document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+$("theme-quick").addEventListener("click", () => {
+  const current = document.documentElement.dataset.theme;
+  setTheme(current === "dark" ? "light" : "dark");
+});
+$("options-btn").addEventListener("click", openDrawer);
+$("drawer-close").addEventListener("click", closeDrawer);
+$("drawer-cancel").addEventListener("click", closeDrawer);
+$("drawer-apply").addEventListener("click", async () => {
+  const theme = document.querySelector('[data-options="theme"] button.active')?.dataset.value || "dark";
+  const density = document.querySelector('[data-options="density"] button.active')?.dataset.value || "comfortable";
+  setTheme(theme, false);
+  setDensity(density);
+  if (state.settings) {
+    state.settings.theme = theme;
+    state.settings.language = $("drawer-lang").value;
+    try { await api("/api/settings", { method: "PUT", body: JSON.stringify(state.settings) }); } catch (_) {}
+  }
+  closeDrawer();
+  toast("Preferencias aplicadas");
+});
+$("scrim").addEventListener("click", closeDrawer);
+document.querySelectorAll('[data-options="theme"] button').forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.value, false)));
+document.querySelectorAll('[data-options="density"] button').forEach((b) => b.addEventListener("click", () => setDensity(b.dataset.value)));
+document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("click", () => toast("Vista superior: pendiente en la versión final")));
+$("settings-theme").addEventListener("change", (e) => setTheme(e.target.value === "Claro" ? "light" : e.target.value === "Automático" ? "auto" : "dark", false));
+$("settings-density").addEventListener("change", (e) => setDensity(e.target.value));
+$("settings-save").addEventListener("click", saveSettings);
+$("settings-discard").addEventListener("click", () => { if (state.settings) renderSettings(); toast("Cambios descartados"); });
+$("auth-change").addEventListener("click", changePassword);
+$("logout-btn").addEventListener("click", logout);
+$("mobile-menu").addEventListener("click", () => toast("Usa la navegación lateral en pantallas grandes"));
+$("search-form").addEventListener("submit", search);
+$("open-add").addEventListener("click", openAdd);
+$("add-close").addEventListener("click", closeAdd);
+$("add-cancel").addEventListener("click", closeAdd);
+$("add-submit").addEventListener("click", addLinkFromModal);
+$("disconnect-btn").addEventListener("click", disconnectServer);
+$("server-add-form").addEventListener("submit", addServer);
+document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
+
+const params = new URLSearchParams(location.search);
+const hashTheme = location.hash.replace("#", "");
+let theme = params.get("theme") || (["light", "dark", "auto"].includes(hashTheme) ? hashTheme : null);
+let density = params.get("density");
+try {
+  if (!theme) theme = localStorage.getItem("mulez-theme");
+  if (!density) density = localStorage.getItem("mulez-density");
+} catch (_) {}
+setTheme(theme || "dark", false);
+setDensity(density || "comfortable");
+
+refreshAll().catch((err) => {
+  toast(err.message);
+  if (err.message === "sesión expirada") return;
+});
+subscribeEvents();

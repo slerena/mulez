@@ -26,6 +26,7 @@ type Config struct {
 	UDPPort         uint16
 	ReaskInterval   time.Duration
 	MaxPeersPerFile int
+	DisableSharing  bool
 	ForceClientID   uint32
 	UserHash        hash.Hash
 	DownloadDir     string

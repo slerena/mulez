@@ -1,0 +1,228 @@
+// Package settings stores user-facing daemon settings.
+//
+// The web UI is the source of truth: the first run seeds this file from CLI
+// flags, and later changes are written through the HTTP API. Some fields
+// (ports, bind addresses, TLS) need a daemon restart; the API reports them.
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const CurrentVersion = 1
+
+type Settings struct {
+	Version              int    `json:"version"`
+	ClientName           string `json:"client_name"`
+	ListenAddr           string `json:"listen_addr"`
+	UDPPort              uint16 `json:"udp_port"`
+	APIAddr              string `json:"api_addr"`
+	TLSCert              string `json:"tls_cert,omitempty"`
+	TLSKey               string `json:"tls_key,omitempty"`
+	SecureCookies        bool   `json:"secure_cookies"`
+	DownloadDir          string `json:"download_dir"`
+	MaxPeersPerFile      int    `json:"max_peers_per_file"`
+	ReaskIntervalSeconds int    `json:"reask_interval_seconds"`
+	DownloadLimitKBps    int    `json:"download_limit_kbps"`
+	UploadLimitKBps      int    `json:"upload_limit_kbps"`
+	ShareCompleted       bool   `json:"share_completed"`
+	Server               string `json:"server,omitempty"`
+	ServerMet            string `json:"server_met,omitempty"`
+	Theme                string `json:"theme"`
+	Language             string `json:"language"`
+}
+
+func Defaults() Settings {
+	return Settings{
+		Version:              CurrentVersion,
+		ClientName:           "MuleZ",
+		ListenAddr:           "0.0.0.0:12000",
+		UDPPort:              12003,
+		APIAddr:              "0.0.0.0:8080",
+		DownloadDir:          "./downloads",
+		MaxPeersPerFile:      4,
+		ReaskIntervalSeconds: 60,
+		ShareCompleted:       true,
+		Theme:                "dark",
+		Language:             "es",
+	}
+}
+
+type Store struct {
+	path string
+	mu   sync.RWMutex
+	cur  Settings
+}
+
+func Open(path string, defaults Settings) (*Store, error) {
+	s := &Store{path: path, cur: defaults}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		if err := s.writeLocked(); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	var st Settings
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("settings file %s: %w", path, err)
+	}
+	if st.Version == 0 {
+		st.Version = CurrentVersion
+	}
+	mergeDefaults(&st, defaults)
+	if err := Validate(st); err != nil {
+		return nil, err
+	}
+	s.cur = st
+	return s, nil
+}
+
+func (s *Store) Get() Settings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cur
+}
+
+func (s *Store) Set(st Settings) error {
+	if st.Version == 0 {
+		st.Version = CurrentVersion
+	}
+	if err := Validate(st); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.cur
+	s.cur = st
+	if err := s.writeLocked(); err != nil {
+		s.cur = old
+		return err
+	}
+	return nil
+}
+
+func (s *Store) Path() string { return s.path }
+
+func (s *Store) writeLocked() error {
+	data, err := json.MarshalIndent(s.cur, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, s.path)
+}
+
+func mergeDefaults(st *Settings, d Settings) {
+	if st.ClientName == "" {
+		st.ClientName = d.ClientName
+	}
+	if st.ListenAddr == "" {
+		st.ListenAddr = d.ListenAddr
+	}
+	if st.APIAddr == "" {
+		st.APIAddr = d.APIAddr
+	}
+	if st.DownloadDir == "" {
+		st.DownloadDir = d.DownloadDir
+	}
+	if st.UDPPort == 0 {
+		st.UDPPort = d.UDPPort
+	}
+	if st.MaxPeersPerFile == 0 {
+		st.MaxPeersPerFile = d.MaxPeersPerFile
+	}
+	if st.ReaskIntervalSeconds == 0 {
+		st.ReaskIntervalSeconds = d.ReaskIntervalSeconds
+	}
+	if st.Theme == "" {
+		st.Theme = d.Theme
+	}
+	if st.Language == "" {
+		st.Language = d.Language
+	}
+}
+
+func Validate(st Settings) error {
+	if strings.TrimSpace(st.ClientName) == "" {
+		return errors.New("settings: client name is required")
+	}
+	if _, _, err := splitHostPort(st.ListenAddr); err != nil {
+		return fmt.Errorf("settings: listen address: %w", err)
+	}
+	if _, _, err := splitHostPort(st.APIAddr); err != nil {
+		return fmt.Errorf("settings: api address: %w", err)
+	}
+	if st.UDPPort == 0 {
+		return errors.New("settings: UDP port is required")
+	}
+	if st.MaxPeersPerFile < 1 || st.MaxPeersPerFile > 32 {
+		return errors.New("settings: max peers per file must be 1..32")
+	}
+	if st.ReaskIntervalSeconds < 10 || st.ReaskIntervalSeconds > 86400 {
+		return errors.New("settings: reask interval must be 10..86400 seconds")
+	}
+	if (st.TLSCert == "") != (st.TLSKey == "") {
+		return errors.New("settings: TLS certificate and key must be set together")
+	}
+	if st.DownloadLimitKBps < 0 || st.UploadLimitKBps < 0 {
+		return errors.New("settings: rate limits cannot be negative")
+	}
+	switch st.Theme {
+	case "dark", "light", "auto":
+	default:
+		return errors.New("settings: theme must be dark, light or auto")
+	}
+	if st.Language == "" {
+		return errors.New("settings: language is required")
+	}
+	return nil
+}
+
+func splitHostPort(addr string) (string, string, error) {
+	if strings.TrimSpace(addr) == "" {
+		return "", "", errors.New("empty address")
+	}
+	i := strings.LastIndex(addr, ":")
+	if i < 0 || i == len(addr)-1 {
+		return "", "", errors.New("missing port")
+	}
+	port := addr[i+1:]
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", "", errors.New("invalid port")
+	}
+	return addr[:i], port, nil
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MuleZ · acceso</title>
+<link rel="stylesheet" href="/login.css">
+<script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand">
+      <div class="mark">M</div>
+      <div>
+        <h1>MuleZ</h1>
+        <p>eD2k daemon</p>
+      </div>
+    </div>
+
+    <section class="card" aria-labelledby="title">
+      <div class="card-head">
+        <div>
+          <p class="eyebrow">Acceso restringido</p>
+          <h2 id="title">Inicia sesión</h2>
+        </div>
+        <button class="theme" id="theme" type="button" aria-label="Cambiar tema">
+          <span id="theme-icon">◐</span>
+        </button>
+      </div>
+
+      <form id="login-form" autocomplete="on">
+        <label for="username">Usuario</label>
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+
+        <label for="password">Contraseña</label>
+        <div class="password">
+          <input id="password" name="password" type="password" autocomplete="current-password">
+          <button id="show" class="show" type="button" aria-label="Mostrar contraseña">Ver</button>
+        </div>
+
+        <p id="error" class="error" role="alert"></p>
+        <button id="submit" class="primary" type="submit">Entrar</button>
+      </form>
+
+      <p class="note">La sesión caduca automáticamente. Si has perdido el acceso, usa <code>mulezd -set-password</code> en el servidor.</p>
+    </section>
+
+    <p class="foot">MuleZ · conexión cifrada cuando el daemon usa TLS</p>
+  </main>
+</body>
+</html>
