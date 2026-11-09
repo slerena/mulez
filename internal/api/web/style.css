@@ -657,7 +657,11 @@
 .event-search { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--field); min-width: 250px; }
 .event-search .icon { width: 14px; height: 14px; color: var(--faint); }
 .event-search input { border: 0; outline: 0; background: transparent; color: var(--text); font-size: 10.5px; width: 100%; }
-.event-filters select, .event-filters input[type=date], .event-pager select { height: 32px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-3); color: var(--muted); font-size: 10px; padding: 0 8px; outline: 0; }
+.event-filters select, .event-filters input[type=date], .event-pager select { height: 32px; width: auto; flex: 0 0 auto; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-3); color: var(--muted); font-size: 10px; padding: 0 8px; outline: 0; }
+.event-filters input[type=date] { width: 132px; }
+.event-search { flex: 1 1 250px; width: auto; }
+.conn-pill { max-width: 380px; overflow: hidden; }
+.conn-pill #conn-server { max-width: 150px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; white-space: nowrap; }
 .event-list { padding: 2px 16px 6px; min-height: 220px; }
 .event-row { display: grid; grid-template-columns: 106px 22px 78px minmax(0, 1fr); gap: 9px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
 .event-row:last-child { border-bottom: 0; }
