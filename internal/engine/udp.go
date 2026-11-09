@@ -16,7 +16,7 @@ import (
 )
 
 func (e *Engine) udpLoop(conn *net.UDPConn) {
-	buf := make([]byte, 4096)
+	buf := make([]byte, 64*1024)
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
@@ -153,19 +153,23 @@ func buildReaskPayload(h hash.Hash, parts []bool, udpVer uint8) []byte {
 }
 
 func (e *Engine) sendUDP(addr *net.UDPAddr, protocol, opcode byte, payload []byte) error {
+	p := &wire.Packet{Protocol: protocol, Opcode: opcode, Payload: payload}
+	raw, err := p.MarshalUDP()
+	if err != nil {
+		return err
+	}
+	return e.sendUDPRaw(addr, raw)
+}
+
+func (e *Engine) sendUDPRaw(addr *net.UDPAddr, raw []byte) error {
 	e.mu.RLock()
 	conn := e.udpConn
 	e.mu.RUnlock()
 	if conn == nil {
 		return errors.New("udp socket is not available")
 	}
-	p := &wire.Packet{Protocol: protocol, Opcode: opcode, Payload: payload}
-	raw, err := p.MarshalUDP()
-	if err != nil {
-		return err
-	}
 	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err = conn.WriteToUDP(raw, addr)
+	_, err := conn.WriteToUDP(raw, addr)
 	return err
 }
 

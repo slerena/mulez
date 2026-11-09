@@ -2,7 +2,9 @@ package engine
 
 import (
 	"bytes"
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/rc4"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -212,16 +214,18 @@ func randomKadID() hash.Hash {
 }
 
 func (k *kadNode) run() {
-	if err := k.loadNodes(); err != nil {
-		k.setError(err)
-		k.e.log.Warn("Kad nodes.dat unavailable", "path", k.nodesPath, "err", err)
-	}
 	for _, sc := range k.seed {
 		if id, err := hash.Parse(sc.ID); err == nil {
 			if ip := net.ParseIP(sc.IP); ip != nil {
 				k.addContact(kadContact{ID: id, IP: ip, UDPPort: sc.UDPPort, TCPPort: sc.TCPPort, Version: sc.Version})
 			}
 		}
+	}
+	// Load the fresh nodes.dat after persisted contacts: with a bounded
+	// table, the bootstrap file must win over stale state.
+	if err := k.loadNodes(); err != nil {
+		k.setError(err)
+		k.e.log.Warn("Kad nodes.dat unavailable", "path", k.nodesPath, "err", err)
 	}
 	k.bootstrap()
 	time.AfterFunc(8*time.Second, k.publishExisting)
@@ -363,7 +367,7 @@ func (k *kadNode) addContact(c kadContact) {
 		c.Verified = c.Verified || old.Verified
 	}
 	k.contacts[key] = c
-	if len(k.contacts) > 400 {
+	if len(k.contacts) > 1024 {
 		// Keep the map bounded; drop the oldest entries.
 		type pair struct {
 			key string
@@ -374,7 +378,7 @@ func (k *kadNode) addContact(c kadContact) {
 			all = append(all, pair{key, c.LastSeen})
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
-		for i := 0; i < len(all)-300; i++ {
+		for i := 0; i < len(all)-900; i++ {
 			delete(k.contacts, all[i].key)
 		}
 	}
@@ -454,6 +458,58 @@ func (k *kadNode) send(c kadContact, opcode byte, payload []byte) {
 	if err := k.e.sendUDP(addr, wire.ProtocolKad, opcode, payload); err != nil {
 		k.e.log.Debug("Kad send failed", "addr", addr, "opcode", fmt.Sprintf("0x%02X", opcode), "err", err)
 	}
+}
+
+// sendKadObfuscated sends a Kad2 packet encrypted with the target node ID,
+// matching the obfuscation modern eMule/aMule peers use for v6+ contacts.
+func buildKadObfuscated(target hash.Hash, opcode byte, payload []byte) ([]byte, error) {
+	var randomPart [2]byte
+	if _, err := rand.Read(randomPart[:]); err != nil {
+		return nil, err
+	}
+	keyData := make([]byte, 18)
+	copy(keyData[:16], target[:])
+	copy(keyData[16:], randomPart[:])
+	sum := md5.Sum(keyData)
+	cipher, err := rc4.NewCipher(sum[:])
+	if err != nil {
+		return nil, err
+	}
+
+	header := make([]byte, 16)
+	header[0] = 0x04 // Kad marker: node-ID key, not a reserved protocol byte
+	copy(header[1:3], randomPart[:])
+	var magic [4]byte
+	binary.LittleEndian.PutUint32(magic[:], 0x395F2EC1)
+	cipher.XORKeyStream(header[3:7], magic[:])
+	cipher.XORKeyStream(header[7:8], []byte{0}) // no padding
+	cipher.XORKeyStream(header[8:12], []byte{0, 0, 0, 0})
+	cipher.XORKeyStream(header[12:16], []byte{0, 0, 0, 0})
+
+	plain := make([]byte, 2+len(payload))
+	plain[0] = wire.ProtocolKad
+	plain[1] = opcode
+	copy(plain[2:], payload)
+	raw := make([]byte, len(header)+len(plain))
+	copy(raw, header)
+	cipher.XORKeyStream(raw[16:], plain)
+	return raw, nil
+}
+
+func (k *kadNode) sendKadObfuscated(c kadContact, opcode byte, payload []byte) error {
+	if c.IP == nil || c.UDPPort == 0 || c.ID.IsZero() {
+		return nil
+	}
+	addr := &net.UDPAddr{IP: c.IP.To4(), Port: int(c.UDPPort)}
+	raw, err := buildKadObfuscated(c.ID, opcode, payload)
+	if err != nil {
+		return err
+	}
+	if err := k.e.sendUDPRaw(addr, raw); err != nil {
+		k.e.log.Debug("Kad obfuscated send failed", "addr", addr, "opcode", fmt.Sprintf("0x%02X", opcode), "err", err)
+		return err
+	}
+	return nil
 }
 
 func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
@@ -667,7 +723,7 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 			continue
 		}
 		files = append(files, SearchResult{
-			Hash:    answer.String(),
+			Hash:    kadWireHash(answer).String(),
 			Name:    name,
 			Size:    size,
 			Type:    normalizeFileType(typ, name),
@@ -676,8 +732,9 @@ func (k *kadNode) handleSearchRes(payload []byte) {
 		})
 	}
 	if len(sources) > 0 {
-		k.e.log.Info("Kad sources received", "hash", target.String(), "count", len(sources))
-		k.e.onFoundSources(target, sources)
+		fileHash := kadWireHash(target)
+		k.e.log.Info("Kad sources received", "hash", fileHash.String(), "count", len(sources))
+		k.e.onFoundSources(fileHash, sources)
 	}
 	if len(files) > 0 {
 		k.e.log.Info("Kad search results", "query", search.query, "count", len(files))
@@ -720,6 +777,17 @@ func (k *kadNode) sendSearchRes(ip net.IP, port int, request []byte) {
 	k.send(kadContact{IP: ip, UDPPort: uint16(port)}, kadSearchRes, b.Bytes())
 }
 
+// kadWireHash converts an eD2k MD4 value to the 128-bit Kad wire order.
+// Kad stores four little-endian 32-bit chunks, so the bytes of each chunk are
+// reversed relative to the eD2k/file-hash representation.
+func kadWireHash(h hash.Hash) hash.Hash {
+	var out hash.Hash
+	for i := 0; i < 16; i += 4 {
+		out[i], out[i+1], out[i+2], out[i+3] = h[i+3], h[i+2], h[i+1], h[i]
+	}
+	return out
+}
+
 func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string, size uint64) {
 	k.mu.Lock()
 	if search, ok := k.searches[target]; ok && time.Since(search.started) < 30*time.Second {
@@ -733,12 +801,18 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 
 	k.e.log.Info("Kad search started", "target", target.String(), "query", query, "kind", kind)
 	go func() {
-		for round := 0; round < 5; round++ {
-			contacts := k.closest(target, 16)
-			if len(contacts) == 0 {
-				return
-			}
+		// Iterative node lookup: ask the closest untried contacts, add the
+		// contacts they return, and repeat until the frontier stops moving.
+		tried := make(map[string]bool)
+		for round := 0; round < 12; round++ {
+			contacts := k.closest(target, 24)
+			sent := 0
 			for _, c := range contacts {
+				key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
+				if tried[key] {
+					continue
+				}
+				tried[key] = true
 				k.mu.Lock()
 				k.requests++
 				k.mu.Unlock()
@@ -747,9 +821,17 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 				payload.Write(target[:])
 				payload.Write(c.ID[:])
 				k.send(c, kadReq, payload.Bytes())
+				sent++
+				if sent >= 8 {
+					break
+				}
 			}
-			time.Sleep(300 * time.Millisecond)
+			if sent == 0 && round > 0 {
+				break
+			}
+			time.Sleep(400 * time.Millisecond)
 		}
+		time.Sleep(300 * time.Millisecond)
 		contacts := k.closest(target, 64)
 		for _, c := range contacts {
 			k.mu.Lock()
@@ -764,8 +846,18 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 				var sizeBuf [8]byte
 				binary.LittleEndian.PutUint64(sizeBuf[:], size)
 				payload.Write(sizeBuf[:])
+				if c.Version >= 6 {
+					if err := k.sendKadObfuscated(c, kadSearchSource, payload.Bytes()); err == nil {
+						continue
+					}
+				}
 				k.send(c, kadSearchSource, payload.Bytes())
 			} else {
+				if c.Version >= 6 {
+					if err := k.sendKadObfuscated(c, kadSearchKey, payload.Bytes()); err == nil {
+						continue
+					}
+				}
 				k.send(c, kadSearchKey, payload.Bytes())
 			}
 		}
@@ -788,7 +880,7 @@ func (e *Engine) SearchKeyword(query string) {
 			continue
 		}
 		seen[token] = true
-		k.startSearch(hash.Sum([]byte(token)), kadKindKeyword, token, 0)
+		k.startSearch(kadWireHash(hash.Sum([]byte(token))), kadKindKeyword, token, 0)
 		if len(seen) >= 4 {
 			break
 		}
@@ -801,7 +893,7 @@ func (e *Engine) SearchSources(h hash.Hash, size uint64) {
 	k := e.kad
 	e.mu.RUnlock()
 	if k != nil {
-		k.startSearch(h, kadSearchSource, "", size)
+		k.startSearch(kadWireHash(h), kadSearchSource, "", size)
 	}
 }
 
@@ -1007,7 +1099,8 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		wire.NewTagUint64(0x02, size),
 	}
 	var sourceBody bytes.Buffer
-	sourceBody.Write(h[:])
+	wireFileHash := kadWireHash(h)
+	sourceBody.Write(wireFileHash[:])
 	sourceBody.Write(k.e.cfg.UserHash[:])
 	sourceBody.WriteByte(byte(len(sourceTags)))
 	for _, t := range sourceTags {
@@ -1032,13 +1125,13 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 			continue
 		}
 		seen[token] = true
-		key := hash.Sum([]byte(token))
+		key := kadWireHash(hash.Sum([]byte(token)))
 		var body bytes.Buffer
 		body.Write(key[:])
 		var count [2]byte
 		binary.LittleEndian.PutUint16(count[:], 1)
 		body.Write(count[:])
-		body.Write(h[:])
+		body.Write(wireFileHash[:])
 		body.WriteByte(byte(len(keyTags)))
 		for _, t := range keyTags {
 			raw, err := t.Marshal(false)

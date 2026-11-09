@@ -2,9 +2,14 @@ package engine
 
 import (
 	"bytes"
+	"crypto/md5"
+	"crypto/rc4"
 	"encoding/binary"
 	"net"
 	"testing"
+
+	"mulez/internal/hash"
+	"mulez/internal/wire"
 )
 
 func TestParseNodesV2(t *testing.T) {
@@ -45,5 +50,52 @@ func TestContactBytesRoundTrip(t *testing.T) {
 	}
 	if !out.IP.Equal(in.IP) || out.UDPPort != in.UDPPort || out.TCPPort != in.TCPPort || out.ID != in.ID {
 		t.Fatalf("in=%+v out=%+v", in, out)
+	}
+}
+
+func TestKadObfuscatedPacketRoundTrip(t *testing.T) {
+	target := hash.Sum([]byte("kad-target"))
+	wanted := []byte{0xE4, kadSearchKey, 1, 2, 3, 4}
+	raw, err := buildKadObfuscated(target, kadSearchKey, wanted[2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw[0]&0x03 != 0 {
+		t.Fatalf("unexpected key marker: %02x", raw[0])
+	}
+	keyData := make([]byte, 18)
+	copy(keyData[:16], target[:])
+	copy(keyData[16:], raw[1:3])
+	sum := md5.Sum(keyData)
+	cipher, err := rc4.NewCipher(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := make([]byte, 13)
+	cipher.XORKeyStream(header, raw[3:16])
+	if binary.LittleEndian.Uint32(header[0:4]) != 0x395F2EC1 {
+		t.Fatalf("bad magic: %x", header[0:4])
+	}
+	if header[4] != 0 {
+		t.Fatalf("bad padding: %d", header[4])
+	}
+	body := make([]byte, len(raw)-16)
+	cipher.XORKeyStream(body, raw[16:])
+	if !bytes.Equal(body, wanted) {
+		t.Fatalf("body = %x, want %x", body, wanted)
+	}
+	if body[0] != wire.ProtocolKad || body[1] != kadSearchKey {
+		t.Fatalf("bad header: %x", body[:2])
+	}
+}
+
+func TestKadWireHash(t *testing.T) {
+	got := kadWireHash(hash.Sum([]byte("music")))
+	want := [16]byte{0xde, 0x3f, 0x05, 0x92, 0x94, 0xee, 0xfd, 0x2d, 0xac, 0x19, 0x9a, 0x80, 0x09, 0x44, 0xc9, 0x5a}
+	if got != want {
+		t.Fatalf("wire hash = %x, want %x", got, want)
+	}
+	if kadWireHash(got) != hash.Sum([]byte("music")) {
+		t.Fatal("hash conversion is not reversible")
 	}
 }
