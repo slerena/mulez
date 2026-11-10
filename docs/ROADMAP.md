@@ -3,6 +3,11 @@
 Cada fase tiene un criterio de aceptación verificable. No se pasa a la
 siguiente sin cumplirlo y sin `go test -race ./...` en verde.
 
+## Planes activos
+
+- [Cliente BitTorrent](PLAN-TORRENT.md)
+- [Descargas directas por URL](PLAN-DESCARGAS-URL.md)
+
 ## M0 — Cimientos (hecho)
 
 - Repo, `go.mod`, licencia y convenciones.
