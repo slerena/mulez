@@ -7,6 +7,7 @@ siguiente sin cumplirlo y sin `go test -race ./...` en verde.
 
 - [Cliente BitTorrent](PLAN-TORRENT.md) — v1 implementada (manager, API y UI)
 - [Descargas directas por URL](PLAN-DESCARGAS-URL.md) — pendiente
+- [TODO / backlog](TODO.md) — MuleZ Cinema y AutoPilot
 
 ## M0 — Cimientos (hecho)
 
