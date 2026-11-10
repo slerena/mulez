@@ -23,6 +23,7 @@ import (
 	"github.com/anacrolix/torrent/iplist"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"github.com/anacrolix/torrent/tracker"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 	maxTorrentFileSize = 10 << 20
 	maxTorrentFiles    = 10000
 	maxPieceMap        = 4000
+	maxSpeedHistory    = 180
 )
 
 // Config contains the settings needed by the torrent manager.
@@ -65,6 +67,20 @@ type Manager struct {
 	closed  bool
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+
+	trackerMu       sync.Mutex
+	trackerStatus   map[string]map[string]trackerState
+	trackerInflight map[string]bool
+	trackerWG       sync.WaitGroup
+}
+
+type trackerState struct {
+	status   string
+	err      string
+	last     time.Time
+	peers    int
+	seeders  int
+	leechers int
 }
 
 type record struct {
@@ -79,15 +95,17 @@ type record struct {
 	displayName string
 	err         string
 	infoChecked bool
+	selected    map[string]bool
 
 	t            *bt.Torrent
 	storageImpl  storage.ClientImplCloser
 	completion   storage.PieceCompletion
-	lastDone     int64
+	lastDone     uint64
 	lastUploaded int64
 	lastSample   time.Time
 	speed        uint64
 	uploadSpeed  uint64
+	history      []SpeedPoint
 }
 
 type persistedState struct {
@@ -96,13 +114,15 @@ type persistedState struct {
 }
 
 type persistedEntry struct {
-	ID          string    `json:"id"`
-	Magnet      string    `json:"magnet,omitempty"`
-	TorrentFile string    `json:"torrent_file,omitempty"`
-	Dir         string    `json:"dir"`
-	Paused      bool      `json:"paused,omitempty"`
-	Seed        bool      `json:"seed,omitempty"`
-	AddedAt     time.Time `json:"added_at"`
+	ID           string    `json:"id"`
+	Magnet       string    `json:"magnet,omitempty"`
+	TorrentFile  string    `json:"torrent_file,omitempty"`
+	Dir          string    `json:"dir"`
+	Paused       bool      `json:"paused,omitempty"`
+	Seed         bool      `json:"seed,omitempty"`
+	Selected     []string  `json:"selected,omitempty"`
+	SelectionSet bool      `json:"selection_set,omitempty"`
+	AddedAt      time.Time `json:"added_at"`
 }
 
 // New creates a torrent manager. Start must be called before use.
@@ -126,9 +146,11 @@ func New(cfg Config) *Manager {
 		cfg.StatePath = filepath.Join(cfg.DataDir, "torrents.json")
 	}
 	return &Manager{
-		cfg:     cfg,
-		log:     cfg.Logger,
-		records: make(map[string]*record),
+		cfg:             cfg,
+		log:             cfg.Logger,
+		records:         make(map[string]*record),
+		trackerStatus:   make(map[string]map[string]trackerState),
+		trackerInflight: make(map[string]bool),
 	}
 }
 
@@ -164,11 +186,15 @@ func (m *Manager) Start(ctx context.Context) error {
 	cfg.NoDHT = !m.cfg.DHT
 	cfg.DisablePEX = !m.cfg.PEX
 	cfg.DisableUTP = !m.cfg.UTP
-	cfg.Seed = m.cfg.Seed
-	cfg.NoUpload = !m.cfg.Seed
+	// Seeding is decided per torrent through DisallowDataUpload/AllowDataUpload.
+	// Keep the client able to upload so the per-torrent toggle works even when
+	// the global default is off.
+	cfg.Seed = true
+	cfg.NoUpload = false
 	cfg.ExtendedHandshakeClientVersion = m.cfg.ClientVersion
 	cfg.EstablishedConnsPerTorrent = m.cfg.MaxPeers
 	cfg.Slogger = m.log
+	cfg.Callbacks.StatusUpdated = append(cfg.Callbacks.StatusUpdated, m.onStatusUpdated)
 	cfg.NoDefaultPortForwarding = true
 	if m.cfg.IPFilterPath != "" {
 		if list, err := loadIPBlocklist(m.cfg.IPFilterPath); err != nil {
@@ -216,6 +242,7 @@ func (m *Manager) Close() error {
 		cancel()
 	}
 	m.wg.Wait()
+	m.trackerWG.Wait()
 
 	m.mu.Lock()
 	m.saveLocked()
@@ -286,8 +313,8 @@ func (m *Manager) AddMagnet(ctx context.Context, uri, dir string) (Snapshot, err
 		t: t, storageImpl: impl, completion: completion,
 	}
 	t.SetMaxEstablishedConns(m.cfg.MaxPeers)
-	selectAll(t)
-	t.DisallowDataUpload()
+	applySelectionLocked(rec)
+	applySeed(rec.t, rec.seed)
 	m.records[id] = rec
 	m.order = append(m.order, id)
 	m.dirty = true
@@ -327,7 +354,7 @@ func (m *Manager) AddTorrentFile(ctx context.Context, path, dir string) (Snapsho
 	if rec := m.records[id]; rec != nil {
 		if rec.t != nil && infoReady(rec.t) == nil {
 			if err := rec.t.SetInfoBytes(mi.InfoBytes); err == nil {
-				rec.t.DownloadAll()
+				applySelectionLocked(rec)
 			}
 		}
 		rec.torrentFile = m.saveMetaLocked(id, mi)
@@ -351,13 +378,13 @@ func (m *Manager) AddTorrentFile(ctx context.Context, path, dir string) (Snapsho
 		return Snapshot{}, errors.New("torrent ya existe")
 	}
 	t.SetMaxEstablishedConns(m.cfg.MaxPeers)
-	selectAll(t)
-	t.DisallowDataUpload()
 	rec := &record{
 		id: id, ih: h, dir: dir, addedAt: time.Now(), seed: m.cfg.Seed,
 		displayName: spec.DisplayName, t: t, storageImpl: impl, completion: completion,
 		infoChecked: true,
 	}
+	applySelectionLocked(rec)
+	applySeed(rec.t, rec.seed)
 	rec.torrentFile = m.saveMetaLocked(id, mi)
 	m.records[id] = rec
 	m.order = append(m.order, id)
@@ -401,12 +428,8 @@ func (m *Manager) Resume(id string) error {
 	rec.paused = false
 	if rec.t != nil {
 		rec.t.AllowDataDownload()
-		selectAll(rec.t)
-		if rec.seed || m.cfg.Seed {
-			rec.t.AllowDataUpload()
-		} else {
-			rec.t.DisallowDataUpload()
-		}
+		applySelectionLocked(rec)
+		applySeed(rec.t, rec.seed)
 	}
 	m.dirty = true
 	return nil
@@ -441,6 +464,9 @@ func (m *Manager) Remove(id string, deleteFiles bool) error {
 	m.dirty = true
 	m.saveLocked()
 	m.mu.Unlock()
+	m.trackerMu.Lock()
+	delete(m.trackerStatus, rec.ih.HexString())
+	m.trackerMu.Unlock()
 
 	if torrentFile != "" {
 		_ = os.Remove(torrentFile)
@@ -457,6 +483,58 @@ func (m *Manager) Remove(id string, deleteFiles bool) error {
 		_ = os.RemoveAll(filepath.Join(m.completionDir(), rec.ih.HexString()))
 	}
 	return nil
+}
+
+// SetFiles updates the selected file set. A nil slice means all files; an
+// empty non-nil slice means none.
+func (m *Manager) SetFiles(id string, selected []string) (Snapshot, error) {
+	if err := m.available(); err != nil {
+		return Snapshot{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.records[normalizeID(id)]
+	if rec == nil || rec.t == nil || infoReady(rec.t) == nil {
+		return Snapshot{}, errors.New("torrent metadata not ready")
+	}
+	valid := make(map[string]bool)
+	for _, f := range rec.t.Files() {
+		valid[f.DisplayPath()] = true
+	}
+	if selected == nil {
+		rec.selected = nil
+	} else {
+		chosen := make(map[string]bool, len(selected))
+		for _, path := range selected {
+			if !valid[path] {
+				return Snapshot{}, fmt.Errorf("archivo no encontrado en el torrent: %s", path)
+			}
+			chosen[path] = true
+		}
+		rec.selected = chosen
+	}
+	applySelectionLocked(rec)
+	m.dirty = true
+	m.saveLocked()
+	return m.snapshotLocked(rec), nil
+}
+
+// SetSeed enables or disables uploading for one torrent.
+func (m *Manager) SetSeed(id string, seed bool) (Snapshot, error) {
+	if err := m.available(); err != nil {
+		return Snapshot{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.records[normalizeID(id)]
+	if rec == nil {
+		return Snapshot{}, errors.New("torrent not found")
+	}
+	rec.seed = seed
+	applySeed(rec.t, seed)
+	m.dirty = true
+	m.saveLocked()
+	return m.snapshotLocked(rec), nil
 }
 
 // List returns all torrents in insertion order.
@@ -503,9 +581,11 @@ func (m *Manager) Files(id string) ([]FileSnapshot, error) {
 	files := rec.t.Files()
 	out := make([]FileSnapshot, 0, len(files))
 	for _, f := range files {
+		path := f.DisplayPath()
+		selected := rec.selected == nil || rec.selected[path]
 		out = append(out, FileSnapshot{
-			Name: f.DisplayPath(), Path: f.DisplayPath(), Size: uint64(max64(f.Length(), 0)),
-			Done: uint64(max64(f.BytesCompleted(), 0)), Selected: f.Priority() != bt.PiecePriorityNone,
+			Name: path, Path: path, Size: uint64(max64(f.Length(), 0)),
+			Done: uint64(max64(f.BytesCompleted(), 0)), Selected: selected,
 			Priority: fmt.Sprint(f.Priority()),
 		})
 	}
@@ -562,10 +642,16 @@ func (m *Manager) Trackers(id string) ([]TrackerSnapshot, error) {
 	}
 	mi := rec.t.Metainfo()
 	lists := mi.UpvertedAnnounceList()
+	ih := rec.ih.HexString()
 	out := make([]TrackerSnapshot, 0)
 	for tier, urls := range lists {
 		for _, u := range urls {
-			out = append(out, TrackerSnapshot{URL: u, Tier: tier, Status: "unknown"})
+			state := m.trackerSnapshot(ih, u)
+			out = append(out, TrackerSnapshot{
+				URL: u, Tier: tier, Status: state.status, Error: state.err,
+				Peers: state.peers, Seeders: state.seeders, Leechers: state.leechers,
+				LastResponse: state.last,
+			})
 		}
 	}
 	return out, nil
@@ -692,7 +778,6 @@ func (m *Manager) loadMetaIntoLocked(rec *record) error {
 		return err
 	}
 	rec.torrentFile = path
-	selectAll(rec.t)
 	return nil
 }
 
@@ -701,6 +786,7 @@ func (m *Manager) snapshotLocked(rec *record) Snapshot {
 		ID: rec.id, Hash: rec.ih.HexString(), Network: Network, Name: rec.displayName,
 		State: StateQueued, Dir: rec.dir, AddedAt: rec.addedAt, Paused: rec.paused,
 		Seeding: rec.seed, Error: rec.err, Speed: rec.speed, UploadSpeed: rec.uploadSpeed, Ratio: 0,
+		SpeedHistory: append([]SpeedPoint(nil), rec.history...),
 	}
 	if s.Name == "" {
 		s.Name = rec.ih.HexString()
@@ -722,9 +808,8 @@ func (m *Manager) snapshotLocked(rec *record) Snapshot {
 	} else if info == nil {
 		s.State = StateFetchingMetadata
 	}
-	s.Size = uint64(max64(rec.t.Length(), 0))
-	s.Done = uint64(max64(rec.t.BytesCompleted(), 0))
 	if info != nil {
+		s.Size, s.Done = selectedProgress(rec)
 		s.Name = rec.t.Name()
 		s.Path = filepath.Join(rec.dir, rec.t.Name())
 		s.Parts = rec.t.NumPieces()
@@ -799,10 +884,14 @@ func (m *Manager) loop(ctx context.Context) {
 	defer m.wg.Done()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	trackerTick := time.NewTicker(15 * time.Second)
+	defer trackerTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-trackerTick.C:
+			m.pollTrackers(ctx)
 		case <-t.C:
 			m.mu.Lock()
 			if m.closed || m.client == nil {
@@ -836,7 +925,8 @@ func (m *Manager) refreshLocked() {
 				continue
 			}
 			rec.infoChecked = true
-			selectAll(rec.t)
+			applySelectionLocked(rec)
+			applySeed(rec.t, rec.seed)
 			rec.displayName = rec.t.Name()
 			if rec.torrentFile == "" {
 				mi := rec.t.Metainfo()
@@ -844,7 +934,7 @@ func (m *Manager) refreshLocked() {
 				m.dirty = true
 			}
 		}
-		done := rec.t.BytesCompleted()
+		done, _ := selectedProgress(rec)
 		written := rec.t.Stats().BytesWrittenData
 		up := written.Int64()
 		if !rec.lastSample.IsZero() {
@@ -859,6 +949,10 @@ func (m *Manager) refreshLocked() {
 			}
 		}
 		rec.lastDone, rec.lastUploaded, rec.lastSample = done, up, now
+		rec.history = append(rec.history, SpeedPoint{At: now, Download: rec.speed, Upload: rec.uploadSpeed})
+		if len(rec.history) > maxSpeedHistory {
+			rec.history = append([]SpeedPoint(nil), rec.history[len(rec.history)-maxSpeedHistory:]...)
+		}
 	}
 }
 
@@ -936,12 +1030,14 @@ func (m *Manager) addRestoredMagnetLocked(e persistedEntry) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	t.SetMaxEstablishedConns(m.cfg.MaxPeers)
-	selectAll(t)
 	rec := &record{
 		id: id, ih: h, magnet: e.Magnet, torrentFile: e.TorrentFile, dir: dir,
 		addedAt: e.AddedAt, seed: e.Seed, displayName: mag.DisplayName, t: t,
 		storageImpl: impl, completion: completion,
 	}
+	rec.applyStoredSelection(e)
+	applySelectionLocked(rec)
+	applySeed(rec.t, rec.seed)
 	m.records[id] = rec
 	m.order = append(m.order, id)
 	return m.snapshotLocked(rec), nil
@@ -983,12 +1079,14 @@ func (m *Manager) addRestoredFileLocked(e persistedEntry) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	t.SetMaxEstablishedConns(m.cfg.MaxPeers)
-	selectAll(t)
 	rec := &record{
 		id: id, ih: h, torrentFile: e.TorrentFile, dir: dir, addedAt: e.AddedAt,
 		seed: e.Seed, displayName: spec.DisplayName, t: t, infoChecked: true,
 		storageImpl: impl, completion: completion,
 	}
+	rec.applyStoredSelection(e)
+	applySelectionLocked(rec)
+	applySeed(rec.t, rec.seed)
 	m.records[id] = rec
 	m.order = append(m.order, id)
 	return m.snapshotLocked(rec), nil
@@ -1001,10 +1099,20 @@ func (m *Manager) saveLocked() {
 		if rec == nil {
 			continue
 		}
-		st.Torrents = append(st.Torrents, persistedEntry{
+		entry := persistedEntry{
 			ID: rec.id, Magnet: rec.magnet, TorrentFile: rec.torrentFile, Dir: rec.dir,
 			Paused: rec.paused, Seed: rec.seed, AddedAt: rec.addedAt,
-		})
+			SelectionSet: rec.selected != nil,
+		}
+		if rec.selected != nil {
+			for path, on := range rec.selected {
+				if on {
+					entry.Selected = append(entry.Selected, path)
+				}
+			}
+			sort.Strings(entry.Selected)
+		}
+		st.Torrents = append(st.Torrents, entry)
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -1167,6 +1275,259 @@ func loadIPBlocklist(path string) (iplist.Ranger, error) {
 		r = gz
 	}
 	return iplist.NewFromReader(r)
+}
+
+func selectedProgress(rec *record) (uint64, uint64) {
+	if infoReady(rec.t) == nil {
+		return 0, 0
+	}
+	var size, done uint64
+	for _, f := range rec.t.Files() {
+		path := f.DisplayPath()
+		if rec.selected != nil && !rec.selected[path] {
+			continue
+		}
+		length := uint64(max64(f.Length(), 0))
+		complete := uint64(max64(f.BytesCompleted(), 0))
+		if complete > length {
+			complete = length
+		}
+		size += length
+		done += complete
+	}
+	return size, done
+}
+
+func applySelectionLocked(rec *record) {
+	if infoReady(rec.t) == nil {
+		return
+	}
+	if rec.selected == nil {
+		selectAll(rec.t)
+		return
+	}
+	for _, f := range rec.t.Files() {
+		if rec.selected[f.DisplayPath()] {
+			f.Download()
+		} else {
+			f.SetPriority(bt.PiecePriorityNone)
+		}
+	}
+}
+
+func applySeed(t *bt.Torrent, seed bool) {
+	if t == nil {
+		return
+	}
+	if seed {
+		t.AllowDataUpload()
+	} else {
+		t.DisallowDataUpload()
+	}
+}
+
+func (rec *record) applyStoredSelection(e persistedEntry) {
+	if !e.SelectionSet {
+		return
+	}
+	rec.selected = make(map[string]bool, len(e.Selected))
+	for _, path := range e.Selected {
+		rec.selected[path] = true
+	}
+}
+
+func (m *Manager) onStatusUpdated(ev bt.StatusUpdatedEvent) {
+	url := strings.TrimSpace(ev.Url)
+	ih := strings.ToLower(strings.TrimSpace(ev.InfoHash))
+	if url == "" || ih == "" {
+		return
+	}
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	byURL := m.trackerStatus[ih]
+	if byURL == nil {
+		byURL = make(map[string]trackerState)
+		m.trackerStatus[ih] = byURL
+	}
+	st := byURL[url]
+	switch ev.Event {
+	case bt.TrackerAnnounceSuccessful:
+		st.status = "ok"
+		st.err = ""
+		st.last = time.Now()
+	case bt.TrackerAnnounceError:
+		st.status = "error"
+		if ev.Error != nil {
+			st.err = ev.Error.Error()
+		}
+		st.last = time.Now()
+	case bt.TrackerConnected:
+		if st.status == "" {
+			st.status = "announcing"
+		}
+	case bt.TrackerDisconnected:
+		if st.status != "ok" && st.status != "error" {
+			st.status = "disconnected"
+		}
+	}
+	byURL[url] = st
+}
+
+type trackerJob struct {
+	ih         metainfo.Hash
+	url        string
+	peerID     bt.PeerID
+	port       int
+	downloaded int64
+	uploaded   int64
+	left       int64
+}
+
+func (m *Manager) pollTrackers(ctx context.Context) {
+	m.mu.RLock()
+	if m.client == nil {
+		m.mu.RUnlock()
+		return
+	}
+	peerID := m.client.PeerID()
+	port := m.client.LocalPort()
+	var jobs []trackerJob
+	for _, rec := range m.records {
+		if infoReady(rec.t) == nil {
+			continue
+		}
+		stats := rec.t.Stats()
+		written := stats.BytesWrittenData
+		downloaded := rec.t.BytesCompleted()
+		left := rec.t.Length() - downloaded
+		if left < 0 {
+			left = 0
+		}
+		ih := rec.ih
+		mi := rec.t.Metainfo()
+		for _, urls := range mi.UpvertedAnnounceList() {
+			for _, u := range urls {
+				if !m.shouldAnnounce(ih.HexString(), u) {
+					continue
+				}
+				jobs = append(jobs, trackerJob{
+					ih: ih, url: u, peerID: peerID, port: port,
+					downloaded: downloaded, uploaded: written.Int64(), left: left,
+				})
+			}
+		}
+	}
+	m.mu.RUnlock()
+	for _, job := range jobs {
+		job := job
+		m.trackerWG.Add(1)
+		go func() {
+			defer m.trackerWG.Done()
+			m.announceTracker(ctx, job)
+		}()
+	}
+}
+
+func (m *Manager) shouldAnnounce(infoHash, url string) bool {
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	key := strings.ToLower(infoHash) + "|" + url
+	if m.trackerInflight[key] {
+		return false
+	}
+	st := m.trackerStatus[strings.ToLower(infoHash)][url]
+	if !st.last.IsZero() {
+		switch st.status {
+		case "ok":
+			if time.Since(st.last) < 10*time.Minute {
+				return false
+			}
+		case "announcing":
+			if time.Since(st.last) < 30*time.Second {
+				return false
+			}
+		case "error":
+			if time.Since(st.last) < 15*time.Second {
+				return false
+			}
+		}
+	}
+	m.trackerInflight[key] = true
+	byURL := m.trackerStatus[strings.ToLower(infoHash)]
+	if byURL == nil {
+		byURL = make(map[string]trackerState)
+		m.trackerStatus[strings.ToLower(infoHash)] = byURL
+	}
+	st.status = "announcing"
+	st.last = time.Now()
+	byURL[url] = st
+	return true
+}
+
+func (m *Manager) announceTracker(ctx context.Context, job trackerJob) {
+	key := strings.ToLower(job.ih.HexString()) + "|" + job.url
+	defer func() {
+		m.trackerMu.Lock()
+		delete(m.trackerInflight, key)
+		m.trackerMu.Unlock()
+	}()
+	client, err := tracker.NewClient(job.url, tracker.NewClientOpts{Slogger: m.log})
+	if err != nil {
+		m.setTrackerError(job.ih.HexString(), job.url, err)
+		return
+	}
+	defer client.Close()
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	res, err := client.Announce(runCtx, tracker.AnnounceRequest{
+		InfoHash: job.ih, PeerId: job.peerID, Port: uint16(job.port),
+		Downloaded: job.downloaded, Uploaded: job.uploaded, Left: job.left,
+		Event: tracker.None, NumWant: 50,
+	}, tracker.AnnounceOpt{})
+	if err != nil {
+		m.setTrackerError(job.ih.HexString(), job.url, err)
+		return
+	}
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	byURL := m.trackerStatus[strings.ToLower(job.ih.HexString())]
+	if byURL == nil {
+		byURL = make(map[string]trackerState)
+		m.trackerStatus[strings.ToLower(job.ih.HexString())] = byURL
+	}
+	byURL[job.url] = trackerState{
+		status: "ok", last: time.Now(), peers: len(res.Peers),
+		seeders: int(res.Seeders), leechers: int(res.Leechers),
+	}
+}
+
+func (m *Manager) setTrackerError(infoHash, url string, err error) {
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	byURL := m.trackerStatus[strings.ToLower(infoHash)]
+	if byURL == nil {
+		byURL = make(map[string]trackerState)
+		m.trackerStatus[strings.ToLower(infoHash)] = byURL
+	}
+	st := byURL[url]
+	st.status = "error"
+	st.err = err.Error()
+	st.last = time.Now()
+	byURL[url] = st
+}
+
+func (m *Manager) trackerSnapshot(infoHash, url string) trackerState {
+	m.trackerMu.Lock()
+	defer m.trackerMu.Unlock()
+	if byURL := m.trackerStatus[strings.ToLower(infoHash)]; byURL != nil {
+		if st, ok := byURL[url]; ok {
+			if st.status == "" {
+				st.status = "unknown"
+			}
+			return st
+		}
+	}
+	return trackerState{status: "unknown"}
 }
 
 func selectAll(t *bt.Torrent) {

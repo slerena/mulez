@@ -3,6 +3,7 @@ package torrent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -383,5 +384,246 @@ func TestManagerMultiFileTorrent(t *testing.T) {
 	files, err := m.Files(snap.ID)
 	if err != nil || len(files) != 2 {
 		t.Fatalf("files = %+v, %v", files, err)
+	}
+}
+
+func TestManagerFileSelectionPersists(t *testing.T) {
+	base := t.TempDir()
+	state := filepath.Join(base, "torrents.json")
+	m := testManagerAt(t, base, state)
+	// Build a two-file torrent.
+	a := bytes.Repeat([]byte("a"), 1024)
+	b := bytes.Repeat([]byte("b"), 2048)
+	info := &metainfo.Info{
+		PieceLength: 16 << 10, Name: "bundle",
+		Files: []metainfo.FileInfo{
+			{Length: int64(len(a)), Path: []string{"a.txt"}},
+			{Length: int64(len(b)), Path: []string{"b.txt"}},
+		},
+	}
+	if err := info.GeneratePieces(func(fi metainfo.FileInfo) (io.ReadCloser, error) {
+		if fi.Path[0] == "a.txt" {
+			return io.NopCloser(bytes.NewReader(a)), nil
+		}
+		return io.NopCloser(bytes.NewReader(b)), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{InfoBytes: raw}
+	path := filepath.Join(t.TempDir(), "select.torrent")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mi.Write(f); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	snap, err := m.AddTorrentFile(context.Background(), path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetFiles(snap.ID, []string{"b.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	files, err := m.Files(snap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == "a.txt" && f.Selected {
+			t.Fatal("a.txt should be deselected")
+		}
+		if f.Path == "b.txt" && !f.Selected {
+			t.Fatal("b.txt should be selected")
+		}
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m2 := testManagerAt(t, base, state)
+	files, err = m2.Files(snap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == "a.txt" && f.Selected {
+			t.Fatal("a.txt selection was not persisted")
+		}
+	}
+}
+
+func TestManagerSetSeedAndTrackerStatus(t *testing.T) {
+	base := t.TempDir()
+	state := filepath.Join(base, "torrents.json")
+	m := testManagerAt(t, base, state)
+	path := writeTorrent(t, bytes.Repeat([]byte("seed"), 512), "seed.bin")
+	mi, err := metainfo.LoadFromFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi.Announce = "http://tracker.example/announce"
+	tracked := filepath.Join(t.TempDir(), "tracked.torrent")
+	f, err := os.Create(tracked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mi.Write(f); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	snap, err := m.AddTorrentFile(context.Background(), tracked, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err = m.SetSeed(snap.ID, true)
+	if err != nil || !snap.Seeding {
+		t.Fatalf("seed snapshot = %+v, %v", snap, err)
+	}
+	trackers, err := m.Trackers(snap.ID)
+	if err != nil || len(trackers) != 1 {
+		t.Fatalf("trackers = %+v, %v", trackers, err)
+	}
+	m.onStatusUpdated(bt.StatusUpdatedEvent{
+		Event: bt.TrackerAnnounceSuccessful, Url: trackers[0].URL, InfoHash: snap.Hash,
+	})
+	trackers, _ = m.Trackers(snap.ID)
+	if trackers[0].Status != "ok" || trackers[0].LastResponse.IsZero() {
+		t.Fatalf("tracker success not recorded: %+v", trackers[0])
+	}
+	m.onStatusUpdated(bt.StatusUpdatedEvent{
+		Event: bt.TrackerAnnounceError, Url: trackers[0].URL, InfoHash: snap.Hash, Error: errors.New("timeout"),
+	})
+	trackers, _ = m.Trackers(snap.ID)
+	if trackers[0].Status != "error" || trackers[0].Error != "timeout" {
+		t.Fatalf("tracker error not recorded: %+v", trackers[0])
+	}
+}
+
+func TestManagerDownloadsOnlySelectedFiles(t *testing.T) {
+	base := t.TempDir()
+	state := filepath.Join(base, "torrents.json")
+	a := bytes.Repeat([]byte("selected-a-"), 4096)
+	b := bytes.Repeat([]byte("unselected-b-"), 8192)
+	info := &metainfo.Info{
+		PieceLength: 16 << 10, Name: "bundle",
+		Files: []metainfo.FileInfo{
+			{Length: int64(len(a)), Path: []string{"a.txt"}},
+			{Length: int64(len(b)), Path: []string{"b.txt"}},
+		},
+	}
+	if err := info.GeneratePieces(func(fi metainfo.FileInfo) (io.ReadCloser, error) {
+		if fi.Path[0] == "a.txt" {
+			return io.NopCloser(bytes.NewReader(a)), nil
+		}
+		return io.NopCloser(bytes.NewReader(b)), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{InfoBytes: raw}
+	torrentPath := filepath.Join(t.TempDir(), "multi.torrent")
+	f, err := os.Create(torrentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mi.Write(f); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	seedDir := filepath.Join(base, "seed")
+	if err := os.MkdirAll(filepath.Join(seedDir, "bundle"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "bundle", "a.txt"), a, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "bundle", "b.txt"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	seedCfg := bt.NewDefaultClientConfig()
+	seedCfg.DataDir = seedDir
+	seedCfg.ListenPort = seedPort
+	seedCfg.NoDHT = true
+	seedCfg.DisablePEX = true
+	seedCfg.DisableUTP = true
+	seedCfg.Seed = true
+	seedCfg.NoUpload = false
+	seeder, err := bt.NewClient(seedCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seeder.Close()
+	st, err := seeder.AddTorrent(&mi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for st.Info() == nil || !st.Complete().Bool() {
+		if time.Now().After(deadline) {
+			t.Fatal("seeder did not verify its data")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	m := testManagerAt(t, base, state)
+	snap, err := m.AddTorrentFile(context.Background(), torrentPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := m.Files(snap.ID)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("files = %+v, %v", files, err)
+	}
+	selected := ""
+	for _, file := range files {
+		if file.Name == "a.txt" || file.Name == "bundle/a.txt" {
+			selected = file.Path
+		}
+	}
+	if selected == "" {
+		t.Fatalf("a.txt not found in %+v", files)
+	}
+	if _, err := m.SetFiles(snap.ID, []string{selected}); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	rec := m.records[snap.ID]
+	rec.t.AddClientPeer(seeder)
+	m.mu.Unlock()
+	deadline = time.Now().Add(20 * time.Second)
+	for {
+		got, err := m.Get(snap.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State == StateComplete && got.Size == uint64(len(a)) && got.Done == uint64(len(a)) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("selected download did not complete: %+v", got)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	got, err := os.ReadFile(filepath.Join(base, "downloads", "bundle", "a.txt"))
+	if err != nil || !bytes.Equal(got, a) {
+		t.Fatalf("selected file mismatch: %v", err)
 	}
 }

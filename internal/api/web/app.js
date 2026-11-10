@@ -277,10 +277,11 @@ function downloadActionsHTML(d) {
   const copy = isTorrent ? "" : `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
   const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
   const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${hash}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
+  const seed = isTorrent ? `<button class="btn small icon-only ${d.seeding ? "secondary" : "ghost"}" title="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-tip="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-seed-toggle="${hash}" data-seed="${d.seeding ? "0" : "1"}"><svg class="icon"><use href="#i-upload"/></svg></button>` : "";
   const pause = d.state === "paused"
     ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${hash}"><svg class="icon"><use href="#i-play"/></svg></button>`
     : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${hash}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
-  return `${pause}${retry}${probe}${copy}${remove}`;
+  return `${pause}${retry}${seed}${probe}${copy}${remove}`;
 }
 
 function networkTag(network) {
@@ -346,9 +347,10 @@ function updateDownloadRow(tr, d, speed) {
   const speedEl = tr.querySelector(".dl-speed"); if (speedEl) speedEl.textContent = speed ? formatSpeed(speed) : "—";
   const sources = tr.querySelector(".dl-sources"); if (sources) sources.textContent = d.sources || 0;
   if (status) { status.className = `status dl-status ${info.cls}`; status.innerHTML = `<span class="dot"></span>${info.label}`; }
-  if (actions && tr.dataset.actionState !== d.state) {
+  const actionState = `${d.state}:${d.seeding ? "1" : "0"}`;
+  if (actions && tr.dataset.actionState !== actionState) {
     actions.innerHTML = downloadActionsHTML(d);
-    tr.dataset.actionState = d.state;
+    tr.dataset.actionState = actionState;
   }
   tr.dataset.row = d.hash;
 }
@@ -411,7 +413,7 @@ function renderDownloadsNow() {
       if (!tr) {
         tr = document.createElement("tr");
         tr.dataset.row = d.hash;
-        tr.dataset.actionState = d.state;
+        tr.dataset.actionState = `${d.state}:${d.seeding ? "1" : "0"}`;
         tr.innerHTML = downloadRowHTML(d, speed);
         table.appendChild(tr);
       } else {
@@ -516,6 +518,33 @@ function closeDownload() {
   state.detailHash = null;
 }
 
+function renderSpeedChart(d) {
+  const el = $("detail-speed-chart");
+  if (!el) return;
+  const isTorrent = d.network === "Torrent";
+  if (!isTorrent) {
+    el.innerHTML = `<div class="hint">Historial disponible solo para torrents.</div>`;
+    if ($("detail-speed-chart-label")) $("detail-speed-chart-label").textContent = "—";
+    return;
+  }
+  const points = (d.speed_history || []).filter((p) => p && Number.isFinite(Number(p.download)) || Number.isFinite(Number(p.upload)));
+  if (points.length < 2) {
+    el.innerHTML = `<div class="hint">Recopilando muestras…</div>`;
+    if ($("detail-speed-chart-label")) $("detail-speed-chart-label").textContent = "1 s";
+    return;
+  }
+  const w = 600, h = 100, pad = 5;
+  const down = points.map((p) => Number(p.download) || 0);
+  const up = points.map((p) => Number(p.upload) || 0);
+  const max = Math.max(1, ...down, ...up);
+  const x = (i) => pad + (i * (w - 2 * pad) / Math.max(1, points.length - 1));
+  const y = (v) => h - pad - (v / max) * (h - 2 * pad);
+  const line = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line class="grid-line" x1="${pad}" x2="${w - pad}" y1="${(h * f).toFixed(1)}" y2="${(h * f).toFixed(1)}"/>`).join("");
+  el.innerHTML = `<div class="legend"><span><i class="down"></i>Bajada</span><span><i class="up"></i>Subida</span><span>máx ${formatSpeed(max)}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${grid}<path class="down-line" d="${line(down)}"/><path class="up-line" d="${line(up)}"/></svg>`;
+  if ($("detail-speed-chart-label")) $("detail-speed-chart-label").textContent = `${points.length} muestras · ${Math.max(1, Math.round(points.length))} s`;
+}
+
 function renderDownloadDetail() {
   const hash = state.detailHash;
   if (!hash || !$("download-modal").classList.contains("open")) return;
@@ -552,6 +581,7 @@ function renderDownloadDetail() {
   $("detail-path").textContent = d.path || "—";
   $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString("es-ES") : "—";
   $("detail-actions").innerHTML = downloadActionsHTML(d);
+  renderSpeedChart(d);
 
   const chunksTab = document.querySelector('[data-detail-tab="chunks"]');
   const sourcesTab = document.querySelector('[data-detail-tab="sources"]');
@@ -563,10 +593,10 @@ function renderDownloadDetail() {
     $("detail-chunks-label").textContent = `${files.length} archivos`;
     let done = 0, active = 0, pending = 0;
     $("detail-chunks").innerHTML = files.length
-      ? files.map((f) => {
+      ? files.map((f, i) => {
           const p = f.size ? Math.min(100, Math.round((f.done / f.size) * 100)) : 0;
           if (p >= 100) done++; else if (p > 0) active++; else pending++;
-          return `<div class="detail-source"><span class="mono" title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name || f.path)}</span><span>${formatBytes(f.done)} / ${formatBytes(f.size)}</span><span class="status ${p >= 100 ? "ok" : p > 0 ? "warn" : ""}"><span class="dot"></span>${p}%</span></div>`;
+          return `<label class="detail-source file-select"><input type="checkbox" data-file-select="${i}" ${f.selected ? "checked" : ""} title="Descargar este archivo"><span class="mono" title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name || f.path)}</span><span>${formatBytes(f.done)} / ${formatBytes(f.size)}</span><span class="status ${p >= 100 ? "ok" : p > 0 ? "warn" : ""}"><span class="dot"></span>${p}%</span></label>`;
         }).join("")
       : `<div class="hint">Metadatos aún no disponibles.</div>`;
     $("detail-chunks-done").textContent = done;
@@ -609,7 +639,13 @@ function renderDownloadDetail() {
       const pct = Math.round((p.progress || 0) * 100);
       return `<div class="detail-source"><span class="mono">${escapeHTML(p.addr)}</span><span>${escapeHTML(p.client || "cliente desconocido")}</span><span class="status ${pct >= 100 ? "ok" : pct > 0 ? "warn" : ""}"><span class="dot"></span>${pct}% · ${formatSpeed(p.download_rate)}</span></div>`;
     }).join("");
-    const trackerRows = trackers.map((t) => `<div class="detail-source"><span class="mono">${escapeHTML(t.url)}</span><span>tracker</span><span class="pill">${escapeHTML(t.status || "—")}</span></div>`).join("");
+    const trackerRows = trackers.map((t) => {
+      const cls = t.status === "ok" ? "ok" : t.status === "error" ? "bad" : "warn";
+      const when = t.last_response ? new Date(t.last_response).toLocaleTimeString("es-ES") : "—";
+      const extra = t.error ? ` · ${escapeHTML(t.error)}` : "";
+      const counts = (t.seeders || t.leechers) ? ` · ${t.seeders || 0} seeds / ${t.leechers || 0} leechers` : "";
+      return `<div class="detail-source"><span class="mono" title="${escapeHTML(t.url)}">${escapeHTML(t.url)}</span><span class="status ${cls}"><span class="dot"></span>${escapeHTML(t.status || "unknown")}${extra}${counts}</span><span>${escapeHTML(when)}</span></div>`;
+    }).join("");
     $("detail-source-list").innerHTML = peerRows || trackerRows
       ? `${peerRows}${trackerRows}`
       : `<div class="hint">Sin peers conectados todavía.</div>`;
@@ -658,12 +694,38 @@ function renderDownloadDetail() {
 
 function handleDownloadAction(btn) {
   if (!btn) return;
+  if (btn.dataset.seedToggle) return setTorrentSeed(btn.dataset.seedToggle, btn.dataset.seed === "1");
   if (btn.dataset.remove) return openDelete(btn.dataset.remove);
   if (btn.dataset.pause) return pauseDownload(btn.dataset.pause);
   if (btn.dataset.resume) return resumeDownload(btn.dataset.resume);
   if (btn.dataset.retry) return retryDownload(btn.dataset.retry);
   if (btn.dataset.probe) { openDownload(btn.dataset.probe); setDetailTab("sources"); return probeDownload(btn.dataset.probe); }
   if (btn.dataset.copyDownload) return copyDownloadLink(btn.dataset.copyDownload);
+}
+
+async function setTorrentSeed(hash, enabled) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) return;
+  try {
+    const id = d.id || `torrent:${d.hash}`;
+    await api(`/api/torrents/${encodeURIComponent(id)}/seed`, { method: "POST", body: JSON.stringify({ seed: enabled }) });
+    toast(enabled ? "Seeding activado para este torrent" : "Seeding desactivado para este torrent");
+    refreshDownloads();
+    if (state.detailHash === hash) loadTorrentDetails(hash).catch(() => {});
+  } catch (err) { toast(err.message); }
+}
+
+async function saveTorrentSelection(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  const detail = state.torrentDetails[hash];
+  if (!d || !detail) return;
+  try {
+    const id = d.id || `torrent:${d.hash}`;
+    const selected = (detail.files || []).filter((f) => f.selected).map((f) => f.path);
+    await api(`/api/torrents/${encodeURIComponent(id)}/files`, { method: "PUT", body: JSON.stringify({ selected }) });
+    toast("Selección de archivos actualizada");
+    loadTorrentDetails(hash).catch(() => {});
+  } catch (err) { toast(err.message); }
 }
 
 function attachCopyActions() {
@@ -1526,6 +1588,16 @@ $("download-modal").addEventListener("click", (e) => {
   if (e.target === $("download-modal")) { closeDownload(); return; }
   const btn = e.target.closest("button");
   if (btn) handleDownloadAction(btn);
+});
+$("download-modal").addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-file-select]");
+  if (!cb || !state.detailHash) return;
+  const detail = state.torrentDetails[state.detailHash];
+  if (!detail || !detail.files) return;
+  const f = detail.files[Number(cb.dataset.fileSelect)];
+  if (!f) return;
+  f.selected = cb.checked;
+  saveTorrentSelection(state.detailHash);
 });
 $("activity-all").addEventListener("click", () => setView("events"));
 $("events-q").addEventListener("input", () => { state.eventsPage = 1; refreshEvents().catch(() => {}); });

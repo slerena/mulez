@@ -715,3 +715,19 @@
   .kad-hero-actions { justify-content:flex-start; }
   .bucket-map { grid-template-columns:repeat(16,1fr); }
 }
+
+/* Speed history */
+.speed-chart-wrap { margin-top: 16px; }
+.speed-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.speed-chart-head strong { font-size: 11px; }
+.speed-chart { width: 100%; min-height: 116px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-3); padding: 5px; box-sizing: border-box; }
+.speed-chart svg { display: block; width: 100%; height: 106px; overflow: visible; }
+.speed-chart .grid-line { stroke: var(--border); stroke-width: 1; opacity: .55; }
+.speed-chart .down-line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.speed-chart .up-line { fill: none; stroke: var(--green); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.speed-chart .legend { display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 10px; padding: 0 4px 3px; }
+.speed-chart .legend i { display: inline-block; width: 9px; height: 2px; margin-right: 4px; vertical-align: middle; }
+.speed-chart .legend .down { background: var(--accent); }
+.speed-chart .legend .up { background: var(--green); }
+.file-select { cursor: pointer; }
+.file-select input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); flex: 0 0 auto; }

@@ -82,6 +82,8 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/torrents/{id}/files", a.torrentFiles)
 	protected.HandleFunc("GET /api/torrents/{id}/peers", a.torrentPeers)
 	protected.HandleFunc("GET /api/torrents/{id}/trackers", a.torrentTrackers)
+	protected.HandleFunc("PUT /api/torrents/{id}/files", a.setTorrentFiles)
+	protected.HandleFunc("POST /api/torrents/{id}/seed", a.setTorrentSeed)
 	protected.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/pause", a.pauseDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
@@ -239,12 +241,16 @@ func (a *API) downloadSnapshots() []engine.DownloadSnapshot {
 	}
 	if a.torrents != nil {
 		for _, t := range a.torrents.List() {
+			history := make([]engine.SpeedPoint, 0, len(t.SpeedHistory))
+			for _, p := range t.SpeedHistory {
+				history = append(history, engine.SpeedPoint{At: p.At, Download: p.Download, Upload: p.Upload})
+			}
 			out = append(out, engine.DownloadSnapshot{
 				ID: t.ID, Hash: t.Hash, Network: torrent.Network, Name: t.Name, Size: t.Size,
 				Done: t.Done, State: t.State, Error: t.Error, Parts: t.Parts, PartsDone: t.PartsDone,
 				Sources: t.Sources, Active: t.Peers, Path: t.Path, Dir: t.Dir, AddedAt: t.AddedAt,
 				PartMap: t.PartsMap, Uploaded: t.Uploaded, Speed: t.Speed, UploadSpeed: t.UploadSpeed, Ratio: t.Ratio,
-				Peers: t.Peers, Seeds: t.Seeds, Files: t.Files,
+				Peers: t.Peers, Seeds: t.Seeds, Files: t.Files, Seeding: t.Seeding, SpeedHistory: history,
 			})
 		}
 	}
@@ -364,6 +370,46 @@ func (a *API) getTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, err := tm.Get(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (a *API) setTorrentFiles(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	var req struct {
+		Selected []string `json:"selected"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	snap, err := tm.SetFiles(r.PathValue("id"), req.Selected)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (a *API) setTorrentSeed(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	var req struct {
+		Seed bool `json:"seed"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	snap, err := tm.SetSeed(r.PathValue("id"), req.Seed)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return

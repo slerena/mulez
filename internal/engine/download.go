@@ -34,32 +34,41 @@ const (
 )
 
 // DownloadSnapshot is the public view of a download.
+// SpeedPoint is one sample of download/upload speed for the detail chart.
+type SpeedPoint struct {
+	At       time.Time `json:"at"`
+	Download uint64    `json:"download"`
+	Upload   uint64    `json:"upload"`
+}
+
 type DownloadSnapshot struct {
-	ID          string    `json:"id,omitempty"`
-	Hash        string    `json:"hash"`
-	Network     string    `json:"network"`
-	Name        string    `json:"name"`
-	Size        uint64    `json:"size"`
-	Done        uint64    `json:"done"`
-	State       string    `json:"state"`
-	Error       string    `json:"error,omitempty"`
-	Parts       int       `json:"parts"`
-	PartsDone   int       `json:"parts_done"`
-	Sources     int       `json:"sources"`
-	Active      int       `json:"active"`
-	Path        string    `json:"path,omitempty"`
-	Dir         string    `json:"dir,omitempty"`
-	AddedAt     time.Time `json:"added_at,omitempty"`
-	PartMap     []int     `json:"parts_map,omitempty"`
-	SourceAddrs []string  `json:"source_addrs,omitempty"`
-	SharePaused bool      `json:"share_paused,omitempty"`
-	Uploaded    uint64    `json:"uploaded,omitempty"`
-	Speed       uint64    `json:"speed,omitempty"`
-	UploadSpeed uint64    `json:"upload_speed,omitempty"`
-	Ratio       float64   `json:"ratio,omitempty"`
-	Peers       int       `json:"peers,omitempty"`
-	Seeds       int       `json:"seeds,omitempty"`
-	Files       int       `json:"files,omitempty"`
+	ID           string       `json:"id,omitempty"`
+	Hash         string       `json:"hash"`
+	Network      string       `json:"network"`
+	Name         string       `json:"name"`
+	Size         uint64       `json:"size"`
+	Done         uint64       `json:"done"`
+	State        string       `json:"state"`
+	Error        string       `json:"error,omitempty"`
+	Parts        int          `json:"parts"`
+	PartsDone    int          `json:"parts_done"`
+	Sources      int          `json:"sources"`
+	Active       int          `json:"active"`
+	Path         string       `json:"path,omitempty"`
+	Dir          string       `json:"dir,omitempty"`
+	AddedAt      time.Time    `json:"added_at,omitempty"`
+	PartMap      []int        `json:"parts_map,omitempty"`
+	SourceAddrs  []string     `json:"source_addrs,omitempty"`
+	SharePaused  bool         `json:"share_paused,omitempty"`
+	Uploaded     uint64       `json:"uploaded,omitempty"`
+	Speed        uint64       `json:"speed,omitempty"`
+	UploadSpeed  uint64       `json:"upload_speed,omitempty"`
+	Seeding      bool         `json:"seeding,omitempty"`
+	SpeedHistory []SpeedPoint `json:"speed_history,omitempty"`
+	Ratio        float64      `json:"ratio,omitempty"`
+	Peers        int          `json:"peers,omitempty"`
+	Seeds        int          `json:"seeds,omitempty"`
+	Files        int          `json:"files,omitempty"`
 }
 
 // Download is one file being downloaded.

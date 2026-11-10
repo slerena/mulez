@@ -89,8 +89,10 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - DHT, PEX, uTP y seeding configurables; seeding apagado por defecto,
 - carpeta de descarga propia y puerto distinto de eD2k (`51413` por defecto),
 - pausa, reanudación, borrado opcional de datos y restauración tras reinicio,
-- detalle de archivos, peers y trackers en la web,
-- selector de archivos por torrent: en v1 se descargan todos los archivos.
+- selección individual de archivos (las prioridades y la selección persisten),
+- seeding activable/desactivable por torrent, sin activarlo globalmente,
+- detalle de archivos, peers y trackers con estado real de announce,
+- historial gráfico de velocidad de bajada y subida.
 
 Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se
 conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin
@@ -182,7 +184,9 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/torrents/{id}` | detalle de un torrent |
 | GET | `/api/torrents/{id}/files` | archivos del torrent |
 | GET | `/api/torrents/{id}/peers` | peers conectados |
-| GET | `/api/torrents/{id}/trackers` | trackers declarados |
+| GET | `/api/torrents/{id}/trackers` | trackers declarados y estado real |
+| PUT | `/api/torrents/{id}/files` | `{"selected":["archivo1","archivo2"]}` |
+| POST | `/api/torrents/{id}/seed` | `{"seed":true\|false}` |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
 | GET | `/api/shared` | archivos compartidos y subidas activas |
 | POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |

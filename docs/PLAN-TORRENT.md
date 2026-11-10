@@ -5,10 +5,11 @@
 > de Descargas de MuleZ, con magnet links y archivos `.torrent`.
 >
 > Implementado en `internal/torrent`: anacrolix/torrent, DHT/PEX/uTP,
-> persistencia, pausa/reanudación, seeding opcional, límites, blocklist,
-> snapshots de archivos/peers/trackers y protección de rutas. Pendiente de
-> fases posteriores: selección individual de archivos, estados de tracker en
-> vivo y métricas históricas.
+> persistencia, pausa/reanudación, seeding opcional global y por torrent,
+> selección individual de archivos persistente, límites, blocklist, snapshots
+> de archivos/peers/trackers, anuncios propios de tracker HTTP/UDP con estado
+> real e historial gráfico de velocidad. Pendiente de fases posteriores:
+> métricas históricas persistentes y selección de prioridades por rango.
 
 ## 1. Decisión de base
 
@@ -342,7 +343,7 @@ El modal de detalle debe adaptarse por red. Para torrents:
 
 ## 13. Fuera de alcance inicial
 
-- selección de archivos individual,
+- prioridades por rango de archivos,
 - streaming/seek en la web,
 - WebTorrent en navegador,
 - seeding privado con ratio avanzado,
