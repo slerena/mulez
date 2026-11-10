@@ -731,3 +731,24 @@
 .speed-chart .legend .up { background: var(--green); }
 .file-select { cursor: pointer; }
 .file-select input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); flex: 0 0 auto; }
+
+/* Torrent files list */
+.file-list { display: flex; flex-direction: column; gap: 7px; max-height: 430px; overflow: auto; padding-right: 2px; }
+.file-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 9px 11px; cursor: pointer;
+}
+.file-row:hover { border-color: rgba(96,165,250,.35); background: var(--panel-3); }
+.file-row input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); }
+.file-row-main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.file-row-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.file-row-title strong { overflow-wrap: anywhere; font-weight: 600; line-height: 1.35; }
+.file-row-title .hint { flex: 0 0 auto; }
+.file-parts { display: flex; gap: 1px; height: 9px; overflow: hidden; border-radius: 2px; background: var(--field); }
+.file-part { flex: 1 1 0; min-width: 1px; background: #252b36; }
+.file-part.done { background: var(--green); }
+.file-part.active { background: var(--accent); }
+.file-part-bar { height: 7px; border-radius: 999px; background: var(--field); overflow: hidden; }
+.file-part-bar span { display: block; height: 100%; background: var(--accent); }
+.file-row-meta { display: flex; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 9.5px; }

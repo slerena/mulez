@@ -385,6 +385,11 @@ func TestManagerMultiFileTorrent(t *testing.T) {
 	if err != nil || len(files) != 2 {
 		t.Fatalf("files = %+v, %v", files, err)
 	}
+	for _, file := range files {
+		if file.Parts == 0 || len(file.PartsMap) == 0 {
+			t.Fatalf("file parts missing: %+v", file)
+		}
+	}
 }
 
 func TestManagerFileSelectionPersists(t *testing.T) {

@@ -587,6 +587,8 @@ function renderDownloadDetail() {
   const sourcesTab = document.querySelector('[data-detail-tab="sources"]');
   if (chunksTab) chunksTab.textContent = isTorrent ? "Archivos" : "Chunks";
   if (sourcesTab) sourcesTab.textContent = isTorrent ? "Peers" : "Fuentes";
+  const chunksEl = $("detail-chunks");
+  if (chunksEl) chunksEl.className = isTorrent ? "file-list" : "chunk-grid";
   if (isTorrent) {
     const detail = state.torrentDetails[hash] || { files: [], peers: [], trackers: [] };
     const files = detail.files || [];
@@ -596,7 +598,22 @@ function renderDownloadDetail() {
       ? files.map((f, i) => {
           const p = f.size ? Math.min(100, Math.round((f.done / f.size) * 100)) : 0;
           if (p >= 100) done++; else if (p > 0) active++; else pending++;
-          return `<label class="detail-source file-select"><input type="checkbox" data-file-select="${i}" ${f.selected ? "checked" : ""} title="Descargar este archivo"><span class="mono" title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name || f.path)}</span><span>${formatBytes(f.done)} / ${formatBytes(f.size)}</span><span class="status ${p >= 100 ? "ok" : p > 0 ? "warn" : ""}"><span class="dot"></span>${p}%</span></label>`;
+          const partMap = Array.isArray(f.parts_map) ? f.parts_map : [];
+          let partsHTML = "";
+          if (partMap.length) {
+            partsHTML = `<div class="file-parts" aria-label="${f.parts_done || 0} de ${f.parts || partMap.length} partes completas">${partMap.map((v, pi) => `<span class="file-part ${v === 1 ? "done" : v === 2 ? "active" : ""}" title="Parte ${pi + 1}: ${v === 1 ? "completa" : v === 2 ? "descargando" : "pendiente"}"></span>`).join("")}</div>`;
+          } else if (f.parts) {
+            partsHTML = `<div class="file-part-bar"><span style="width:${p}%"></span></div>`;
+          }
+          return `<label class="file-row">
+            <input type="checkbox" data-file-select="${i}" ${f.selected ? "checked" : ""} title="Descargar este archivo">
+            <span class="file-row-main">
+              <span class="file-row-title"><strong class="mono" title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name || f.path)}</strong><span class="hint">${formatBytes(f.size)}</span></span>
+              ${partsHTML}
+              <span class="file-row-meta"><span>${f.parts_done || 0} / ${f.parts || partMap.length || 0} partes</span><span>${formatBytes(f.done)} descargados</span></span>
+            </span>
+            <span class="status ${p >= 100 ? "ok" : p > 0 ? "warn" : ""}"><span class="dot"></span>${p}%</span>
+          </label>`;
         }).join("")
       : `<div class="hint">Metadatos aún no disponibles.</div>`;
     $("detail-chunks-done").textContent = done;

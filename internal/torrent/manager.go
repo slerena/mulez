@@ -31,6 +31,7 @@ const (
 	maxTorrentFileSize = 10 << 20
 	maxTorrentFiles    = 10000
 	maxPieceMap        = 4000
+	maxFilePieceMap    = 1500
 	maxSpeedHistory    = 180
 )
 
@@ -583,10 +584,30 @@ func (m *Manager) Files(id string) ([]FileSnapshot, error) {
 	for _, f := range files {
 		path := f.DisplayPath()
 		selected := rec.selected == nil || rec.selected[path]
+		states := f.State()
+		doneParts := 0
+		var partMap []int
+		if len(states) <= maxFilePieceMap {
+			partMap = make([]int, len(states))
+		}
+		for i, st := range states {
+			if st.Ok && st.Complete {
+				doneParts++
+			}
+			if partMap != nil {
+				switch {
+				case st.Ok && st.Complete:
+					partMap[i] = 1
+				case st.Partial || st.Hashing || st.QueuedForHash:
+					partMap[i] = 2
+				}
+			}
+		}
 		out = append(out, FileSnapshot{
 			Name: path, Path: path, Size: uint64(max64(f.Length(), 0)),
 			Done: uint64(max64(f.BytesCompleted(), 0)), Selected: selected,
-			Priority: fmt.Sprint(f.Priority()),
+			Priority: fmt.Sprint(f.Priority()), Parts: len(states), PartsDone: doneParts,
+			PartsMap: partMap,
 		})
 	}
 	return out, nil

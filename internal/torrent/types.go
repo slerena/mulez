@@ -55,12 +55,15 @@ type SpeedPoint struct {
 
 // FileSnapshot describes one file inside a torrent.
 type FileSnapshot struct {
-	Name     string `json:"name"`
-	Path     string `json:"path"`
-	Size     uint64 `json:"size"`
-	Done     uint64 `json:"done"`
-	Selected bool   `json:"selected"`
-	Priority string `json:"priority"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	Size      uint64 `json:"size"`
+	Done      uint64 `json:"done"`
+	Selected  bool   `json:"selected"`
+	Priority  string `json:"priority"`
+	Parts     int    `json:"parts"`
+	PartsDone int    `json:"parts_done"`
+	PartsMap  []int  `json:"parts_map,omitempty"`
 }
 
 // PeerSnapshot describes one connected BitTorrent peer.
