@@ -115,6 +115,7 @@ type kadNode struct {
 	mu              sync.RWMutex
 	contacts        map[string]kadContact
 	udpKeys         map[string]uint32
+	lookupHits      map[hash.Hash]map[string]time.Time
 	bootstrapped    bool
 	lastErr         string
 	searches        map[hash.Hash]kadSearch
@@ -153,18 +154,19 @@ func (e *Engine) startKad() {
 		secret = 1
 	}
 	k := &kadNode{
-		e:         e,
-		id:        id,
-		udpSecret: secret,
-		tcpPort:   e.cfg.ListenPort,
-		udpPort:   e.cfg.UDPPort,
-		nodesPath: e.cfg.KadNodesPath,
-		stop:      make(chan struct{}),
-		contacts:  make(map[string]kadContact),
-		udpKeys:   make(map[string]uint32),
-		searches:  make(map[hash.Hash]kadSearch),
-		published: make(map[hash.Hash]time.Time),
-		seed:      seed,
+		e:          e,
+		id:         id,
+		udpSecret:  secret,
+		tcpPort:    e.cfg.ListenPort,
+		udpPort:    e.cfg.UDPPort,
+		nodesPath:  e.cfg.KadNodesPath,
+		stop:       make(chan struct{}),
+		contacts:   make(map[string]kadContact),
+		udpKeys:    make(map[string]uint32),
+		lookupHits: make(map[hash.Hash]map[string]time.Time),
+		searches:   make(map[hash.Hash]kadSearch),
+		published:  make(map[hash.Hash]time.Time),
+		seed:       seed,
 	}
 	e.mu.Lock()
 	e.kad = k
@@ -843,6 +845,23 @@ func (k *kadNode) handleRes(payload []byte, ip net.IP, port int) {
 	if len(payload) < 17 {
 		return
 	}
+	var target hash.Hash
+	copy(target[:], payload[:16])
+	key := net.JoinHostPort(ip.String(), strconv.Itoa(port))
+	k.mu.Lock()
+	if k.lookupHits == nil {
+		k.lookupHits = make(map[hash.Hash]map[string]time.Time)
+	}
+	hits := k.lookupHits[target]
+	if hits == nil {
+		if len(k.lookupHits) > 128 {
+			k.lookupHits = make(map[hash.Hash]map[string]time.Time)
+		}
+		hits = make(map[string]time.Time)
+		k.lookupHits[target] = hits
+	}
+	hits[key] = time.Now()
+	k.mu.Unlock()
 	count := int(payload[16])
 	k.e.log.Debug("Kad find-node response", "from", net.JoinHostPort(ip.String(), strconv.Itoa(port)), "contacts", count)
 	off := 17
@@ -1016,7 +1035,7 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 				payload.WriteByte(0x0B)
 				payload.Write(target[:])
 				payload.Write(c.ID[:])
-				k.send(c, kadReq, payload.Bytes())
+				k.sendLookup(c, payload.Bytes())
 				sent++
 				if sent >= 8 {
 					break
@@ -1381,6 +1400,29 @@ func kadFileType(name string) string {
 	}
 }
 
+func (k *kadNode) lookupResponders(target hash.Hash) []kadContact {
+	k.mu.RLock()
+	hits := k.lookupHits[target]
+	out := make([]kadContact, 0, len(hits))
+	for key := range hits {
+		if c, ok := k.contacts[key]; ok {
+			out = append(out, c)
+		}
+	}
+	k.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return kadDistanceLess(out[i].ID, out[j].ID, target) })
+	return out
+}
+
+func (k *kadNode) sendLookup(c kadContact, payload []byte) {
+	if c.Version >= 6 {
+		if err := k.sendKadObfuscated(c, kadReq, payload); err == nil {
+			return
+		}
+	}
+	k.send(c, kadReq, payload)
+}
+
 func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 	go func() {
 		// Publish only to nodes close enough to the target. A plain
@@ -1400,7 +1442,7 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 				req.WriteByte(11) // request 11 closest contacts
 				req.Write(target[:])
 				req.Write(c.ID[:])
-				k.send(c, kadReq, req.Bytes())
+				k.sendLookup(c, req.Bytes())
 				sent++
 				if sent >= 8 {
 					break
@@ -1411,7 +1453,7 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 			}
 			time.Sleep(400 * time.Millisecond)
 		}
-		candidates := k.closest(target, 64)
+		candidates := k.lookupResponders(target)
 		closest := make([]kadContact, 0, 64)
 		for _, c := range candidates {
 			d := binary.BigEndian.Uint32(c.ID[:4]) ^ binary.BigEndian.Uint32(target[:4])
