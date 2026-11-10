@@ -41,6 +41,8 @@ const (
 	kadPing         = 0x60
 	kadPong         = 0x61
 	kadVersion      = 8
+	kadBucketSize   = 20
+	kadContactTTL   = 2 * time.Hour
 
 	kadTagSourceIP   = 0xFE
 	kadTagSourcePort = 0xFD
@@ -68,6 +70,10 @@ type KadStatus struct {
 	Requests        uint64    `json:"requests"`
 	Responses       uint64    `json:"responses"`
 	Results         uint64    `json:"results"`
+	PublishAcks     uint64    `json:"publish_acks"`
+	UDPVerified     bool      `json:"udp_verified"`
+	TCPFirewalled   bool      `json:"tcp_firewalled"`
+	UDPFirewalled   bool      `json:"udp_firewalled"`
 	LastSearchQuery string    `json:"last_search_query,omitempty"`
 	LastSearchAt    time.Time `json:"last_search_at,omitempty"`
 }
@@ -114,6 +120,8 @@ type kadNode struct {
 	requests        uint64
 	responses       uint64
 	results         uint64
+	publishAcks     uint64
+	udpVerified     bool
 	lastSearchQuery string
 	lastSearchAt    time.Time
 }
@@ -200,6 +208,8 @@ func (k *kadNode) status() KadStatus {
 		Requests:        k.requests,
 		Responses:       k.responses,
 		Results:         k.results,
+		PublishAcks:     k.publishAcks,
+		UDPVerified:     k.udpVerified,
 		LastSearchQuery: k.lastSearchQuery,
 		LastSearchAt:    k.lastSearchAt,
 	}
@@ -247,6 +257,7 @@ func (k *kadNode) run() {
 			if empty {
 				k.bootstrap()
 			}
+			k.refresh()
 			go k.publishExisting()
 		}
 	}
@@ -367,8 +378,33 @@ func (k *kadNode) addContact(c kadContact) {
 		c.Verified = c.Verified || old.Verified
 	}
 	k.contacts[key] = c
+	// Enforce a bounded k-bucket. If the bucket is full, replace the
+	// oldest unverified contact; never evict a verified one for an
+	// unverified newcomer.
+	bucket := kadBin(c.ID, k.id)
+	var oldestKey string
+	var oldest kadContact
+	count := 0
+	for key, old := range k.contacts {
+		if kadBin(old.ID, k.id) != bucket || key == keyOf(c) {
+			continue
+		}
+		count++
+		if oldestKey == "" || old.LastSeen.Before(oldest.LastSeen) {
+			oldestKey, oldest = key, old
+		}
+	}
+	if count >= kadBucketSize {
+		if !c.Verified && oldest.Verified {
+			k.mu.Unlock()
+			return
+		}
+		if oldestKey != "" {
+			delete(k.contacts, oldestKey)
+		}
+	}
 	if len(k.contacts) > 1024 {
-		// Keep the map bounded; drop the oldest entries.
+		// Absolute safety cap; bucket limits should normally hit first.
 		type pair struct {
 			key string
 			at  time.Time
@@ -383,6 +419,10 @@ func (k *kadNode) addContact(c kadContact) {
 		}
 	}
 	k.mu.Unlock()
+}
+
+func keyOf(c kadContact) string {
+	return net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
 }
 
 func (k *kadNode) closest(target hash.Hash, n int) []kadContact {
@@ -412,16 +452,57 @@ func kadDistanceLess(a, b, target hash.Hash) bool {
 	return false
 }
 
-func kadBucket(id, self hash.Hash) int {
+// kadBin is the real Kademlia routing bin: the number of leading zero bits
+// in the XOR distance. There are 160 possible bins.
+func kadBin(id, self hash.Hash) int {
 	for i := 0; i < 16; i++ {
 		d := id[i] ^ self[i]
 		for bit := 0; bit < 8; bit++ {
 			if d&(1<<uint(7-bit)) != 0 {
-				return (i*8 + bit) / 4
+				return i*8 + bit
 			}
 		}
 	}
-	return 31
+	return 159
+}
+
+// kadBucket is the 32-bucket aggregate exposed by the web UI.
+func kadBucket(id, self hash.Hash) int {
+	return kadBin(id, self) / 5
+}
+
+func (k *kadNode) markSeen(ip net.IP, port int) {
+	key := net.JoinHostPort(ip.String(), strconv.Itoa(port))
+	k.mu.Lock()
+	if c, ok := k.contacts[key]; ok {
+		c.LastSeen = time.Now()
+		c.Verified = true
+		k.contacts[key] = c
+	}
+	k.mu.Unlock()
+}
+
+func (k *kadNode) refresh() {
+	now := time.Now()
+	var ping []kadContact
+	k.mu.Lock()
+	for key, c := range k.contacts {
+		ttl := kadContactTTL
+		if c.Verified {
+			ttl = 6 * time.Hour
+		}
+		if now.Sub(c.LastSeen) > ttl {
+			delete(k.contacts, key)
+			continue
+		}
+		if now.Sub(c.LastSeen) > 2*time.Minute && len(ping) < 8 {
+			ping = append(ping, c)
+		}
+	}
+	k.mu.Unlock()
+	for _, c := range ping {
+		k.send(c, kadPing, nil)
+	}
 }
 
 func (k *kadNode) bootstrap() {
@@ -520,6 +601,9 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 	if ip == nil {
 		return
 	}
+	k.mu.Lock()
+	k.udpVerified = true
+	k.mu.Unlock()
 	k.e.log.Debug("Kad packet", "opcode", fmt.Sprintf("0x%02X", p.Opcode), "from", addr.String(), "bytes", len(p.Payload))
 	switch p.Opcode {
 	case kadBootstrapReq:
@@ -547,10 +631,16 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 		// We are a consumer, not a Kad indexer. Still answer with an empty result.
 		k.sendSearchRes(ip, addr.Port, p.Payload)
 	case kadPublishRes:
+		k.mu.Lock()
+		k.publishAcks++
+		k.mu.Unlock()
 		k.e.log.Debug("Kad publish response", "from", addr.String())
 	case kadPing:
 		c := kadContact{IP: ip, UDPPort: uint16(addr.Port)}
+		k.markSeen(addr.IP, addr.Port)
 		k.send(c, kadPong, nil)
+	case kadPong:
+		k.markSeen(addr.IP, addr.Port)
 	}
 }
 
@@ -1196,6 +1286,11 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 			time.Sleep(250 * time.Millisecond)
 		}
 		for _, c := range k.closest(target, 12) {
+			if c.Version >= 6 {
+				if err := k.sendKadObfuscated(c, opcode, payload); err == nil {
+					continue
+				}
+			}
 			k.send(c, opcode, payload)
 		}
 		k.e.log.Info("Kad publish sent", "target", target.String(), "opcode", opcode)

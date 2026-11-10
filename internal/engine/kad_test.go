@@ -99,3 +99,22 @@ func TestKadWireHash(t *testing.T) {
 		t.Fatal("hash conversion is not reversible")
 	}
 }
+
+func TestKadBucketCap(t *testing.T) {
+	k := &kadNode{id: hash.Hash{}, contacts: make(map[string]kadContact)}
+	for i := 0; i < 25; i++ {
+		var id hash.Hash
+		id[0] = 0x80 // first differing bit => bucket 0
+		id[15] = byte(i + 1)
+		k.addContact(kadContact{
+			ID: id, IP: net.IPv4(10, 0, byte(i/255), byte(i%255+1)),
+			UDPPort: uint16(4000 + i), TCPPort: uint16(4000 + i), Version: 8,
+		})
+	}
+	if len(k.contacts) > kadBucketSize {
+		t.Fatalf("bucket grew to %d, cap is %d", len(k.contacts), kadBucketSize)
+	}
+	if len(k.contacts) != kadBucketSize {
+		t.Fatalf("contacts = %d, want %d", len(k.contacts), kadBucketSize)
+	}
+}

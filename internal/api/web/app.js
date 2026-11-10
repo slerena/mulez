@@ -833,6 +833,13 @@ function renderKad() {
   $("kad-health-bootstrap").innerHTML = `<span class="dot"></span>${ok ? "OK" : (kad.running ? "Pendiente" : "No iniciado")}`;
   $("kad-health-verified").textContent = `${formatInt(kad.verified || 0)} verificados`;
   $("kad-health-pending").textContent = `${formatInt(kad.pending || 0)} pendientes`;
+  const tcpFW = !!kad.tcp_firewalled;
+  $("kad-health-tcp").className = `status ${tcpFW ? "warn" : "ok"}`;
+  $("kad-health-tcp").innerHTML = `<span class="dot"></span>${tcpFW ? "LowID" : "Abierto"}`;
+  const udpFW = !!kad.udp_firewalled;
+  $("kad-health-udp").className = `status ${udpFW ? "warn" : "ok"}`;
+  $("kad-health-udp").innerHTML = `<span class="dot"></span>${udpFW ? "Bloqueado" : "Abierto"}`;
+  $("kad-health-pubs").textContent = formatInt(kad.publish_acks || 0);
   $("kad-health-id").textContent = kad.node_id ? shortHash(kad.node_id) : "—";
   $("kad-health-error").textContent = kad.last_error || "—";
   $("kad-health-bar").style.width = `${Math.min(100, ((kad.contacts || 0) / 400) * 100)}%`;
@@ -874,6 +881,17 @@ async function kadAction(path, label) {
     toast(label);
     await refreshStatus();
     await refreshKadNodes();
+  } catch (err) { toast(err.message); }
+}
+
+async function testKadSources() {
+  const hash = ($("kad-source-hash") && $("kad-source-hash").value || "").trim();
+  const size = Number(($("kad-source-size") && $("kad-source-size").value) || 0);
+  if (!hash || !size) { toast("Indica hash y tamaño."); return; }
+  try {
+    await api("/api/kad/sources", { method: "POST", body: JSON.stringify({ hash, size }) });
+    toast("Búsqueda de fuentes Kad enviada");
+    setTimeout(() => refreshStatus(), 800);
   } catch (err) { toast(err.message); }
 }
 
@@ -1394,6 +1412,7 @@ $("kad-bootstrap").addEventListener("click", () => kadAction("/api/kad/bootstrap
 $("kad-reload").addEventListener("click", () => kadAction("/api/kad/reload", "Recargando nodes.dat…"));
 $("kad-reload-2").addEventListener("click", () => kadAction("/api/kad/reload", "Recargando nodes.dat…"));
 $("kad-test-search").addEventListener("click", testKadSearch);
+if ($("kad-source-search")) $("kad-source-search").addEventListener("click", testKadSources);
 $("kad-node-filter").addEventListener("input", renderKadNodes);
 $("sharing-toggle").addEventListener("click", toggleSharing);
 $("shared-body").addEventListener("click", (e) => {

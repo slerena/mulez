@@ -83,6 +83,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/kad/nodes", a.kadNodes)
 	protected.HandleFunc("POST /api/kad/bootstrap", a.kadBootstrap)
 	protected.HandleFunc("POST /api/kad/reload", a.kadReload)
+	protected.HandleFunc("POST /api/kad/sources", a.kadSources)
 	protected.HandleFunc("POST /api/sharing", a.setSharing)
 	protected.HandleFunc("POST /api/shared/{hash}/pause", a.pauseSharedFile)
 	protected.HandleFunc("POST /api/shared/{hash}/resume", a.resumeSharedFile)
@@ -365,6 +366,26 @@ func (a *API) kadNodes(w http.ResponseWriter, r *http.Request) {
 func (a *API) kadBootstrap(w http.ResponseWriter, r *http.Request) {
 	a.e.BootstrapKad()
 	writeJSON(w, http.StatusAccepted, a.e.KadStatus())
+}
+
+type kadSourcesRequest struct {
+	Hash string `json:"hash"`
+	Size uint64 `json:"size"`
+}
+
+func (a *API) kadSources(w http.ResponseWriter, r *http.Request) {
+	var req kadSourcesRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	h, err := hash.Parse(req.Hash)
+	if err != nil || req.Size == 0 {
+		writeError(w, http.StatusBadRequest, "hash and size are required")
+		return
+	}
+	a.e.SearchSources(h, req.Size)
+	writeJSON(w, http.StatusAccepted, map[string]bool{"searching": true})
 }
 
 func (a *API) kadReload(w http.ResponseWriter, r *http.Request) {

@@ -445,6 +445,8 @@ func (e *Engine) Status() Status {
 	e.mu.RUnlock()
 	st.CountryCode = e.countryCode(st.ServerAddr)
 	st.Kad = e.KadStatus()
+	st.Kad.TCPFirewalled = st.LowID
+	st.Kad.UDPFirewalled = st.Kad.Enabled && !st.Kad.UDPVerified
 	st.AppVersion = version.Version
 	return st
 }
