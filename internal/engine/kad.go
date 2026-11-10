@@ -999,13 +999,15 @@ func kadTagByte(t wire.Tag) byte {
 
 func ipFromKadTag(t wire.Tag) net.IP {
 	v := uint32(t.Uint)
-	ip := ed2k.IPFromHighID(v)
+	// Kad tags carry the IPv4 value in network byte order. On the wire
+	// the integer is little-endian, so decode those four bytes directly.
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], v)
+	ip := net.IP(b[:])
 	if !ip.IsUnspecified() && !ip.IsMulticast() {
 		return ip
 	}
-	var b [4]byte
-	binary.LittleEndian.PutUint32(b[:], v)
-	return net.IP(b[:])
+	return ed2k.IPFromHighID(v)
 }
 
 func contactBytes(c kadContact) []byte {
@@ -1185,8 +1187,8 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		wire.NewTagUint8(0xFF, 1), // high-ID ed2k source
 		wire.NewTagUint16(0xFD, cfg.ListenPort),
 		wire.NewTagUint16(0xFC, cfg.UDPPort),
-		wire.NewTagUint32(0xFE, ed2k.HighIDFromIP(sourceIP)),
 		wire.NewTagUint64(0x02, size),
+		wire.NewTagUint8(0xF3, 0), // encryption options: no TCP obfuscation
 	}
 	var sourceBody bytes.Buffer
 	wireFileHash := kadWireHash(h)

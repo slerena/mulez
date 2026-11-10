@@ -118,3 +118,14 @@ func TestKadBucketCap(t *testing.T) {
 		t.Fatalf("contacts = %d, want %d", len(k.contacts), kadBucketSize)
 	}
 }
+
+func TestKadSourceIPEndian(t *testing.T) {
+	// TAG_SOURCEIP for 192.0.2.10: network-order value as carried in a
+	// little-endian Kad tag.
+	tag := wire.NewTagUint32(0, 0x0A01A8C0)
+	got := ipFromKadTag(tag)
+	want := net.ParseIP("192.0.2.10")
+	if !got.Equal(want) {
+		t.Fatalf("ip = %s, want %s", got, want)
+	}
+}
