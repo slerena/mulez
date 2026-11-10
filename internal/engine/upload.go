@@ -108,6 +108,7 @@ func (e *Engine) SetSharing(enabled bool) {
 	e.mu.Unlock()
 	e.RecordEvent("share", map[bool]string{true: "ok", false: "warn"}[enabled], map[bool]string{true: "Compartición reanudada", false: "Compartición pausada"}[enabled], "")
 	if enabled {
+		go e.offerFiles()
 		return
 	}
 	e.uploadMu.Lock()
@@ -142,6 +143,9 @@ func (e *Engine) SetFileSharing(h hash.Hash, enabled bool) error {
 		for _, c := range conns {
 			_ = c.Close()
 		}
+	}
+	if enabled {
+		go e.offerFiles()
 	}
 	return nil
 }

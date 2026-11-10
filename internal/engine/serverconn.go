@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mulez/internal/ed2k"
+	"mulez/internal/hash"
 	"mulez/internal/wire"
 )
 
@@ -204,7 +205,12 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 func (s *ServerConn) keepaliveLoop() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	lastOffer := time.Now()
 	for range ticker.C {
+		if time.Since(lastOffer) >= 10*time.Minute {
+			lastOffer = time.Now()
+			go s.e.offerFiles()
+		}
 		if s.closed.Load() {
 			return
 		}
@@ -344,4 +350,71 @@ func tagUint(tags []wire.Tag, id byte) uint64 {
 		}
 	}
 	return 0
+}
+
+// OfferFiles publishes the current shared-file list to the connected server.
+func (s *ServerConn) OfferFiles() error {
+	files := s.e.Sharing().Files
+	if len(files) == 0 {
+		return nil
+	}
+	s.e.mu.RLock()
+	status := s.e.status
+	s.e.mu.RUnlock()
+	limit := len(files)
+	if limit > 200 {
+		limit = 200
+	}
+	body := make([]byte, 4)
+	count := 0
+	for _, f := range files[:limit] {
+		if f.Paused {
+			continue
+		}
+		h, err := hash.Parse(f.Hash)
+		if err != nil {
+			continue
+		}
+		body = append(body, h[:]...)
+		var tmp [4]byte
+		binary.LittleEndian.PutUint32(tmp[:], status.ClientID)
+		body = append(body, tmp[:]...)
+		binary.LittleEndian.PutUint16(tmp[:2], s.e.cfg.ListenPort)
+		body = append(body, tmp[:2]...)
+		tags := []wire.Tag{
+			wire.NewTagString(0x01, f.Name),
+			wire.NewTagUint32(0x02, uint32(f.Size)),
+			wire.NewTagString(0x03, kadFileType(f.Name)),
+		}
+		if f.Size > 0xFFFFFFFF {
+			tags = append(tags, wire.NewTagUint32(0x3A, uint32(f.Size>>32)))
+		}
+		binary.LittleEndian.PutUint32(tmp[:], uint32(len(tags)))
+		body = append(body, tmp[:]...)
+		for _, t := range tags {
+			raw, err := t.Marshal(false)
+			if err != nil {
+				return err
+			}
+			body = append(body, raw...)
+		}
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	binary.LittleEndian.PutUint32(body[:4], uint32(count))
+	return s.Send(ed2k.OpOfferFiles, body)
+}
+
+func (e *Engine) offerFiles() {
+	e.mu.RLock()
+	c := e.server
+	e.mu.RUnlock()
+	if c == nil {
+		return
+	}
+	if err := c.OfferFiles(); err != nil {
+		e.log.Debug("offer files failed", "err", err)
+	}
 }

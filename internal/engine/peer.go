@@ -228,7 +228,7 @@ func (e *Engine) sendEmuleInfo(c net.Conn) error {
 		wire.NewTagUint32(0x20, 0),                     // compression: not implemented
 		wire.NewTagUint32(0x21, uint32(e.cfg.UDPPort)), // UDP port
 		wire.NewTagUint32(0x22, 0),                     // UDP reask version: not advertised yet
-		wire.NewTagUint32(0x23, 0),                     // source exchange: not implemented yet
+		wire.NewTagUint32(0x23, 3),                     // source exchange v3
 		wire.NewTagUint32(0x24, 0),                     // comments
 		wire.NewTagUint32(0x25, 0),                     // extended requests: keep the file request bare
 		wire.NewTagUint32(0x26, uint32(ed2k.SoftwareAMule)),
@@ -373,6 +373,31 @@ func (e *Engine) serveLoop(c net.Conn) {
 			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpAcceptUploadReq, nil); err != nil {
 				return
 			}
+		case ed2k.OpRequestSources:
+			h, err := hashPrefix(p.Payload)
+			if err != nil {
+				return
+			}
+			if answer, ok := e.buildSourceExchangeAnswer(h, false); ok {
+				if err := sendPeer(c, wire.ProtocolEMule, ed2k.OpAnswerSources, answer); err != nil {
+					return
+				}
+			}
+		case ed2k.OpRequestSources2:
+			if len(p.Payload) < 19 {
+				return
+			}
+			var h hash.Hash
+			copy(h[:], p.Payload[3:19])
+			if answer, ok := e.buildSourceExchangeAnswer(h, true); ok {
+				if err := sendPeer(c, wire.ProtocolEMule, ed2k.OpAnswerSources2, answer); err != nil {
+					return
+				}
+			}
+		case ed2k.OpAnswerSources:
+			e.handleSourceExchangeAnswer(p.Payload, false)
+		case ed2k.OpAnswerSources2:
+			e.handleSourceExchangeAnswer(p.Payload, true)
 		case ed2k.OpRequestParts:
 			req, err := ed2k.ParseRequestParts(p.Payload)
 			if err != nil {

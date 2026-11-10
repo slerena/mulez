@@ -862,6 +862,7 @@ func (e *Engine) finalizeDownload(d *Download) {
 	e.log.Info("download complete", "hash", h.String(), "path", final)
 	e.RecordEvent("download", "ok", "Descarga completada", fmt.Sprintf("%s\n%s", d.Name, final))
 	e.PublishKad(h)
+	go e.offerFiles()
 }
 
 func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error {
@@ -919,7 +920,7 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpRequestFilename, hashBytes(d.Hash)); err != nil {
 		return err
 	}
-	p, err := readUntil(conn, ed2k.OpReqFilenameAnswer)
+	p, err := e.readUntilPeer(conn, ed2k.OpReqFilenameAnswer)
 	if err != nil {
 		return fmt.Errorf("file answer: %w", err)
 	}
@@ -931,7 +932,7 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpSetReqFileID, hashBytes(d.Hash)); err != nil {
 		return err
 	}
-	p, err = readUntil(conn, ed2k.OpFileStatus)
+	p, err = e.readUntilPeer(conn, ed2k.OpFileStatus)
 	if err != nil {
 		return fmt.Errorf("file status: %w", err)
 	}
@@ -950,7 +951,7 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 		if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHashSetRequest, hashBytes(d.Hash)); err != nil {
 			return err
 		}
-		p, err = readUntil(conn, ed2k.OpHashSetAnswer)
+		p, err = e.readUntilPeer(conn, ed2k.OpHashSetAnswer)
 		if err != nil {
 			return fmt.Errorf("hashset: %w", err)
 		}
@@ -962,6 +963,9 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 		d.PartHashes = hs.Hashes
 		d.mu.Unlock()
 	}
+
+	// Ask the peer for additional sources while we wait for an upload slot.
+	_ = sendPeer(conn, wire.ProtocolEMule, ed2k.OpRequestSources, hashBytes(d.Hash))
 
 	// Request an upload slot.
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpStartUploadReq, hashBytes(d.Hash)); err != nil {
@@ -1016,7 +1020,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		remaining := count
 		emptyChunks := 0
 		for remaining > 0 {
-			p, err := readUntil(conn, ed2k.OpSendingPart)
+			p, err := e.readUntilPeer(conn, ed2k.OpSendingPart)
 			if err != nil {
 				return fmt.Errorf("part %d: %w", partIndex, err)
 			}
@@ -1122,8 +1126,35 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 			}
 		case ed2k.OpCancelTransfer:
 			return errors.New("peer cancelled the transfer")
+		case ed2k.OpAnswerSources:
+			e.handleSourceExchangeAnswer(p.Payload, false)
+		case ed2k.OpAnswerSources2:
+			e.handleSourceExchangeAnswer(p.Payload, true)
 		default:
 			// Ignore eMule info and other control packets.
+		}
+	}
+}
+
+func (e *Engine) readUntilPeer(conn net.Conn, opcode byte) (*wire.Packet, error) {
+	for {
+		p, err := readPacket(conn)
+		if err != nil {
+			return nil, err
+		}
+		if p.Opcode == opcode {
+			return p, nil
+		}
+		switch p.Opcode {
+		case ed2k.OpAnswerSources:
+			e.handleSourceExchangeAnswer(p.Payload, false)
+		case ed2k.OpAnswerSources2:
+			e.handleSourceExchangeAnswer(p.Payload, true)
+		case ed2k.OpEmuleInfo, ed2k.OpQueueRanking, ed2k.OpQueueRank:
+			// Control traffic that can legitimately precede the answer.
+		default:
+			// Ignore unsolicited control packets rather than failing a
+			// download because a peer sent an optional extension.
 		}
 	}
 }

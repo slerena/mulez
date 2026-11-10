@@ -31,6 +31,10 @@ const (
 	OpRequestParts      byte = 0x47
 	OpSendingPart       byte = 0x46
 	OpRequestParts64    byte = 0xA3
+	OpRequestSources    byte = 0x81
+	OpAnswerSources     byte = 0x82
+	OpRequestSources2   byte = 0x83
+	OpAnswerSources2    byte = 0x84
 	OpSendingPart64     byte = 0xA2
 	OpCompressedPart    byte = 0x40
 	OpCompressedPart64  byte = 0xA1

@@ -753,6 +753,7 @@ func (e *Engine) onIDChange(id uint32) {
 	e.emit(Event{Type: "status", Status: ptr(e.Status())})
 	e.persist()
 	e.resumeDownloads()
+	go e.offerFiles()
 }
 
 func (e *Engine) onServerIdent(name, description, version string) {
