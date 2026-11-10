@@ -15,13 +15,14 @@ const CurrentVersion = 1
 
 // State is everything MuleZ keeps across restarts.
 type State struct {
-	Version     int               `json:"version"`
-	UserHash    string            `json:"user_hash"`
-	Updated     time.Time         `json:"updated"`
-	Downloads   []DownloadState   `json:"downloads"`
-	Servers     []ServerState     `json:"servers"`
-	KadID       string            `json:"kad_id,omitempty"`
-	KadContacts []KadContactState `json:"kad_contacts,omitempty"`
+	Version      int               `json:"version"`
+	UserHash     string            `json:"user_hash"`
+	Updated      time.Time         `json:"updated"`
+	Downloads    []DownloadState   `json:"downloads"`
+	Servers      []ServerState     `json:"servers"`
+	KadID        string            `json:"kad_id,omitempty"`
+	KadUDPSecret uint32            `json:"kad_udp_secret,omitempty"`
+	KadContacts  []KadContactState `json:"kad_contacts,omitempty"`
 }
 
 // KadContactState is a persisted Kad routing contact.

@@ -137,7 +137,7 @@ func TestDecryptKadObfuscated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, senderKey, ok := decryptKadObfuscated(raw, id, 0)
+	p, senderKey, _, ok := decryptKadObfuscated(raw, id, 0)
 	if !ok {
 		t.Fatal("could not decrypt")
 	}

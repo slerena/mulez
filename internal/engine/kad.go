@@ -148,11 +148,19 @@ func (e *Engine) startKad() {
 		e.kadID = id
 		e.mu.Unlock()
 	}
-	var secretBuf [4]byte
-	_, _ = rand.Read(secretBuf[:])
-	secret := binary.LittleEndian.Uint32(secretBuf[:])
+	e.mu.RLock()
+	secret := e.kadUDPSecret
+	e.mu.RUnlock()
 	if secret == 0 {
-		secret = 1
+		var secretBuf [4]byte
+		_, _ = rand.Read(secretBuf[:])
+		secret = binary.LittleEndian.Uint32(secretBuf[:])
+		if secret == 0 {
+			secret = 1
+		}
+		e.mu.Lock()
+		e.kadUDPSecret = secret
+		e.mu.Unlock()
 	}
 	k := &kadNode{
 		e:          e,
@@ -669,9 +677,9 @@ func (k *kadNode) rememberUDPKey(ip net.IP, port uint16, key uint32) {
 
 // decryptKadObfuscated opens a node-ID-keyed Kad datagram and returns the
 // inner packet plus the peer's sender verify key.
-func decryptKadObfuscated(raw []byte, id hash.Hash, receiverKey uint32) (*wire.Packet, uint32, bool) {
+func decryptKadObfuscated(raw []byte, id hash.Hash, receiverKey uint32) (*wire.Packet, uint32, bool, bool) {
 	if len(raw) < 18 || raw[0]&0x01 != 0 {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	var keyParts [][]byte
 	if raw[0]&0x02 == 0 {
@@ -700,17 +708,23 @@ func decryptKadObfuscated(raw []byte, id hash.Hash, receiverKey uint32) (*wire.P
 		if len(stream) < 13+pad+2 {
 			continue
 		}
+		receiverGot := binary.LittleEndian.Uint32(stream[5+pad : 9+pad])
 		senderKey := binary.LittleEndian.Uint32(stream[9+pad : 13+pad])
 		body := stream[13+pad:]
 		if body[0] != wire.ProtocolKad || len(body) < 2 {
 			continue
 		}
-		return &wire.Packet{Protocol: wire.ProtocolKad, Opcode: body[1], Payload: body[2:]}, senderKey, true
+		validKey := receiverKey != 0 && receiverGot == receiverKey
+		return &wire.Packet{Protocol: wire.ProtocolKad, Opcode: body[1], Payload: body[2:]}, senderKey, validKey, true
 	}
-	return nil, 0, false
+	return nil, 0, false, false
 }
 
 func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
+	k.handleWithKey(p, addr, false)
+}
+
+func (k *kadNode) handleWithKey(p *wire.Packet, addr *net.UDPAddr, validKey bool) {
 	if p.Protocol != wire.ProtocolKad && p.Protocol != wire.ProtocolKadPacked {
 		return
 	}
@@ -743,7 +757,7 @@ func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
 	case kadRes:
 		k.handleRes(p.Payload, ip, addr.Port)
 	case kadSearchRes:
-		k.handleSearchRes(p.Payload)
+		k.handleSearchRes(p.Payload, validKey)
 	case kadSearchSource, kadSearchKey:
 		// We are a consumer, not a Kad indexer. Still answer with an empty result.
 		k.sendSearchRes(ip, addr.Port, p.Payload)
@@ -905,7 +919,7 @@ func (k *kadNode) handleRes(payload []byte, ip net.IP, port int) {
 	k.mu.Unlock()
 }
 
-func (k *kadNode) handleSearchRes(payload []byte) {
+func (k *kadNode) handleSearchRes(payload []byte, validKey bool) {
 	if len(payload) < 34 {
 		return
 	}
@@ -1550,14 +1564,14 @@ func (e *Engine) handleKadEncrypted(raw []byte, addr *net.UDPAddr) bool {
 		return false
 	}
 	receiverKey := kadVerifyKey(k.udpSecret, addr.IP)
-	p, senderKey, ok := decryptKadObfuscated(raw, k.id, receiverKey)
+	p, senderKey, validKey, ok := decryptKadObfuscated(raw, k.id, receiverKey)
 	if !ok {
 		return false
 	}
 	if senderKey != 0 {
 		k.rememberUDPKey(addr.IP, uint16(addr.Port), senderKey)
 	}
-	k.handle(p, addr)
+	k.handleWithKey(p, addr, validKey)
 	return true
 }
 

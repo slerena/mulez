@@ -126,6 +126,7 @@ type Engine struct {
 	stateStore        *store.Store
 	knownServers      []store.ServerState
 	kadID             hash.Hash
+	kadUDPSecret      uint32
 	kadSeed           []store.KadContactState
 	kad               *kadNode
 	pingInflight      map[string]bool
@@ -264,6 +265,7 @@ func (e *Engine) persist() {
 	if !kadID.IsZero() {
 		st.KadID = kadID.String()
 	}
+	st.KadUDPSecret = e.kadUDPSecret
 	if kad != nil {
 		st.KadContacts = kad.snapshotContacts()
 	}
@@ -303,6 +305,7 @@ func (e *Engine) restoreState(st store.State) {
 			e.kadID = id
 		}
 	}
+	e.kadUDPSecret = st.KadUDPSecret
 	e.kadSeed = append([]store.KadContactState(nil), st.KadContacts...)
 	for _, ds := range st.Downloads {
 		h, err := hash.Parse(ds.Hash)
