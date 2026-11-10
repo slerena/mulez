@@ -211,3 +211,9 @@ func TestKadSourceResponseParser(t *testing.T) {
 		t.Fatalf("sources = %v", d.Sources)
 	}
 }
+
+func TestSourceSearchUsesKindNotOpcode(t *testing.T) {
+	if kadKindSource == kadSearchSource {
+		t.Fatal("source search must use the search kind enum, not the wire opcode")
+	}
+}

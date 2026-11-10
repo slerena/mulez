@@ -929,6 +929,7 @@ func (k *kadNode) handleSearchRes(payload []byte, validKey bool) {
 	search, known := k.searches[target]
 	k.mu.RUnlock()
 	if !known {
+		k.e.log.Debug("Kad search response for unknown target", "target", target.String(), "bytes", len(payload))
 		return
 	}
 	count := int(binary.LittleEndian.Uint16(payload[32:34]))
@@ -1056,6 +1057,11 @@ func (k *kadNode) sendSearchRequest(c kadContact, target hash.Hash, kind kadSear
 		var sizeBuf [8]byte
 		binary.LittleEndian.PutUint64(sizeBuf[:], size)
 		payload.Write(sizeBuf[:])
+	}
+	if kind == kadKindSource {
+		k.send(c, opcode, payload.Bytes())
+		k.e.log.Debug("Kad source request sent plain", "addr", c.IP.String(), "port", c.UDPPort)
+		return
 	}
 	if c.Version >= 6 && !c.ID.IsZero() {
 		if err := k.sendKadObfuscated(c, opcode, payload.Bytes()); err == nil {
@@ -1188,7 +1194,7 @@ func (e *Engine) SearchSources(h hash.Hash, size uint64) {
 	k := e.kad
 	e.mu.RUnlock()
 	if k != nil {
-		k.startSearch(kadWireHash(h), kadSearchSource, "", size)
+		k.startSearch(kadWireHash(h), kadKindSource, "", size)
 	}
 }
 
