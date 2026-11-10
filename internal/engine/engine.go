@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,7 @@ type Config struct {
 	ForceClientID     uint32
 	UserHash          hash.Hash
 	DownloadDir       string
+	TempDir           string
 	StatePath         string
 	KadNodesPath      string
 	Logger            *slog.Logger
@@ -196,6 +198,9 @@ func New(cfg Config) *Engine {
 	if cfg.DownloadDir == "" {
 		cfg.DownloadDir = "./downloads"
 	}
+	if cfg.TempDir == "" {
+		cfg.TempDir = filepath.Join(filepath.Dir(cfg.DownloadDir), "temporal")
+	}
 	statePathExplicit := cfg.StatePath != ""
 	if cfg.StatePath == "" {
 		cfg.StatePath = filepath.Join(filepath.Dir(cfg.DownloadDir), "state.json")
@@ -242,11 +247,41 @@ func New(cfg Config) *Engine {
 		}
 		e.restoreState(st.Get())
 	}
+	e.migrateOrphanPartials()
 	if cfg.UserHash.IsZero() {
 		cfg.UserHash = randomHash()
 	}
 	e.cfg = cfg
 	return e
+}
+
+func (e *Engine) migrateOrphanPartials() {
+	tmp := e.cfg.TempDir
+	downloads := e.cfg.DownloadDir
+	if tmp == "" || downloads == "" || filepath.Clean(tmp) == filepath.Clean(downloads) {
+		return
+	}
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		e.log.Warn("cannot create temp download directory", "dir", tmp, "err", err)
+		return
+	}
+	entries, err := os.ReadDir(downloads)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".part") {
+			continue
+		}
+		src := filepath.Join(downloads, entry.Name())
+		dst := filepath.Join(tmp, entry.Name())
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if err := os.Rename(src, dst); err == nil {
+			e.log.Info("moved partial download to temp directory", "from", src, "to", dst)
+		}
+	}
 }
 
 // StartPersistence begins the periodic state writer.
@@ -292,6 +327,7 @@ func (e *Engine) persist() {
 			Name:        d.Name,
 			Size:        d.Size,
 			Dir:         d.Dir,
+			TempDir:     d.TempDir,
 			State:       d.State,
 			Done:        d.Done,
 			Parts:       append([]bool(nil), d.Parts...),
@@ -334,6 +370,7 @@ func (e *Engine) restoreState(st store.State) {
 			Name:        ds.Name,
 			Size:        ds.Size,
 			Dir:         ds.Dir,
+			TempDir:     ds.TempDir,
 			State:       ds.State,
 			Done:        ds.Done,
 			Parts:       append([]bool(nil), ds.Parts...),
@@ -349,7 +386,22 @@ func (e *Engine) restoreState(st store.State) {
 				d.PartHashes = append(d.PartHashes, ph)
 			}
 		}
-		partPath := filepath.Join(d.Dir, h.String()+".part")
+		if d.TempDir == "" {
+			d.TempDir = e.cfg.TempDir
+		}
+		if d.TempDir == "" {
+			d.TempDir = d.Dir
+		}
+		if d.TempDir != "" {
+			_ = os.MkdirAll(d.TempDir, 0o755)
+		}
+		legacyPart := filepath.Join(d.Dir, h.String()+".part")
+		partPath := filepath.Join(d.TempDir, h.String()+".part")
+		if _, err := os.Stat(partPath); err != nil {
+			if _, legacyErr := os.Stat(legacyPart); legacyErr == nil {
+				_ = os.Rename(legacyPart, partPath)
+			}
+		}
 		if d.Path != "" {
 			if fi, err := os.Stat(d.Path); err == nil && uint64(fi.Size()) == d.Size {
 				d.State = DownloadComplete

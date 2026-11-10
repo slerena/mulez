@@ -41,6 +41,7 @@ type DownloadState struct {
 	Name        string    `json:"name"`
 	Size        uint64    `json:"size"`
 	Dir         string    `json:"dir"`
+	TempDir     string    `json:"temp_dir,omitempty"`
 	State       string    `json:"state"`
 	Done        uint64    `json:"done"`
 	Parts       []bool    `json:"parts"`

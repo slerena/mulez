@@ -98,3 +98,14 @@ func TestDLNADefaultsAndValidation(t *testing.T) {
 		t.Fatalf("unexpected DLNA error: %v", err)
 	}
 }
+
+func TestTempDirDefaultsAndValidation(t *testing.T) {
+	st := Defaults()
+	if st.TempDir == "" || st.TempDir == st.DownloadDir {
+		t.Fatalf("invalid temp default: %q", st.TempDir)
+	}
+	st.TempDir = st.DownloadDir
+	if err := Validate(st); err == nil {
+		t.Fatal("expected temp/download conflict")
+	}
+}

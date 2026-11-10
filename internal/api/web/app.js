@@ -1213,6 +1213,7 @@ function renderSettings() {
   $("set-max-per-ip").value = s.max_incoming_per_ip || 8;
   $("set-server").value = s.server || "";
   $("set-download-dir").value = s.download_dir || "";
+  if ($("set-temp-dir")) $("set-temp-dir").value = s.temp_dir || "";
   $("set-dl-limit").value = s.download_limit_kbps || 0;
   $("set-ul-limit").value = s.upload_limit_kbps || 0;
   $("set-upload-slots").value = s.max_upload_slots || 8;
@@ -1258,6 +1259,7 @@ function readSettingsForm() {
     max_incoming_per_ip: Number($("set-max-per-ip").value) || 8,
     server: $("set-server").value.trim(),
     download_dir: $("set-download-dir").value.trim(),
+    temp_dir: $("set-temp-dir") ? $("set-temp-dir").value.trim() : (base.temp_dir || ""),
     download_limit_kbps: Number($("set-dl-limit").value) || 0,
     upload_limit_kbps: Number($("set-ul-limit").value) || 0,
     max_upload_slots: Number($("set-upload-slots").value) || 8,

@@ -80,6 +80,7 @@ type Download struct {
 	Name           string
 	Size           uint64
 	Dir            string
+	TempDir        string
 	State          string
 	Err            string
 	Done           uint64
@@ -273,6 +274,7 @@ func (e *Engine) addDownload(ctx context.Context, h hash.Hash, size uint64, name
 		Name:    name,
 		Size:    size,
 		Dir:     dir,
+		TempDir: e.cfg.TempDir,
 		State:   DownloadQueued,
 		Parts:   make([]bool, parts),
 		claims:  make([]bool, parts),
@@ -417,13 +419,14 @@ func (e *Engine) RemoveDownload(h hash.Hash, deleteFiles bool) error {
 	for c := range d.conns {
 		conns = append(conns, c)
 	}
-	dir, hashStr, path := d.Dir, d.Hash.String(), d.Path
+	dir, hashStr, path, tempDir := d.Dir, d.Hash.String(), d.Path, d.TempDir
 	d.mu.Unlock()
 	for _, c := range conns {
 		_ = c.Close()
 	}
 	if deleteFiles {
 		_ = os.Remove(filepath.Join(dir, hashStr+".part"))
+		_ = os.Remove(filepath.Join(tempDir, hashStr+".part"))
 		if path != "" {
 			_ = os.Remove(path)
 		}
@@ -757,7 +760,7 @@ func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn)
 		d.mu.Unlock()
 	}()
 
-	partPath := filepath.Join(d.Dir, d.Hash.String()+".part")
+	partPath := d.partPath()
 	f, err := os.OpenFile(partPath, os.O_RDWR, 0o644)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errDiskWrite, err)
@@ -771,7 +774,7 @@ func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn)
 
 func (e *Engine) ensurePartFile(d *Download) error {
 	d.mu.RLock()
-	dir, h, size := d.Dir, d.Hash, d.Size
+	dir, h, size := d.tempDir(), d.Hash, d.Size
 	d.mu.RUnlock()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -829,8 +832,8 @@ func (e *Engine) maybeFinalize(d *Download) {
 func (e *Engine) finalizeDownload(d *Download) {
 	d.mu.RLock()
 	dir, name, size, h := d.Dir, d.Name, d.Size, d.Hash
+	partPath := d.partPath()
 	d.mu.RUnlock()
-	partPath := filepath.Join(dir, h.String()+".part")
 	if err := verifyFile(partPath, size, h); err != nil {
 		d.mu.Lock()
 		d.State = DownloadError
@@ -1284,6 +1287,17 @@ func verifyFile(path string, size uint64, want hash.Hash) error {
 		return fmt.Errorf("file hash mismatch: got %s want %s", got, want)
 	}
 	return nil
+}
+
+func (d *Download) tempDir() string {
+	if d.TempDir != "" {
+		return d.TempDir
+	}
+	return d.Dir
+}
+
+func (d *Download) partPath() string {
+	return filepath.Join(d.tempDir(), d.Hash.String()+".part")
 }
 
 func finalPath(dir, name string, h hash.Hash) (string, error) {

@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const CurrentVersion = 3
+const CurrentVersion = 4
 
 type Settings struct {
 	Version              int    `json:"version"`
@@ -27,6 +27,7 @@ type Settings struct {
 	TLSCert              string `json:"tls_cert,omitempty"`
 	TLSKey               string `json:"tls_key,omitempty"`
 	DownloadDir          string `json:"download_dir"`
+	TempDir              string `json:"temp_dir"`
 	MaxPeersPerFile      int    `json:"max_peers_per_file"`
 	MaxIncomingConns     int    `json:"max_incoming_connections"`
 	MaxIncomingPerIP     int    `json:"max_incoming_per_ip"`
@@ -67,6 +68,7 @@ func Defaults() Settings {
 		UDPPort:              12003,
 		APIAddr:              "0.0.0.0:8080",
 		DownloadDir:          "./downloads",
+		TempDir:              "./temporal",
 		MaxPeersPerFile:      4,
 		MaxIncomingConns:     128,
 		MaxIncomingPerIP:     8,
@@ -110,6 +112,7 @@ func Open(path string, defaults Settings) (*Store, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil, fmt.Errorf("settings file %s: %w", path, err)
 	}
+	originalVersion := st.Version
 	if st.Version == 0 {
 		st.Version = 1
 	}
@@ -128,6 +131,11 @@ func Open(path string, defaults Settings) (*Store, error) {
 		if st.DLNAFriendlyName == "" {
 			st.DLNAFriendlyName = "MuleZ"
 		}
+		st.Version = 3
+	}
+	if st.Version < 4 {
+		// v4 introduced the separate partial-download directory. Leave it
+		// empty so mergeDefaults can apply the instance's data directory.
 		st.Version = CurrentVersion
 	}
 	mergeDefaults(&st, defaults)
@@ -135,6 +143,11 @@ func Open(path string, defaults Settings) (*Store, error) {
 		return nil, err
 	}
 	s.cur = st
+	if originalVersion < CurrentVersion {
+		if err := s.writeLocked(); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -208,6 +221,9 @@ func mergeDefaults(st *Settings, d Settings) {
 	}
 	if st.DownloadDir == "" {
 		st.DownloadDir = d.DownloadDir
+	}
+	if st.TempDir == "" {
+		st.TempDir = d.TempDir
 	}
 	if st.UDPPort == 0 {
 		st.UDPPort = d.UDPPort
@@ -307,6 +323,12 @@ func Validate(st Settings) error {
 		if port, err := strconv.Atoi(listenPort); err == nil && (st.TorrentListenPort == port || st.TorrentListenPort == int(st.UDPPort)) {
 			return errors.New("settings: torrent port must differ from eD2k TCP/UDP ports")
 		}
+	}
+	if strings.TrimSpace(st.TempDir) == "" {
+		return errors.New("settings: temp download directory is required")
+	}
+	if filepath.Clean(st.TempDir) == filepath.Clean(st.DownloadDir) {
+		return errors.New("settings: temp directory must differ from download directory")
 	}
 	if st.DLNAEnabled {
 		if strings.TrimSpace(st.DLNAFriendlyName) == "" {

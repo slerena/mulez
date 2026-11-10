@@ -22,6 +22,9 @@ func (e *Engine) ApplySettings(st settings.Settings) []string {
 	if st.DownloadDir != "" {
 		e.cfg.DownloadDir = st.DownloadDir
 	}
+	if st.TempDir != "" {
+		e.cfg.TempDir = st.TempDir
+	}
 	if st.MaxPeersPerFile > 0 {
 		e.cfg.MaxPeersPerFile = st.MaxPeersPerFile
 	}

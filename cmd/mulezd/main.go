@@ -97,6 +97,7 @@ func main() {
 	defaults.ListenAddr = *listenAddr
 	defaults.APIAddr = *apiAddr
 	defaults.DownloadDir = filepath.Join(*dataDir, "downloads")
+	defaults.TempDir = filepath.Join(*dataDir, "temporal")
 	defaults.TorrentDownloadDir = filepath.Join(*dataDir, "downloads", "torrents")
 
 	defaults.Server = *server
@@ -148,6 +149,7 @@ func main() {
 		UploadLimitKBps:   cfg.UploadLimitKBps,
 		DisableSharing:    !cfg.ShareCompleted,
 		DownloadDir:       cfg.DownloadDir,
+		TempDir:           cfg.TempDir,
 		StatePath:         filepath.Join(*dataDir, "state.json"),
 		KadNodesPath:      filepath.Join(*dataDir, "nodes.dat"),
 		ForceClientID:     uint32(*forceID),
