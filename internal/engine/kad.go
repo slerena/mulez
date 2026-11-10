@@ -1412,12 +1412,12 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 			time.Sleep(400 * time.Millisecond)
 		}
 		candidates := k.closest(target, 64)
-		closest := make([]kadContact, 0, 12)
+		closest := make([]kadContact, 0, 64)
 		for _, c := range candidates {
 			d := binary.BigEndian.Uint32(c.ID[:4]) ^ binary.BigEndian.Uint32(target[:4])
 			if uint64(d) <= 16777216 {
 				closest = append(closest, c)
-				if len(closest) >= 12 {
+				if len(closest) >= 64 {
 					break
 				}
 			}
