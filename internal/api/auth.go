@@ -93,6 +93,8 @@ func (a *API) staticFile(name string) http.HandlerFunc {
 			ct = "application/javascript; charset=utf-8"
 		case strings.HasSuffix(name, ".html"):
 			ct = "text/html; charset=utf-8"
+		case strings.HasSuffix(name, ".svg"):
+			ct = "image/svg+xml"
 		}
 		a.serveEmbedded(w, r, name, ct)
 	}
