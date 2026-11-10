@@ -102,7 +102,7 @@ func TestKadWireHash(t *testing.T) {
 
 func TestKadBucketCap(t *testing.T) {
 	k := &kadNode{id: hash.Hash{}, contacts: make(map[string]kadContact)}
-	for i := 0; i < 25; i++ {
+	for i := 0; i < kadBucketSize+5; i++ {
 		var id hash.Hash
 		id[0] = 0x80 // first differing bit => bucket 0
 		id[15] = byte(i + 1)

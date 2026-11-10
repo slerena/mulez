@@ -41,7 +41,7 @@ const (
 	kadPing         = 0x60
 	kadPong         = 0x61
 	kadVersion      = 8
-	kadBucketSize   = 20
+	kadBucketSize   = 40
 	kadContactTTL   = 2 * time.Hour
 
 	kadTagSourceIP   = 0xFE
@@ -1271,21 +1271,50 @@ func kadFileType(name string) string {
 
 func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 	go func() {
-		for round := 0; round < 3; round++ {
-			contacts := k.closest(target, 8)
-			if len(contacts) == 0 {
-				return
-			}
+		// Publish only to nodes close enough to the target. A plain
+		// "closest in our table" is often outside the receiver's
+		// SEARCHTOLERANCE, so do the same iterative lookup as a search.
+		tried := make(map[string]bool)
+		for round := 0; round < 12; round++ {
+			contacts := k.closest(target, 24)
+			sent := 0
 			for _, c := range contacts {
+				key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
+				if tried[key] {
+					continue
+				}
+				tried[key] = true
 				var req bytes.Buffer
 				req.WriteByte(11) // request 11 closest contacts
 				req.Write(target[:])
 				req.Write(c.ID[:])
 				k.send(c, kadReq, req.Bytes())
+				sent++
+				if sent >= 8 {
+					break
+				}
 			}
-			time.Sleep(250 * time.Millisecond)
+			if sent == 0 && round > 0 {
+				break
+			}
+			time.Sleep(400 * time.Millisecond)
 		}
-		for _, c := range k.closest(target, 12) {
+		candidates := k.closest(target, 64)
+		closest := make([]kadContact, 0, 12)
+		for _, c := range candidates {
+			d := binary.BigEndian.Uint32(c.ID[:4]) ^ binary.BigEndian.Uint32(target[:4])
+			if uint64(d) <= 16777216 {
+				closest = append(closest, c)
+				if len(closest) >= 12 {
+					break
+				}
+			}
+		}
+		if len(closest) == 0 {
+			k.e.log.Debug("Kad publish skipped: no node within tolerance", "target", target.String())
+			return
+		}
+		for _, c := range closest {
 			if c.Version >= 6 {
 				if err := k.sendKadObfuscated(c, opcode, payload); err == nil {
 					continue
@@ -1293,7 +1322,7 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 			}
 			k.send(c, opcode, payload)
 		}
-		k.e.log.Info("Kad publish sent", "target", target.String(), "opcode", opcode)
+		k.e.log.Info("Kad publish sent", "target", target.String(), "opcode", opcode, "nodes", len(closest))
 	}()
 }
 
