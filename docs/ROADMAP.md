@@ -5,8 +5,8 @@ siguiente sin cumplirlo y sin `go test -race ./...` en verde.
 
 ## Planes activos
 
-- [Cliente BitTorrent](PLAN-TORRENT.md)
-- [Descargas directas por URL](PLAN-DESCARGAS-URL.md)
+- [Cliente BitTorrent](PLAN-TORRENT.md) — v1 implementada (manager, API y UI)
+- [Descargas directas por URL](PLAN-DESCARGAS-URL.md) — pendiente
 
 ## M0 — Cimientos (hecho)
 

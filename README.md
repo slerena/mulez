@@ -1,15 +1,12 @@
 # MuleZ
 
-Cliente P2P compatible con las redes **eD2k** y **Kad** de eMule, escrito en Go
-y multiplataforma (macOS, Linux y Windows).
+Cliente P2P compatible con las redes **eD2k**, **Kad** y **BitTorrent**,
+escrito en Go y multiplataforma (macOS, Linux y Windows).
 
-> Estado: **M1b avanzado + web autenticada**. Hay daemon + web UI con login,
-> login eD2k real
-> (HighID y LowID), búsqueda TCP y UDP global, fuentes con reintento y varias
-> conexiones simultáneas, descarga por partes con verificación MD4, subida,
-> callbacks LowID, persistencia/resume, cola con reask UDP, nodo Kad con
-> bootstrap/búsqueda de fuentes e interop parcial con aMule. La búsqueda Kad
-> por palabras clave queda como siguiente fase.
+> Estado: **M1b avanzado + BitTorrent + web autenticada**. Hay daemon + web UI
+> con login, eD2k HighID/LowID, búsqueda TCP/UDP, Kad con publicación,
+> keyword y fuentes, descarga por partes verificadas, subida y BitTorrent con
+> magnet, `.torrent`, DHT/PEX/uTP, pausa/reanudación y persistencia.
 
 ## Web, autenticación y ajustes
 
@@ -81,6 +78,24 @@ Desde la tabla de descargas se puede pausar, reanudar, reintentar, copiar el
 enlace eD2k y quitar la descarga. El diálogo de borrado es propio de la web e
 incluye la opción de borrar también el archivo parcial o completado. Las
 descargas pausadas se conservan en `state.json` y siguen pausadas al reiniciar.
+
+## BitTorrent
+
+BitTorrent está **desactivado por defecto**. Se activa en **Ajustes →
+BitTorrent** y requiere reiniciar el daemon. El motor usa
+[`anacrolix/torrent`](https://github.com/anacrolix/torrent) (MPL-2.0), con:
+
+- magnet links y archivos `.torrent` (máximo 10 MB),
+- DHT, PEX, uTP y seeding configurables; seeding apagado por defecto,
+- carpeta de descarga propia y puerto distinto de eD2k (`51413` por defecto),
+- pausa, reanudación, borrado opcional de datos y restauración tras reinicio,
+- detalle de archivos, peers y trackers en la web,
+- selector de archivos por torrent: en v1 se descargan todos los archivos.
+
+Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se
+conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin
+volver a pedir metadata. La carpeta de destino debe quedar dentro de la carpeta
+de torrents configurada. Consulta [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md).
 
 ## Persistencia y resume
 
@@ -161,6 +176,13 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/downloads/{hash}/probe` | sondear TCP/hello/fichero de todas las fuentes |
 | GET | `/api/downloads/{hash}/peers` | resultado del sondeo de fuentes |
 | DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
+| GET | `/api/torrents` | lista de torrents |
+| POST | `/api/torrents` | `{"magnet":"...","dir":"..."}` |
+| POST | `/api/torrents/file` | subida multipart de un `.torrent` |
+| GET | `/api/torrents/{id}` | detalle de un torrent |
+| GET | `/api/torrents/{id}/files` | archivos del torrent |
+| GET | `/api/torrents/{id}/peers` | peers conectados |
+| GET | `/api/torrents/{id}/trackers` | trackers declarados |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
 | GET | `/api/shared` | archivos compartidos y subidas activas |
 | POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |
@@ -180,6 +202,8 @@ Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, criterios de aceptación y
   riesgos.
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — puertos y pruebas reales.
+- [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md) — plan y fases de BitTorrent.
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — licencias de dependencias.
 - Kad: nodo bootstrap desde `nodes.dat`, tabla de contactos, `FIND_NODE` y
   `SEARCH_SOURCE` por hash; `nodes.dat` se descarga de
   `https://upd.emule-security.org/nodes.dat` si falta.
@@ -199,6 +223,7 @@ internal/ed2k/         paquetes de servidor y peer
 internal/fakeserver/   servidor y peer falsos
 internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks, UDP
 internal/store/        persistencia atómica del estado
+internal/torrent/      manager BitTorrent (anacrolix/torrent)
 internal/api/          HTTP API + web embebida
 ```
 

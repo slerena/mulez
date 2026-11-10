@@ -20,6 +20,9 @@ const state = {
   detailHash: null,
   downloadEvents: {},
   currentSpeeds: new Map(),
+  torrentDetails: {},
+  torrentDetailsAt: {},
+  addTab: "ed2k",
   probes: {},
   probeTimers: {},
   sharing: null,
@@ -218,6 +221,7 @@ function statusInfo(d) {
     case "error": return { label: "Error", cls: "bad" };
     case "downloading": return { label: "Descargando", cls: "ok" };
     case "verifying": return { label: "Verificando", cls: "warn" };
+    case "fetching_metadata": return { label: "Metadatos", cls: "info" };
     case "queued_peer": return { label: "En cola", cls: "warn" };
     case "connecting": return { label: "Conectando", cls: "info" };
     case "queued": return { label: "En cola", cls: "warn" };
@@ -249,6 +253,7 @@ function renderDownloads() {
 }
 
 function downloadSpeed(d) {
+  if (d.network === "Torrent" && Number.isFinite(Number(d.speed))) return Number(d.speed);
   const now = Date.now();
   const prev = state.lastBytes.get(d.hash);
   if (d.state !== "downloading") {
@@ -267,8 +272,9 @@ function downloadSpeed(d) {
 
 function downloadActionsHTML(d) {
   const hash = escapeHTML(d.hash);
-  const probe = `<button class="btn small icon-only" title="Verificar disponibilidad" data-tip="Verificar disponibilidad" data-probe="${hash}"><svg class="icon"><use href="#i-search"/></svg></button>`;
-  const copy = `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
+  const isTorrent = d.network === "Torrent";
+  const probe = isTorrent ? "" : `<button class="btn small icon-only" title="Verificar disponibilidad" data-tip="Verificar disponibilidad" data-probe="${hash}"><svg class="icon"><use href="#i-search"/></svg></button>`;
+  const copy = isTorrent ? "" : `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
   const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
   const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${hash}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
   const pause = d.state === "paused"
@@ -287,7 +293,9 @@ function downloadRow(d, compact, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
   const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
-  const sub = `${formatBytes(d.size)} · ${d.sources || 0} fuentes${compact ? "" : ` · ${parts} partes${d.error ? " · " + d.error : ""}`}`;
+  const sub = d.network === "Torrent"
+    ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds${d.error ? " · " + d.error : ""}`
+    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes${compact ? "" : ` · ${parts} partes${d.error ? " · " + d.error : ""}`}`;
   const status = `<span class="status ${info.cls}"><span class="dot"></span>${info.label}</span>`;
   if (compact) {
     return `
@@ -305,7 +313,9 @@ function downloadRowHTML(d, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
   const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
-  const sub = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
+  const sub = d.network === "Torrent"
+    ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds · ${d.files || 0} archivos${d.error ? " · " + d.error : ""}`
+    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
   return `
       <td class="name-cell"><div class="file-name dl-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub dl-sub">${escapeHTML(sub)}</div></td>
       <td class="dl-network">${networkTag(d.network)}</td>
@@ -327,7 +337,9 @@ function updateDownloadRow(tr, d, speed) {
   const status = tr.querySelector(".dl-status");
   const actions = tr.querySelector(".dl-actions");
   if (name) { name.textContent = d.name || d.hash; name.title = d.name || d.hash; }
-  if (sub) sub.textContent = `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
+  if (sub) sub.textContent = d.network === "Torrent"
+    ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds · ${d.files || 0} archivos${d.error ? " · " + d.error : ""}`
+    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
   if (progress) { progress.className = `progress dl-progress ${progressClass(d)}`; const bar = progress.querySelector("span"); if (bar) bar.style.width = `${pct}%`; }
   if (meta) meta.innerHTML = `<span>${formatBytes(d.done)}</span><span>${pct}%</span>`;
   const network = tr.querySelector(".dl-network"); if (network) network.innerHTML = networkTag(d.network);
@@ -480,7 +492,23 @@ function openDownload(hash) {
   setDetailTab("summary");
   $("download-modal").classList.add("open");
   renderDownloadDetail();
-  loadPeerProbes(hash).catch(() => {});
+  if (target.network === "Torrent") loadTorrentDetails(hash).catch(() => {});
+  else loadPeerProbes(hash).catch(() => {});
+}
+
+async function loadTorrentDetails(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) return;
+  const id = d.id || `torrent:${d.hash}`;
+  const base = `/api/torrents/${encodeURIComponent(id)}`;
+  const [files, peers, trackers] = await Promise.all([
+    api(`${base}/files`).catch(() => []),
+    api(`${base}/peers`).catch(() => []),
+    api(`${base}/trackers`).catch(() => []),
+  ]);
+  state.torrentDetails[hash] = { files: files || [], peers: peers || [], trackers: trackers || [] };
+  state.torrentDetailsAt[hash] = Date.now();
+  if (state.detailHash === hash) renderDownloadDetail();
 }
 
 function closeDownload() {
@@ -496,6 +524,7 @@ function renderDownloadDetail() {
   const info = statusInfo(d);
   const pct = progressPct(d);
   const speed = state.currentSpeeds.get(hash) || 0;
+  const isTorrent = d.network === "Torrent";
 
   $("detail-title").textContent = d.name || d.hash;
   $("detail-sub").textContent = `${formatBytes(d.size)} · ${d.network || "eD2k"} · ${shortHash(d.hash)}`;
@@ -507,10 +536,15 @@ function renderDownloadDetail() {
   const progress = document.querySelector(".detail-progress");
   if (progress) progress.className = `progress detail-progress ${progressClass(d)}`;
   $("detail-speed").textContent = speed ? formatSpeed(speed) : "—";
-  $("detail-sources").textContent = `${d.sources || 0} · ${d.active || 0} activas`;
+  if ($("detail-upload-speed")) $("detail-upload-speed").textContent = isTorrent && d.upload_speed ? formatSpeed(d.upload_speed) : "—";
+  $("detail-sources").textContent = isTorrent
+    ? `${d.peers || 0} peers · ${d.seeds || 0} seeds`
+    : `${d.sources || 0} · ${d.active || 0} activas`;
   $("detail-network").textContent = d.network || "eD2k";
   $("detail-active").textContent = d.active || 0;
-  $("detail-parts").textContent = `${d.parts_done || 0} / ${d.parts || 0}`;
+  $("detail-parts").textContent = isTorrent
+    ? `${d.files || 0} archivos · ${d.parts_done || 0}/${d.parts || 0} piezas`
+    : `${d.parts_done || 0} / ${d.parts || 0}`;
   $("detail-state").className = `status ${info.cls}`;
   $("detail-state").innerHTML = `<span class="dot"></span>${info.label}`;
   $("detail-hash").textContent = d.hash;
@@ -519,30 +553,67 @@ function renderDownloadDetail() {
   $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString("es-ES") : "—";
   $("detail-actions").innerHTML = downloadActionsHTML(d);
 
-  const map = Array.isArray(d.parts_map) && d.parts_map.length
-    ? d.parts_map
-    : Array.from({ length: d.parts || 0 }, (_, i) => (i < (d.parts_done || 0) ? 1 : 0));
-  const chunkSize = d.parts ? Math.ceil(d.size / d.parts) : 0;
-  $("detail-chunks-label").textContent = `${map.length} chunks${chunkSize ? " · " + formatBytes(chunkSize) : ""}`;
-  let done = 0, active = 0, pending = 0;
-  const chunks = map.map((v, i) => {
-    let cls = "";
-    let label = "pendiente";
-    if (v === 1) { cls = "done"; label = "completo"; done++; }
-    else if (v === 2) { cls = "active"; label = "descargando"; active++; }
-    else pending++;
-    return `<div class="chunk ${cls}" data-tip="Chunk ${i + 1} · ${label}"></div>`;
-  });
-  $("detail-chunks").innerHTML = chunks.join("") || `<div class="empty">Sin mapa de chunks.</div>`;
-  $("detail-chunks-done").textContent = done;
-  $("detail-chunks-active").textContent = active;
-  $("detail-chunks-pending").textContent = pending;
-  $("detail-chunks-total").textContent = map.length;
+  const chunksTab = document.querySelector('[data-detail-tab="chunks"]');
+  const sourcesTab = document.querySelector('[data-detail-tab="sources"]');
+  if (chunksTab) chunksTab.textContent = isTorrent ? "Archivos" : "Chunks";
+  if (sourcesTab) sourcesTab.textContent = isTorrent ? "Peers" : "Fuentes";
+  if (isTorrent) {
+    const detail = state.torrentDetails[hash] || { files: [], peers: [], trackers: [] };
+    const files = detail.files || [];
+    $("detail-chunks-label").textContent = `${files.length} archivos`;
+    let done = 0, active = 0, pending = 0;
+    $("detail-chunks").innerHTML = files.length
+      ? files.map((f) => {
+          const p = f.size ? Math.min(100, Math.round((f.done / f.size) * 100)) : 0;
+          if (p >= 100) done++; else if (p > 0) active++; else pending++;
+          return `<div class="detail-source"><span class="mono" title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name || f.path)}</span><span>${formatBytes(f.done)} / ${formatBytes(f.size)}</span><span class="status ${p >= 100 ? "ok" : p > 0 ? "warn" : ""}"><span class="dot"></span>${p}%</span></div>`;
+        }).join("")
+      : `<div class="hint">Metadatos aún no disponibles.</div>`;
+    $("detail-chunks-done").textContent = done;
+    $("detail-chunks-active").textContent = active;
+    $("detail-chunks-pending").textContent = pending;
+    $("detail-chunks-total").textContent = files.length;
+  } else {
+    const map = Array.isArray(d.parts_map) && d.parts_map.length
+      ? d.parts_map
+      : Array.from({ length: d.parts || 0 }, (_, i) => (i < (d.parts_done || 0) ? 1 : 0));
+    const chunkSize = d.parts ? Math.ceil(d.size / d.parts) : 0;
+    $("detail-chunks-label").textContent = `${map.length} chunks${chunkSize ? " · " + formatBytes(chunkSize) : ""}`;
+    let done = 0, active = 0, pending = 0;
+    const chunks = map.map((v, i) => {
+      let cls = "";
+      let label = "pendiente";
+      if (v === 1) { cls = "done"; label = "completo"; done++; }
+      else if (v === 2) { cls = "active"; label = "descargando"; active++; }
+      else pending++;
+      return `<div class="chunk ${cls}" data-tip="Chunk ${i + 1} · ${label}"></div>`;
+    });
+    $("detail-chunks").innerHTML = chunks.join("") || `<div class="empty">Sin mapa de chunks.</div>`;
+    $("detail-chunks-done").textContent = done;
+    $("detail-chunks-active").textContent = active;
+    $("detail-chunks-pending").textContent = pending;
+    $("detail-chunks-total").textContent = map.length;
+  }
 
   const addresses = d.source_addrs || [];
   const probe = state.probes[d.hash];
   const probeButton = $("detail-probe");
-  if (probe) {
+  probeButton.style.display = isTorrent ? "none" : "";
+  if (isTorrent) {
+    const detail = state.torrentDetails[hash] || { peers: [], trackers: [] };
+    const peers = detail.peers || [];
+    const trackers = detail.trackers || [];
+    $("detail-sources-label").textContent = `${peers.length} peers · ${trackers.length} trackers`;
+    $("detail-probe-status").textContent = "";
+    const peerRows = peers.map((p) => {
+      const pct = Math.round((p.progress || 0) * 100);
+      return `<div class="detail-source"><span class="mono">${escapeHTML(p.addr)}</span><span>${escapeHTML(p.client || "cliente desconocido")}</span><span class="status ${pct >= 100 ? "ok" : pct > 0 ? "warn" : ""}"><span class="dot"></span>${pct}% · ${formatSpeed(p.download_rate)}</span></div>`;
+    }).join("");
+    const trackerRows = trackers.map((t) => `<div class="detail-source"><span class="mono">${escapeHTML(t.url)}</span><span>tracker</span><span class="pill">${escapeHTML(t.status || "—")}</span></div>`).join("");
+    $("detail-source-list").innerHTML = peerRows || trackerRows
+      ? `${peerRows}${trackerRows}`
+      : `<div class="hint">Sin peers conectados todavía.</div>`;
+  } else if (probe) {
     const results = probe.results || [];
     const withFile = results.filter((x) => x.has_file).length;
     const complete = results.filter((x) => x.complete).length;
@@ -569,6 +640,14 @@ function renderDownloadDetail() {
     $("detail-source-list").innerHTML = addresses.length
       ? addresses.map((addr) => `<div class="detail-source"><span class="mono">${escapeHTML(addr)}</span><span class="pill">Sin verificar</span><span>—</span></div>`).join("")
       : `<div class="hint">No hay direcciones de fuentes disponibles para esta descarga.</div>`;
+  }
+
+  if (isTorrent) {
+    const last = state.torrentDetailsAt[hash] || 0;
+    if (Date.now() - last > 2000) {
+      state.torrentDetailsAt[hash] = Date.now();
+      loadTorrentDetails(hash).catch(() => {});
+    }
   }
 
   const events = state.downloadEvents[d.hash] || [];
@@ -955,6 +1034,17 @@ function renderSettings() {
   $("set-upload-slots").value = s.max_upload_slots || 8;
   $("set-uploads-per-ip").value = s.max_uploads_per_ip || 2;
   $("set-share").classList.toggle("on", !!s.share_completed);
+  if ($("set-torrent-enabled")) $("set-torrent-enabled").classList.toggle("on", !!s.torrent_enabled);
+  if ($("set-torrent-dir")) $("set-torrent-dir").value = s.torrent_download_dir || "";
+  if ($("set-torrent-port")) $("set-torrent-port").value = s.torrent_listen_port || 51413;
+  if ($("set-torrent-peers")) $("set-torrent-peers").value = s.torrent_max_peers || 50;
+  if ($("set-torrent-dl")) $("set-torrent-dl").value = s.torrent_download_kbps || 0;
+  if ($("set-torrent-ul")) $("set-torrent-ul").value = s.torrent_upload_kbps || 0;
+  if ($("set-torrent-ipfilter")) $("set-torrent-ipfilter").value = s.torrent_ip_filter_path || "";
+  if ($("set-torrent-dht")) $("set-torrent-dht").classList.toggle("on", s.torrent_dht !== false);
+  if ($("set-torrent-pex")) $("set-torrent-pex").classList.toggle("on", s.torrent_pex !== false);
+  if ($("set-torrent-utp")) $("set-torrent-utp").classList.toggle("on", s.torrent_utp !== false);
+  if ($("set-torrent-seed")) $("set-torrent-seed").classList.toggle("on", !!s.torrent_seed);
   $("set-language").value = s.language || "es";
   $("set-debug-events").classList.toggle("on", !!s.debug_events);
   $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
@@ -985,6 +1075,17 @@ function readSettingsForm() {
     max_upload_slots: Number($("set-upload-slots").value) || 8,
     max_uploads_per_ip: Number($("set-uploads-per-ip").value) || 2,
     share_completed: $("set-share").classList.contains("on"),
+    torrent_enabled: $("set-torrent-enabled") ? $("set-torrent-enabled").classList.contains("on") : !!base.torrent_enabled,
+    torrent_download_dir: $("set-torrent-dir") ? $("set-torrent-dir").value.trim() : (base.torrent_download_dir || ""),
+    torrent_listen_port: $("set-torrent-port") ? Number($("set-torrent-port").value) || 51413 : (base.torrent_listen_port || 51413),
+    torrent_max_peers: $("set-torrent-peers") ? Number($("set-torrent-peers").value) || 50 : (base.torrent_max_peers || 50),
+    torrent_download_kbps: $("set-torrent-dl") ? Number($("set-torrent-dl").value) || 0 : (base.torrent_download_kbps || 0),
+    torrent_upload_kbps: $("set-torrent-ul") ? Number($("set-torrent-ul").value) || 0 : (base.torrent_upload_kbps || 0),
+    torrent_ip_filter_path: $("set-torrent-ipfilter") ? $("set-torrent-ipfilter").value.trim() : (base.torrent_ip_filter_path || ""),
+    torrent_dht: $("set-torrent-dht") ? $("set-torrent-dht").classList.contains("on") : (base.torrent_dht !== false),
+    torrent_pex: $("set-torrent-pex") ? $("set-torrent-pex").classList.contains("on") : (base.torrent_pex !== false),
+    torrent_utp: $("set-torrent-utp") ? $("set-torrent-utp").classList.contains("on") : (base.torrent_utp !== false),
+    torrent_seed: $("set-torrent-seed") ? $("set-torrent-seed").classList.contains("on") : !!base.torrent_seed,
     theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
@@ -1035,7 +1136,22 @@ function setDensity(density) {
 
 function openDrawer() { $("drawer").classList.add("open"); $("scrim").classList.add("show"); }
 function closeDrawer() { $("drawer").classList.remove("open"); $("scrim").classList.remove("show"); }
-function openAdd() { $("add-modal").classList.add("open"); $("add-link").focus(); }
+function setAddTab(tab) {
+  state.addTab = tab === "torrent" ? "torrent" : "ed2k";
+  document.querySelectorAll("[data-add-tab]").forEach((b) => b.classList.toggle("active", b.dataset.addTab === state.addTab));
+  document.querySelectorAll("[data-add-panel]").forEach((p) => { p.hidden = p.dataset.addPanel !== state.addTab; });
+  $("add-title").textContent = state.addTab === "torrent" ? "Añadir torrent" : "Añadir enlace eD2k";
+  if (state.addTab === "torrent") $("add-magnet").focus();
+  else $("add-link").focus();
+}
+function openAdd() {
+  const dir = state.settings ? (state.settings.download_dir || "") : "";
+  const tdir = state.settings ? (state.settings.torrent_download_dir || "") : "";
+  if ($("add-dir") && !$("add-dir").value) $("add-dir").value = dir;
+  if ($("add-torrent-dir") && !$("add-torrent-dir").value) $("add-torrent-dir").value = tdir || dir;
+  setAddTab(state.addTab);
+  $("add-modal").classList.add("open");
+}
 function closeAdd() { $("add-modal").classList.remove("open"); }
 
 let toastTimer;
@@ -1102,6 +1218,7 @@ async function addResultDownload(hash) {
 }
 
 async function addLinkFromModal() {
+  if (state.addTab === "torrent") return addTorrentFromModal();
   const link = $("add-link").value.trim();
   if (!link) { toast("Pega un enlace eD2k."); return; }
   try {
@@ -1113,6 +1230,39 @@ async function addLinkFromModal() {
     $("add-link").value = "";
     toast("Enlace añadido");
     refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
+async function uploadTorrentFile(file, dir) {
+  const fd = new FormData();
+  fd.append("file", file);
+  if (dir) fd.append("dir", dir);
+  const res = await fetch("/api/torrents/file", { method: "POST", body: fd });
+  const text = await res.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (_) {}
+  if (res.status === 401) {
+    location.assign("/login?next=" + encodeURIComponent(location.pathname + location.search));
+    throw new Error("sesión expirada");
+  }
+  if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
+  return body;
+}
+
+async function addTorrentFromModal() {
+  const magnet = $("add-magnet").value.trim();
+  const file = $("add-torrent-file").files && $("add-torrent-file").files[0];
+  const dir = $("add-torrent-dir").value.trim() || (state.settings && (state.settings.torrent_download_dir || state.settings.download_dir)) || "";
+  if (!magnet && !file) { toast("Pega un magnet o elige un .torrent."); return; }
+  try {
+    if (file) await uploadTorrentFile(file, dir);
+    else await api("/api/torrents", { method: "POST", body: JSON.stringify({ magnet, dir }) });
+    closeAdd();
+    $("add-magnet").value = "";
+    $("add-torrent-file").value = "";
+    toast("Torrent añadido");
+    refreshDownloads();
+    setTimeout(refreshDownloads, 1200);
   } catch (err) { toast(err.message); }
 }
 
@@ -1135,9 +1285,11 @@ function openDelete(hash) {
   if (!d) return;
   state.pendingDelete = hash;
   $("delete-name").textContent = d.name || d.hash;
-  $("delete-file-hint").textContent = d.state === "complete"
-    ? "Se eliminará también el archivo completado del disco."
-    : "Se eliminará también el archivo parcial del disco.";
+  $("delete-file-hint").textContent = d.network === "Torrent"
+    ? (d.state === "complete" ? "Se eliminarán también los archivos completados del torrent." : "Se eliminarán también los archivos parciales del torrent.")
+    : (d.state === "complete"
+      ? "Se eliminará también el archivo completado del disco."
+      : "Se eliminará también el archivo parcial del disco.");
   $("delete-files").classList.remove("on");
   $("delete-modal").classList.add("open");
 }
@@ -1357,6 +1509,7 @@ $("open-add").addEventListener("click", openAdd);
 $("add-close").addEventListener("click", closeAdd);
 $("add-cancel").addEventListener("click", closeAdd);
 $("add-submit").addEventListener("click", addLinkFromModal);
+document.querySelectorAll("[data-add-tab]").forEach((b) => b.addEventListener("click", () => setAddTab(b.dataset.addTab)));
 $("delete-close").addEventListener("click", closeDelete);
 $("delete-cancel").addEventListener("click", closeDelete);
 $("delete-confirm").addEventListener("click", confirmDelete);

@@ -1,7 +1,14 @@
 # Plan de implementación — cliente BitTorrent
 
-> Estado: investigación/aprobación. Objetivo: integrar BitTorrent en la misma
-> sección de Descargas de MuleZ, con magnet links y archivos `.torrent`.
+> Estado: **v1 implementada** (manager, persistencia, API, UI, detalle y
+> descarga real verificada). Objetivo: integrar BitTorrent en la misma sección
+> de Descargas de MuleZ, con magnet links y archivos `.torrent`.
+>
+> Implementado en `internal/torrent`: anacrolix/torrent, DHT/PEX/uTP,
+> persistencia, pausa/reanudación, seeding opcional, límites, blocklist,
+> snapshots de archivos/peers/trackers y protección de rutas. Pendiente de
+> fases posteriores: selección individual de archivos, estados de tracker en
+> vivo y métricas históricas.
 
 ## 1. Decisión de base
 

@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const CurrentVersion = 1
+const CurrentVersion = 2
 
 type Settings struct {
 	Version              int    `json:"version"`
@@ -41,6 +41,18 @@ type Settings struct {
 	Theme                string `json:"theme"`
 	Language             string `json:"language"`
 	DebugEvents          bool   `json:"debug_events"`
+
+	TorrentEnabled      bool   `json:"torrent_enabled"`
+	TorrentDownloadDir  string `json:"torrent_download_dir"`
+	TorrentListenPort   int    `json:"torrent_listen_port"`
+	TorrentDHT          bool   `json:"torrent_dht"`
+	TorrentPEX          bool   `json:"torrent_pex"`
+	TorrentUTP          bool   `json:"torrent_utp"`
+	TorrentSeed         bool   `json:"torrent_seed"`
+	TorrentMaxPeers     int    `json:"torrent_max_peers"`
+	TorrentDownloadKBps int    `json:"torrent_download_kbps"`
+	TorrentUploadKBps   int    `json:"torrent_upload_kbps"`
+	TorrentIPFilterPath string `json:"torrent_ip_filter_path,omitempty"`
 }
 
 func Defaults() Settings {
@@ -60,6 +72,13 @@ func Defaults() Settings {
 		ShareCompleted:       true,
 		Theme:                "dark",
 		Language:             "es",
+		TorrentDownloadDir:   "./downloads/torrents",
+		TorrentListenPort:    51413,
+		TorrentDHT:           true,
+		TorrentPEX:           true,
+		TorrentUTP:           true,
+		TorrentSeed:          false,
+		TorrentMaxPeers:      50,
 	}
 }
 
@@ -86,6 +105,13 @@ func Open(path string, defaults Settings) (*Store, error) {
 		return nil, fmt.Errorf("settings file %s: %w", path, err)
 	}
 	if st.Version == 0 {
+		st.Version = CurrentVersion
+	}
+	if st.Version < 2 {
+		// v2 introduced BitTorrent. Keep the safe defaults for older files.
+		st.TorrentDHT = true
+		st.TorrentPEX = true
+		st.TorrentUTP = true
 		st.Version = CurrentVersion
 	}
 	mergeDefaults(&st, defaults)
@@ -194,6 +220,15 @@ func mergeDefaults(st *Settings, d Settings) {
 	if st.Language == "" {
 		st.Language = d.Language
 	}
+	if st.TorrentDownloadDir == "" {
+		st.TorrentDownloadDir = d.TorrentDownloadDir
+	}
+	if st.TorrentListenPort == 0 {
+		st.TorrentListenPort = d.TorrentListenPort
+	}
+	if st.TorrentMaxPeers == 0 {
+		st.TorrentMaxPeers = d.TorrentMaxPeers
+	}
 }
 
 func Validate(st Settings) error {
@@ -232,6 +267,24 @@ func Validate(st Settings) error {
 	}
 	if st.DownloadLimitKBps < 0 || st.UploadLimitKBps < 0 {
 		return errors.New("settings: rate limits cannot be negative")
+	}
+	if st.TorrentListenPort < 1 || st.TorrentListenPort > 65535 {
+		return errors.New("settings: torrent port must be 1..65535")
+	}
+	if st.TorrentMaxPeers < 1 || st.TorrentMaxPeers > 500 {
+		return errors.New("settings: torrent max peers must be 1..500")
+	}
+	if st.TorrentDownloadKBps < 0 || st.TorrentUploadKBps < 0 {
+		return errors.New("settings: torrent rate limits cannot be negative")
+	}
+	if st.TorrentEnabled {
+		if strings.TrimSpace(st.TorrentDownloadDir) == "" {
+			return errors.New("settings: torrent download directory is required")
+		}
+		_, listenPort, _ := splitHostPort(st.ListenAddr)
+		if port, err := strconv.Atoi(listenPort); err == nil && (st.TorrentListenPort == port || st.TorrentListenPort == int(st.UDPPort)) {
+			return errors.New("settings: torrent port must differ from eD2k TCP/UDP ports")
+		}
 	}
 	switch st.Theme {
 	case "dark", "light", "auto":

@@ -378,6 +378,22 @@
             </div>
           </div>
           <div class="panel">
+            <div class="panel-head"><h2>BitTorrent</h2></div>
+            <div class="panel-body form-grid">
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Activar BitTorrent</strong><span>Magnet, .torrent, DHT y seeding. Requiere reinicio.</span></div><button class="switch" id="set-torrent-enabled" aria-label="Activar BitTorrent"></button></div>
+              <div class="field" style="grid-column:1/-1"><label>Carpeta de torrents</label><input id="set-torrent-dir"></div>
+              <div class="field"><label>Puerto BitTorrent</label><input id="set-torrent-port" inputmode="numeric"></div>
+              <div class="field"><label>Máx. peers por torrent</label><input id="set-torrent-peers" inputmode="numeric"></div>
+              <div class="field"><label>Límite bajada (KB/s)</label><input id="set-torrent-dl" inputmode="numeric"></div>
+              <div class="field"><label>Límite subida (KB/s)</label><input id="set-torrent-ul" inputmode="numeric"></div>
+              <div class="field" style="grid-column:1/-1"><label>IP blocklist opcional</label><input id="set-torrent-ipfilter" placeholder="/ruta/ipfilter.dat"></div>
+              <div class="toggle-row"><div class="txt"><strong>DHT</strong><span>Buscar peers sin tracker.</span></div><button class="switch on" id="set-torrent-dht" aria-label="DHT"></button></div>
+              <div class="toggle-row"><div class="txt"><strong>PEX</strong><span>Intercambio de peers entre clientes.</span></div><button class="switch on" id="set-torrent-pex" aria-label="PEX"></button></div>
+              <div class="toggle-row"><div class="txt"><strong>uTP</strong><span>Transporte UDP para peers.</span></div><button class="switch on" id="set-torrent-utp" aria-label="uTP"></button></div>
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Seeding</strong><span>Permitir subir datos. Apagado por defecto.</span></div><button class="switch" id="set-torrent-seed" aria-label="Seeding"></button></div>
+            </div>
+          </div>
+          <div class="panel">
             <div class="panel-head"><h2>Interfaz</h2></div>
             <div class="panel-body">
               <div class="form-grid">
@@ -481,6 +497,7 @@
             <div class="progress-meta detail-progress-meta"><span id="detail-done-2">—</span><span id="detail-size">—</span></div>
             <div class="detail-stats">
               <div class="stat"><div class="k">Velocidad</div><div class="v" id="detail-speed">—</div></div>
+              <div class="stat"><div class="k">Subida</div><div class="v" id="detail-upload-speed">—</div></div>
               <div class="stat"><div class="k">Fuentes</div><div class="v" id="detail-sources">—</div></div>
               <div class="stat"><div class="k">Red</div><div class="v" id="detail-network">—</div></div>
               <div class="stat"><div class="k">Partes</div><div class="v" id="detail-parts">—</div></div>
@@ -550,12 +567,24 @@
 <!-- Modal añadir enlace -->
 <div class="modal" id="add-modal">
   <div class="modal-card">
-    <div class="drawer-head"><h2>Añadir enlace eD2k</h2><button class="icon-btn" id="add-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="drawer-head"><h2 id="add-title">Añadir descarga</h2><button class="icon-btn" id="add-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div class="modal-body">
-      <div class="field"><label>Enlace</label><input id="add-link" placeholder="ed2k://|file|nombre|tamaño|hash|/"></div>
-      <div class="field"><label>Carpeta de destino</label><input id="add-dir"></div>
-      <div class="field"><label>Prioridad</label><select id="add-priority"><option>Normal</option><option>Alta</option><option>Baja</option></select></div>
-      <p class="help" style="color:var(--faint);font-size:10.5px;margin:0">También puedes pegar varios enlaces separados por líneas.</p>
+      <div class="segmented add-tabs" style="margin-bottom:14px">
+        <button type="button" class="active" data-add-tab="ed2k">eD2k / Kad</button>
+        <button type="button" data-add-tab="torrent">Torrent</button>
+      </div>
+      <div data-add-panel="ed2k">
+        <div class="field"><label>Enlace</label><input id="add-link" placeholder="ed2k://|file|nombre|tamaño|hash|/"></div>
+        <div class="field"><label>Carpeta de destino</label><input id="add-dir"></div>
+        <div class="field"><label>Prioridad</label><select id="add-priority"><option>Normal</option><option>Alta</option><option>Baja</option></select></div>
+        <p class="help" style="color:var(--faint);font-size:10.5px;margin:0">También puedes pegar varios enlaces separados por líneas.</p>
+      </div>
+      <div data-add-panel="torrent" hidden>
+        <div class="field"><label>Magnet</label><input id="add-magnet" placeholder="magnet:?xt=urn:btih:…"></div>
+        <div class="field"><label>o archivo .torrent</label><input id="add-torrent-file" type="file" accept=".torrent,application/x-bittorrent"></div>
+        <div class="field"><label>Carpeta de destino</label><input id="add-torrent-dir"></div>
+        <p class="help" style="color:var(--faint);font-size:10.5px;margin:0">Un magnet descarga primero los metadatos. La carpeta debe estar dentro de la carpeta de torrents.</p>
+      </div>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="add-cancel">Cancelar</button><button class="btn primary" id="add-submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
   </div>

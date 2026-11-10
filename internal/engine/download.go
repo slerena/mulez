@@ -35,6 +35,7 @@ const (
 
 // DownloadSnapshot is the public view of a download.
 type DownloadSnapshot struct {
+	ID          string    `json:"id,omitempty"`
 	Hash        string    `json:"hash"`
 	Network     string    `json:"network"`
 	Name        string    `json:"name"`
@@ -53,6 +54,12 @@ type DownloadSnapshot struct {
 	SourceAddrs []string  `json:"source_addrs,omitempty"`
 	SharePaused bool      `json:"share_paused,omitempty"`
 	Uploaded    uint64    `json:"uploaded,omitempty"`
+	Speed       uint64    `json:"speed,omitempty"`
+	UploadSpeed uint64    `json:"upload_speed,omitempty"`
+	Ratio       float64   `json:"ratio,omitempty"`
+	Peers       int       `json:"peers,omitempty"`
+	Seeds       int       `json:"seeds,omitempty"`
+	Files       int       `json:"files,omitempty"`
 }
 
 // Download is one file being downloaded.
@@ -173,6 +180,7 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 		}
 	}
 	return DownloadSnapshot{
+		ID:          "ed2k:" + d.Hash.String(),
 		Hash:        d.Hash.String(),
 		Network:     normalizeNetwork(d.Network),
 		Name:        d.Name,

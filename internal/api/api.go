@@ -6,8 +6,10 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"mulez/internal/engine"
 	"mulez/internal/hash"
 	"mulez/internal/settings"
+	"mulez/internal/torrent"
 )
 
 //go:embed web/*
@@ -29,9 +32,10 @@ type API struct {
 	limiter  *auth.Limiter
 	secure   bool
 	settings *settings.Store
+	torrents *torrent.Manager
 }
 
-func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -46,6 +50,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		limiter:  auth.NewLimiter(5, 10*time.Minute, 5*time.Minute),
 		secure:   secure,
 		settings: settingsStore,
+		torrents: torrents,
 	}
 
 	public := http.NewServeMux()
@@ -70,6 +75,13 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/search", a.search)
 	protected.HandleFunc("GET /api/results", a.results)
 	protected.HandleFunc("GET /api/downloads", a.downloads)
+	protected.HandleFunc("GET /api/torrents", a.listTorrents)
+	protected.HandleFunc("POST /api/torrents", a.addTorrent)
+	protected.HandleFunc("POST /api/torrents/file", a.addTorrentFile)
+	protected.HandleFunc("GET /api/torrents/{id}", a.getTorrent)
+	protected.HandleFunc("GET /api/torrents/{id}/files", a.torrentFiles)
+	protected.HandleFunc("GET /api/torrents/{id}/peers", a.torrentPeers)
+	protected.HandleFunc("GET /api/torrents/{id}/trackers", a.torrentTrackers)
 	protected.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/pause", a.pauseDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
@@ -127,6 +139,18 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if next.TLSCert != old.TLSCert || next.TLSKey != old.TLSKey {
 		restart = append(restart, "tls")
+	}
+	if next.TorrentEnabled != old.TorrentEnabled {
+		restart = append(restart, "torrent_enabled")
+	}
+	if next.TorrentListenPort != old.TorrentListenPort {
+		restart = append(restart, "torrent_listen_port")
+	}
+	if next.TorrentDownloadDir != old.TorrentDownloadDir || next.TorrentMaxPeers != old.TorrentMaxPeers ||
+		next.TorrentDownloadKBps != old.TorrentDownloadKBps || next.TorrentUploadKBps != old.TorrentUploadKBps ||
+		next.TorrentDHT != old.TorrentDHT || next.TorrentPEX != old.TorrentPEX || next.TorrentUTP != old.TorrentUTP ||
+		next.TorrentSeed != old.TorrentSeed || next.TorrentIPFilterPath != old.TorrentIPFilterPath {
+		restart = append(restart, "torrent")
 	}
 	if err := a.settings.Set(next); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -203,7 +227,187 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) downloads(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.e.Downloads())
+	writeJSON(w, http.StatusOK, a.downloadSnapshots())
+}
+
+func (a *API) downloadSnapshots() []engine.DownloadSnapshot {
+	out := a.e.Downloads()
+	for i := range out {
+		if out[i].ID == "" {
+			out[i].ID = "ed2k:" + out[i].Hash
+		}
+	}
+	if a.torrents != nil {
+		for _, t := range a.torrents.List() {
+			out = append(out, engine.DownloadSnapshot{
+				ID: t.ID, Hash: t.Hash, Network: torrent.Network, Name: t.Name, Size: t.Size,
+				Done: t.Done, State: t.State, Error: t.Error, Parts: t.Parts, PartsDone: t.PartsDone,
+				Sources: t.Sources, Active: t.Peers, Path: t.Path, Dir: t.Dir, AddedAt: t.AddedAt,
+				PartMap: t.PartsMap, Uploaded: t.Uploaded, Speed: t.Speed, UploadSpeed: t.UploadSpeed, Ratio: t.Ratio,
+				Peers: t.Peers, Seeds: t.Seeds, Files: t.Files,
+			})
+		}
+	}
+	return out
+}
+
+func torrentID(id string) bool {
+	id = strings.TrimSpace(id)
+	if strings.HasPrefix(strings.ToLower(id), "torrent:") {
+		return true
+	}
+	return len(id) == 40 && !strings.Contains(id, ":")
+}
+
+func (a *API) torrentManager(w http.ResponseWriter) *torrent.Manager {
+	if a.torrents == nil || !a.torrents.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "torrent está desactivado; actívalo en Ajustes y reinicia el daemon")
+		return nil
+	}
+	return a.torrents
+}
+
+type addTorrentRequest struct {
+	Magnet string `json:"magnet"`
+	Dir    string `json:"dir"`
+}
+
+func (a *API) addTorrent(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	var req addTorrentRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if strings.TrimSpace(req.Magnet) == "" {
+		writeError(w, http.StatusBadRequest, "magnet is required")
+		return
+	}
+	snap, err := tm.AddMagnet(r.Context(), req.Magnet, req.Dir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, snap)
+}
+
+func (a *API) addTorrentFile(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 12<<20)
+	if err := r.ParseMultipartForm(12 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "multipart inválido")
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	f, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "falta el archivo .torrent")
+		return
+	}
+	defer f.Close()
+	if header.Size > 10<<20 {
+		writeError(w, http.StatusBadRequest, "el .torrent supera 10 MB")
+		return
+	}
+	tmp, err := os.CreateTemp("", "mulez-*.torrent")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	data, err := io.ReadAll(io.LimitReader(f, 10<<20+1))
+	if err != nil {
+		tmp.Close()
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(data) > 10<<20 {
+		tmp.Close()
+		writeError(w, http.StatusBadRequest, "el .torrent supera 10 MB")
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	snap, err := tm.AddTorrentFile(r.Context(), name, r.FormValue("dir"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, snap)
+}
+
+func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	writeJSON(w, http.StatusOK, tm.List())
+}
+
+func (a *API) getTorrent(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	snap, err := tm.Get(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (a *API) torrentFiles(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	files, err := tm.Files(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, files)
+}
+
+func (a *API) torrentPeers(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	peers, err := tm.Peers(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, peers)
+}
+
+func (a *API) torrentTrackers(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	trackers, err := tm.Trackers(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, trackers)
 }
 
 type downloadRequest struct {
@@ -249,12 +453,25 @@ func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) removeDownload(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	deleteFiles := r.URL.Query().Get("delete_files") != "0"
+	if torrentID(id) {
+		tm := a.torrentManager(w)
+		if tm == nil {
+			return
+		}
+		if err := tm.Remove(id, deleteFiles); err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
 	}
-	deleteFiles := r.URL.Query().Get("delete_files") != "0"
 	if err := a.e.RemoveDownload(h, deleteFiles); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -263,7 +480,20 @@ func (a *API) removeDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) pauseDownload(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		tm := a.torrentManager(w)
+		if tm == nil {
+			return
+		}
+		if err := tm.Pause(id); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
@@ -276,7 +506,20 @@ func (a *API) pauseDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) resumeDownload(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		tm := a.torrentManager(w)
+		if tm == nil {
+			return
+		}
+		if err := tm.Resume(id); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
@@ -289,7 +532,20 @@ func (a *API) resumeDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		tm := a.torrentManager(w)
+		if tm == nil {
+			return
+		}
+		if err := tm.Resume(id); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
@@ -302,7 +558,12 @@ func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) probePeers(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		writeJSON(w, http.StatusAccepted, engine.PeerProbeStatus{Results: []engine.PeerProbe{}})
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
@@ -316,7 +577,12 @@ func (a *API) probePeers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) peerProbes(w http.ResponseWriter, r *http.Request) {
-	h, err := hash.Parse(r.PathValue("hash"))
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		writeJSON(w, http.StatusOK, engine.PeerProbeStatus{Results: []engine.PeerProbe{}})
+		return
+	}
+	h, err := hash.Parse(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
@@ -476,9 +742,14 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	if !send(engine.Event{Type: "results", Results: a.e.Results()}) {
 		return
 	}
+	if !send(engine.Event{Type: "downloads", Downloads: a.downloadSnapshots()}) {
+		return
+	}
 
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
+	downloadTicker := time.NewTicker(2 * time.Second)
+	defer downloadTicker.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -487,7 +758,14 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			if ev.Type == "downloads" {
+				ev.Downloads = a.downloadSnapshots()
+			}
 			if !send(ev) {
+				return
+			}
+		case <-downloadTicker.C:
+			if !send(engine.Event{Type: "downloads", Downloads: a.downloadSnapshots()}) {
 				return
 			}
 		case <-ticker.C:

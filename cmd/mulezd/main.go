@@ -28,6 +28,7 @@ import (
 	"mulez/internal/engine"
 	"mulez/internal/settings"
 	"mulez/internal/tlsutil"
+	"mulez/internal/torrent"
 	"mulez/internal/version"
 )
 
@@ -95,6 +96,7 @@ func main() {
 	defaults.ListenAddr = *listenAddr
 	defaults.APIAddr = *apiAddr
 	defaults.DownloadDir = filepath.Join(*dataDir, "downloads")
+	defaults.TorrentDownloadDir = filepath.Join(*dataDir, "downloads", "torrents")
 	defaults.Server = *server
 	defaults.ServerMet = *serverMet
 	defaults.TLSCert = *tlsCert
@@ -157,6 +159,30 @@ func main() {
 	}
 	defer e.Close()
 
+	tm := torrent.New(torrent.Config{
+		Enabled:       cfg.TorrentEnabled,
+		DataDir:       *dataDir,
+		DownloadDir:   cfg.TorrentDownloadDir,
+		StatePath:     filepath.Join(*dataDir, "torrents.json"),
+		ListenPort:    cfg.TorrentListenPort,
+		DHT:           cfg.TorrentDHT,
+		PEX:           cfg.TorrentPEX,
+		UTP:           cfg.TorrentUTP,
+		Seed:          cfg.TorrentSeed,
+		MaxPeers:      cfg.TorrentMaxPeers,
+		DownloadKBps:  cfg.TorrentDownloadKBps,
+		UploadKBps:    cfg.TorrentUploadKBps,
+		IPFilterPath:  cfg.TorrentIPFilterPath,
+		ClientVersion: "MuleZ/" + version.Version,
+		Logger:        log,
+	})
+	if err := tm.Start(context.Background()); err != nil {
+		log.Error("cannot start torrent client", "err", err)
+		tm = nil
+	} else if tm.Enabled() {
+		defer tm.Close()
+	}
+
 	if serverMetPath != "" {
 		entries, err := loadServerMet(serverMetPath)
 		if err != nil {
@@ -203,7 +229,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              apiListen,
 		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st),
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

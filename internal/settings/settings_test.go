@@ -56,3 +56,27 @@ func TestDefaultConnectionLimits(t *testing.T) {
 		t.Fatal("expected max incoming per IP error")
 	}
 }
+
+func TestTorrentDefaultsAndValidation(t *testing.T) {
+	st := Defaults()
+	if st.TorrentEnabled || !st.TorrentDHT || !st.TorrentPEX || !st.TorrentUTP || st.TorrentSeed {
+		t.Fatalf("unsafe torrent defaults: %+v", st)
+	}
+	st.TorrentEnabled = true
+	st.TorrentListenPort = int(st.UDPPort)
+	if err := Validate(st); err == nil {
+		t.Fatal("expected torrent port conflict")
+	}
+	st = Defaults()
+	st.TorrentMaxPeers = 0
+	if err := Validate(st); err == nil {
+		t.Fatal("expected torrent max peers error")
+	}
+	st = Defaults()
+	st.TorrentDownloadDir = "/tmp/torrents"
+	st.TorrentEnabled = true
+	st.TorrentListenPort = 51413
+	if err := Validate(st); err != nil {
+		t.Fatalf("unexpected torrent settings error: %v", err)
+	}
+}
