@@ -92,7 +92,8 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - selección individual de archivos (las prioridades y la selección persisten),
 - seeding activable/desactivable por torrent, sin activarlo globalmente,
 - detalle de archivos, peers y trackers con estado real de announce,
-- historial gráfico de velocidad de bajada y subida.
+- historial gráfico de velocidad de bajada y subida,
+- búsquedas con pestañas independientes, filtro por subcadena y resultados eD2k + Kad unificados.
 
 Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se
 conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin
@@ -168,8 +169,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |
 | POST | `/api/disconnect` | desconectar |
-| POST | `/api/search` | `{"query":"texto","network":"all\|ed2k\|kad"}` |
-| GET | `/api/results` | resultados de búsqueda |
+| POST | `/api/search` | `{"query":"texto","network":"all\|ed2k\|kad"}`; devuelve `search_id` |
+| GET | `/api/results?search_id=...` | resultados de una búsqueda; sin ID, la activa |
 | POST | `/api/downloads` | `{"link":"ed2k://..."}` o `{"hash","size","name","client_id","port"}` |
 | GET | `/api/downloads` | descargas y progreso |
 | POST | `/api/downloads/{hash}/pause` | pausar una descarga |

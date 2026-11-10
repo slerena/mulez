@@ -86,11 +86,12 @@ const (
 )
 
 type kadSearch struct {
-	kind    kadSearchKind
-	query   string
-	size    uint64
-	started time.Time
-	sent    map[string]bool
+	kind     kadSearchKind
+	query    string
+	size     uint64
+	searchID string
+	started  time.Time
+	sent     map[string]bool
 }
 
 type kadContact struct {
@@ -996,7 +997,7 @@ func (k *kadNode) handleSearchRes(payload []byte, validKey bool) {
 	}
 	if len(files) > 0 {
 		k.e.log.Info("Kad search results", "query", search.query, "count", len(files))
-		k.e.onSearchResults(files)
+		k.e.onSearchResultsFor(search.searchID, files)
 	}
 }
 
@@ -1089,13 +1090,17 @@ func (k *kadNode) markSearchSent(target hash.Hash, key string) bool {
 	return true
 }
 
-func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string, size uint64) {
+func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string, size uint64, searchID ...string) {
 	k.mu.Lock()
 	if search, ok := k.searches[target]; ok && time.Since(search.started) < 30*time.Second {
 		k.mu.Unlock()
 		return
 	}
-	k.searches[target] = kadSearch{kind: kind, query: query, size: size, started: time.Now(), sent: make(map[string]bool)}
+	id := ""
+	if len(searchID) > 0 {
+		id = searchID[0]
+	}
+	k.searches[target] = kadSearch{kind: kind, query: query, size: size, searchID: id, started: time.Now(), sent: make(map[string]bool)}
 	k.lastSearchQuery = query
 	k.lastSearchAt = time.Now()
 	k.mu.Unlock()
@@ -1168,6 +1173,12 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 
 // SearchKeyword asks Kad for keyword results (one token at a time).
 func (e *Engine) SearchKeyword(query string) {
+	e.SearchKeywordFor(query, "")
+}
+
+// SearchKeywordFor tags Kad results with the UI search session that started
+// them.
+func (e *Engine) SearchKeywordFor(query, searchID string) {
 	e.mu.RLock()
 	k := e.kad
 	e.mu.RUnlock()
@@ -1181,7 +1192,7 @@ func (e *Engine) SearchKeyword(query string) {
 			continue
 		}
 		seen[token] = true
-		k.startSearch(kadWireHash(hash.Sum([]byte(token))), kadKindKeyword, token, 0)
+		k.startSearch(kadWireHash(hash.Sum([]byte(token))), kadKindKeyword, token, 0, searchID)
 		if len(seen) >= 4 {
 			break
 		}

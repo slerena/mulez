@@ -16,6 +16,10 @@ const state = {
   searchSortDir: -1,
   searchPage: 1,
   searchPageSize: 50,
+  searchTabs: [],
+  activeSearchID: null,
+  pendingSearch: null,
+  searchFilter: "",
   pendingDelete: null,
   detailHash: null,
   downloadEvents: {},
@@ -841,11 +845,86 @@ function sizeFromOption(value) {
   return Math.round(n * mult);
 }
 
+function findSearchTab(id) {
+  return (state.searchTabs || []).find((t) => t.id === id) || null;
+}
+
+function activeSearchTab() {
+  return findSearchTab(state.activeSearchID);
+}
+
+function ensureSearchTab(id) {
+  id = id || "current";
+  let tab = findSearchTab(id);
+  if (tab) return tab;
+  const pending = state.pendingSearch || {};
+  tab = {
+    id,
+    query: pending.query || (id === "current" ? "Resultados actuales" : "Búsqueda"),
+    network: pending.network || "all",
+    results: [],
+    filter: "",
+    page: 1,
+  };
+  state.searchTabs.push(tab);
+  return tab;
+}
+
+function renderSearchTabs() {
+  const panel = $("search-tabs-panel");
+  const box = $("search-tabs");
+  if (!panel || !box) return;
+  panel.hidden = !state.searchTabs.length;
+  box.innerHTML = state.searchTabs.map((tab) => `
+    <button class="search-tab ${tab.id === state.activeSearchID ? "active" : ""}" data-search-tab="${escapeHTML(tab.id)}" title="${escapeHTML(tab.query)}">
+      <span class="tab-label">${escapeHTML(tab.query)}</span>
+      <span class="tab-count">${tab.results.length}</span>
+      <span class="tab-close" role="button" aria-label="Cerrar búsqueda" data-close-search="${escapeHTML(tab.id)}">×</span>
+    </button>`).join("");
+}
+
+function activateSearchTab(id) {
+  const tab = findSearchTab(id);
+  if (!tab) return;
+  state.activeSearchID = tab.id;
+  state.results = tab.results || [];
+  state.searchFilter = tab.filter || "";
+  state.searchPage = tab.page || 1;
+  if ($("search-filter")) $("search-filter").value = state.searchFilter;
+  renderSearchTabs();
+  renderResults();
+}
+
+function closeSearchTab(id) {
+  const idx = state.searchTabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  state.searchTabs.splice(idx, 1);
+  if (state.activeSearchID === id) {
+    const next = state.searchTabs[Math.min(idx, state.searchTabs.length - 1)];
+    if (next) activateSearchTab(next.id);
+    else {
+      state.activeSearchID = null;
+      state.results = [];
+      state.searchFilter = "";
+      if ($("search-filter")) $("search-filter").value = "";
+      renderSearchTabs();
+      renderResults();
+    }
+  } else {
+    renderSearchTabs();
+  }
+}
+
 function filteredResults() {
   const type = ($("type") && $("type").value) || "Todos";
   const minSize = sizeFromOption(($("min") && $("min").value) || "Cualquiera");
   const minSources = Number(($("src") && $("src").value) || 0) || 0;
+  const needle = String(state.searchFilter || "").trim().toLowerCase();
   return (state.results || []).filter((r) => {
+    if (needle) {
+      const haystack = `${r.name || ""} ${r.hash || ""} ${r.type || ""}`.toLowerCase();
+      if (!haystack.includes(needle)) return false;
+    }
     if (type !== "Todos" && (r.type || "Otro") !== type) return false;
     if (minSize && (r.size || 0) < minSize) return false;
     if (minSources && (r.sources || 0) < minSources) return false;
@@ -869,6 +948,8 @@ function sortedResults(list) {
 }
 
 function renderResults() {
+  const tab = activeSearchTab();
+  if (tab) { tab.page = state.searchPage; tab.filter = state.searchFilter; }
   const all = filteredResults();
   const results = sortedResults(all);
   const pageSize = state.searchPageSize || 50;
@@ -1270,13 +1351,23 @@ async function search(event) {
   event.preventDefault();
   const query = $("q").value.trim();
   if (!query) { toast("Escribe algo que buscar."); return; }
+  const network = $("network") ? $("network").value : "all";
+  state.pendingSearch = { query, network };
   try {
-    state.searchPage = 1;
-    const network = $("network") ? $("network").value : "all";
-    await api("/api/search", { method: "POST", body: JSON.stringify({ query, network }) });
+    const res = await api("/api/search", { method: "POST", body: JSON.stringify({ query, network }) });
+    const id = res.search_id || `search-local-${Date.now()}`;
+    const tab = ensureSearchTab(id);
+    tab.query = query;
+    tab.network = network;
+    tab.page = 1;
+    state.searchTabs = state.searchTabs.filter((t) => t.id === id || t.id !== "current");
+    state.pendingSearch = null;
+    activateSearchTab(id);
     toast("Búsqueda iniciada");
-    setTimeout(refreshResults, 1500);
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    state.pendingSearch = null;
+    toast(err.message);
+  }
 }
 
 async function addResultDownload(hash) {
@@ -1463,7 +1554,12 @@ async function refreshDownloads() {
   renderDownloads();
 }
 async function refreshResults() {
-  state.results = await api("/api/results") || [];
+  const tab = activeSearchTab();
+  const id = tab && tab.id !== "current" ? `?search_id=${encodeURIComponent(tab.id)}` : "";
+  const results = await api(`/api/results${id}`) || [];
+  if (tab) tab.results = results;
+  state.results = results;
+  renderSearchTabs();
   renderResults();
 }
 async function refreshServers() {
@@ -1489,7 +1585,22 @@ function subscribeEvents() {
     let ev;
     try { ev = JSON.parse(msg.data); } catch (_) { return; }
     if (ev.type === "status" && ev.status) { state.status = ev.status; renderStatus(); }
-    if (ev.type === "results") { state.results = ev.results || []; renderResults(); }
+    if (ev.type === "results") {
+      if (!ev.search_id && !state.activeSearchID && !(ev.results || []).length) {
+        state.results = [];
+        return;
+      }
+      const id = ev.search_id || state.activeSearchID || "current";
+      const tab = ensureSearchTab(id);
+      tab.results = ev.results || [];
+      if (!tab.query || tab.query === "Búsqueda") tab.query = (state.pendingSearch && state.pendingSearch.query) || tab.query;
+      if (!state.activeSearchID || state.activeSearchID === id) {
+        state.activeSearchID = id;
+        state.results = tab.results;
+        renderResults();
+      }
+      renderSearchTabs();
+    }
     if (ev.type === "downloads") { state.downloads = ev.downloads || []; renderDownloads(); }
     if (ev.type === "event") {
       refreshRecentEvents().catch(() => {});
@@ -1583,6 +1694,19 @@ $("search-page-size").addEventListener("change", (e) => { state.searchPageSize =
 $("search-prev").addEventListener("click", () => { if (state.searchPage > 1) { state.searchPage--; renderResults(); } });
 $("search-next").addEventListener("click", () => { state.searchPage++; renderResults(); });
 $("search-refresh").addEventListener("click", () => { refreshResults().catch((err) => toast(err.message)); });
+$("search-filter").addEventListener("input", () => {
+  state.searchFilter = $("search-filter").value;
+  const tab = activeSearchTab();
+  if (tab) tab.filter = state.searchFilter;
+  state.searchPage = 1;
+  renderResults();
+});
+$("search-tabs").addEventListener("click", (e) => {
+  const close = e.target.closest("[data-close-search]");
+  if (close) { e.preventDefault(); e.stopPropagation(); closeSearchTab(close.dataset.closeSearch); return; }
+  const tab = e.target.closest("[data-search-tab]");
+  if (tab) activateSearchTab(tab.dataset.searchTab);
+});
 document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => sortResults(th.dataset.sort)));
 $("open-add").addEventListener("click", openAdd);
 $("add-close").addEventListener("click", closeAdd);

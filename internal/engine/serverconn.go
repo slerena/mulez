@@ -155,7 +155,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 				s.e.log.Debug("search tag", "name", t.Name, "name_id", t.NameID, "type", t.Type, "uint", t.Uint, "str", t.Str)
 			}
 		}
-		s.e.onSearchResults(results)
+		s.e.onSearchResultsFor(s.e.currentED2KSearchID(), results)
 		return nil
 
 	case ed2k.OpFoundSources:

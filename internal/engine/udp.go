@@ -192,7 +192,7 @@ func (e *Engine) handleServerUDP(p *wire.Packet, addr *net.UDPAddr) {
 			e.log.Debug("bad UDP search result", "from", addr.String(), "err", err)
 			return
 		}
-		e.onSearchResults([]SearchResult{searchResultFromED2K(*r)})
+		e.onSearchResultsFor(e.currentED2KSearchID(), []SearchResult{searchResultFromED2K(*r)})
 	case ed2k.OpGlobFoundSource:
 		f, err := ed2k.ParseFoundSources(p.Payload)
 		if err != nil {

@@ -221,11 +221,12 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "network must be all, ed2k or kad")
 		return
 	}
-	if err := a.e.SearchNetwork(req.Query, req.Network); err != nil {
+	id, err := a.e.SearchNetworkSession(req.Query, req.Network)
+	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "search started"})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "search started", "search_id": id})
 }
 
 func (a *API) downloads(w http.ResponseWriter, r *http.Request) {
@@ -753,7 +754,7 @@ func (a *API) setSharedFile(w http.ResponseWriter, r *http.Request, enabled bool
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.e.Results())
+	writeJSON(w, http.StatusOK, a.e.ResultsFor(r.URL.Query().Get("search_id")))
 }
 
 func (a *API) events(w http.ResponseWriter, r *http.Request) {

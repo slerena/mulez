@@ -78,9 +78,19 @@ type SearchResult struct {
 	Port     uint16 `json:"port"`
 }
 
+type searchSession struct {
+	id      string
+	query   string
+	network string
+	results []SearchResult
+	started time.Time
+	updated time.Time
+}
+
 // Event is sent to API/UI subscribers.
 type Event struct {
 	Type      string             `json:"type"`
+	SearchID  string             `json:"search_id,omitempty"`
 	Status    *Status            `json:"status,omitempty"`
 	Results   []SearchResult     `json:"results,omitempty"`
 	Downloads []DownloadSnapshot `json:"downloads,omitempty"`
@@ -95,6 +105,10 @@ type Engine struct {
 	mu                sync.RWMutex
 	status            Status
 	results           []SearchResult
+	searchID          string
+	searchSeq         uint64
+	searchSessions    map[string]*searchSession
+	lastED2KSearchID  string
 	server            *ServerConn
 	connectMu         sync.Mutex
 	connectGen        uint64
@@ -190,22 +204,23 @@ func New(cfg Config) *Engine {
 		cfg.Logger = slog.Default()
 	}
 	e := &Engine{
-		cfg:           cfg,
-		geo:           geo.New(),
-		activeByIP:    make(map[string]int),
-		uploadByIP:    make(map[string]int),
-		peerHashes:    make(map[string]hash.Hash),
-		downLimiter:   newRateLimiter(cfg.DownloadLimitKBps),
-		upLimiter:     newRateLimiter(cfg.UploadLimitKBps),
-		reconnectBase: 30 * time.Second,
-		reconnectMax:  5 * time.Minute,
-		log:           cfg.Logger,
-		subs:          make(map[int]chan Event),
-		downloads:     make(map[hash.Hash]*Download),
-		callbacks:     make(map[uint32]hash.Hash),
-		pendingReasks: make(map[string]hash.Hash),
-		pingInflight:  make(map[string]bool),
-		sourceScore:   make(map[string]int),
+		cfg:            cfg,
+		geo:            geo.New(),
+		activeByIP:     make(map[string]int),
+		uploadByIP:     make(map[string]int),
+		peerHashes:     make(map[string]hash.Hash),
+		downLimiter:    newRateLimiter(cfg.DownloadLimitKBps),
+		upLimiter:      newRateLimiter(cfg.UploadLimitKBps),
+		reconnectBase:  30 * time.Second,
+		reconnectMax:   5 * time.Minute,
+		log:            cfg.Logger,
+		subs:           make(map[int]chan Event),
+		downloads:      make(map[hash.Hash]*Download),
+		searchSessions: make(map[string]*searchSession),
+		callbacks:      make(map[uint32]hash.Hash),
+		pendingReasks:  make(map[string]hash.Hash),
+		pingInflight:   make(map[string]bool),
+		sourceScore:    make(map[string]int),
 		status: Status{
 			Updated: time.Now(),
 			UDPPort: cfg.UDPPort,
@@ -494,11 +509,7 @@ func (e *Engine) countryCode(addr string) string {
 
 // Results returns a copy of the current search results.
 func (e *Engine) Results() []SearchResult {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	out := make([]SearchResult, len(e.results))
-	copy(out, e.results)
-	return out
+	return e.ResultsFor(e.currentSearchID())
 }
 
 // Connect dials an eD2k server and sends the login request.
@@ -658,8 +669,17 @@ func (e *Engine) Search(query string) error {
 	return e.SearchNetwork(query, "all")
 }
 
-// SearchNetwork searches eD2k, Kad, or both.
+// SearchNetwork searches eD2k, Kad, or both and keeps the legacy single
+// result view for callers that do not need search sessions.
 func (e *Engine) SearchNetwork(query, network string) error {
+	_, err := e.SearchNetworkSession(query, network)
+	return err
+}
+
+// SearchNetworkSession starts a search and returns its stable session ID. All
+// eD2k and Kad results for that search are emitted with this ID, so the UI can
+// keep one tab per query.
+func (e *Engine) SearchNetworkSession(query, network string) (string, error) {
 	e.mu.RLock()
 	c := e.server
 	kad := e.kad
@@ -667,35 +687,70 @@ func (e *Engine) SearchNetwork(query, network string) error {
 	useED2K := network == "all" || network == "ed2k"
 	useKad := network == "all" || network == "kad"
 	if useED2K && c == nil && !useKad {
-		return errors.New("not connected to a server")
+		return "", errors.New("not connected to a server")
 	}
 	if useKad && kad == nil && !useED2K {
-		return errors.New("Kad is not running")
+		return "", errors.New("Kad is not running")
 	}
+	id := fmt.Sprintf("search-%d", atomic.AddUint64(&e.searchSeq, 1))
+	e.mu.Lock()
+	now := time.Now()
+	e.searchSessions[id] = &searchSession{id: id, query: query, network: network, started: now, updated: now}
+	e.searchID = id
+	e.results = nil
+	if useED2K {
+		e.lastED2KSearchID = id
+	} else {
+		e.lastED2KSearchID = ""
+	}
+	e.mu.Unlock()
+	e.emit(Event{Type: "results", SearchID: id, Results: []SearchResult{}})
+
 	if useED2K && c != nil {
 		payload, err := ed2k.BuildSearchRequest(query)
 		if err != nil {
-			return err
+			return id, err
 		}
-		e.mu.Lock()
-		e.results = nil
-		e.mu.Unlock()
-		e.emit(Event{Type: "results", Results: []SearchResult{}})
 		if err := c.Send(ed2k.OpSearchRequest, payload); err != nil {
-			return err
+			return id, err
 		}
 		e.sendGlobalSearch(query)
-	} else {
-		e.mu.Lock()
-		e.results = nil
-		e.mu.Unlock()
-		e.emit(Event{Type: "results", Results: []SearchResult{}})
 	}
 	if useKad {
-		e.SearchKeyword(query)
+		e.SearchKeywordFor(query, id)
 	}
 	e.RecordEvent("search", "info", "Búsqueda iniciada", fmt.Sprintf("Consulta: %s\nRed: %s", query, network))
-	return nil
+	return id, nil
+}
+
+func (e *Engine) currentSearchID() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.searchID
+}
+
+func (e *Engine) currentED2KSearchID() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.lastED2KSearchID
+}
+
+// ResultsFor returns the results of one search session. An empty ID returns
+// the current session.
+func (e *Engine) ResultsFor(id string) []SearchResult {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if id == "" {
+		id = e.searchID
+	}
+	if ss := e.searchSessions[id]; ss != nil {
+		out := make([]SearchResult, len(ss.results))
+		copy(out, ss.results)
+		return out
+	}
+	out := make([]SearchResult, len(e.results))
+	copy(out, e.results)
+	return out
 }
 
 // GetSources asks the server for sources of a file.
@@ -810,9 +865,37 @@ func (e *Engine) onServerMessage(text string) {
 }
 
 func (e *Engine) onSearchResults(results []SearchResult) {
+	e.onSearchResultsFor("", results)
+}
+
+func (e *Engine) onSearchResultsFor(id string, results []SearchResult) {
 	e.mu.Lock()
-	seen := make(map[string]bool, len(e.results))
-	for _, r := range e.results {
+	if id == "" {
+		id = e.searchID
+	}
+	ss := e.searchSessions[id]
+	if ss == nil {
+		// Legacy callers that do not know about sessions still get the
+		// previous single-result behaviour.
+		seen := make(map[string]bool, len(e.results))
+		for _, r := range e.results {
+			seen[r.Hash] = true
+		}
+		for _, r := range results {
+			if r.Hash == "" || seen[r.Hash] {
+				continue
+			}
+			seen[r.Hash] = true
+			e.results = append(e.results, r)
+		}
+		all := make([]SearchResult, len(e.results))
+		copy(all, e.results)
+		e.mu.Unlock()
+		e.emit(Event{Type: "results", Results: all})
+		return
+	}
+	seen := make(map[string]bool, len(ss.results))
+	for _, r := range ss.results {
 		seen[r.Hash] = true
 	}
 	for _, r := range results {
@@ -820,12 +903,16 @@ func (e *Engine) onSearchResults(results []SearchResult) {
 			continue
 		}
 		seen[r.Hash] = true
-		e.results = append(e.results, r)
+		ss.results = append(ss.results, r)
 	}
-	all := make([]SearchResult, len(e.results))
-	copy(all, e.results)
+	ss.updated = time.Now()
+	all := make([]SearchResult, len(ss.results))
+	copy(all, ss.results)
+	if id == e.searchID {
+		e.results = all
+	}
 	e.mu.Unlock()
-	e.emit(Event{Type: "results", Results: all})
+	e.emit(Event{Type: "results", SearchID: id, Results: all})
 	if len(results) > 0 {
 		e.RecordEvent("search", "ok", "Resultados de búsqueda recibidos", fmt.Sprintf("Nuevos resultados: %d\nTotal acumulado: %d", len(results), len(all)))
 	}
