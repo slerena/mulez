@@ -458,6 +458,12 @@ func (k *kadNode) closest(target hash.Hash, n int) []kadContact {
 }
 
 func kadDistanceLess(a, b, target hash.Hash) bool {
+	// Contact IDs arrive in Kad wire form (each 32-bit word reversed) and
+	// targets are kept in the same form. Kademlia's XOR distance is defined
+	// on the internal hash form, so normalize both before comparing.
+	a = kadWireHash(a)
+	b = kadWireHash(b)
+	target = kadWireHash(target)
 	for i := 0; i < 16; i++ {
 		da := a[i] ^ target[i]
 		db := b[i] ^ target[i]
@@ -471,6 +477,8 @@ func kadDistanceLess(a, b, target hash.Hash) bool {
 // kadBin is the real Kademlia routing bin: the number of leading zero bits
 // in the XOR distance. There are 160 possible bins.
 func kadBin(id, self hash.Hash) int {
+	id = kadWireHash(id)
+	self = kadWireHash(self)
 	for i := 0; i < 16; i++ {
 		d := id[i] ^ self[i]
 		for bit := 0; bit < 8; bit++ {
@@ -484,7 +492,7 @@ func kadBin(id, self hash.Hash) int {
 
 // kadBucket is the 32-bucket aggregate exposed by the web UI.
 func kadBucket(id, self hash.Hash) int {
-	return kadBin(id, self) / 5
+	return kadBin(kadWireHash(id), kadWireHash(self)) / 5
 }
 
 func (k *kadNode) markSeen(ip net.IP, port int) {
@@ -1456,7 +1464,9 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 		candidates := k.lookupResponders(target)
 		closest := make([]kadContact, 0, 64)
 		for _, c := range candidates {
-			d := binary.BigEndian.Uint32(c.ID[:4]) ^ binary.BigEndian.Uint32(target[:4])
+			ci := kadWireHash(c.ID)
+			ti := kadWireHash(target)
+			d := binary.BigEndian.Uint32(ci[:4]) ^ binary.BigEndian.Uint32(ti[:4])
 			if uint64(d) <= 16777216 {
 				closest = append(closest, c)
 				if len(closest) >= 64 {

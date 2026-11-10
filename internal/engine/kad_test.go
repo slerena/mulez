@@ -155,3 +155,15 @@ func TestKadVerifyKeyStable(t *testing.T) {
 		t.Fatalf("keys a=%d b=%d c=%d", a, b, c)
 	}
 }
+
+func TestKadDistanceUsesInternalOrder(t *testing.T) {
+	// File hash 4BB8... and node 4BB0... are close in Kad internal order.
+	target := kadWireHash(hash.Sum([]byte("x")))
+	// overwrite with the known pair in wire form
+	target = kadWireHash([16]byte{0x4B, 0xB8, 0x7A, 0xA8, 0xE0, 0x3C, 0x08, 0xB3, 0xB5, 0x63, 0x8F, 0x9B, 0x42, 0x9A, 0x86, 0xD2})
+	near := kadWireHash([16]byte{0x4B, 0xB0, 0xCE, 0xDB, 0x46, 0x82, 0x4E, 0x6B, 0x4D, 0x0C, 0x7A, 0xB2, 0xEA, 0x4E, 0x11, 0xAA})
+	far := kadWireHash([16]byte{0xFF, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	if !kadDistanceLess(near, far, target) {
+		t.Fatal("near contact should sort before far contact")
+	}
+}
