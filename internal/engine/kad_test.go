@@ -167,3 +167,47 @@ func TestKadDistanceUsesInternalOrder(t *testing.T) {
 		t.Fatal("near contact should sort before far contact")
 	}
 }
+
+func TestKadSourceResponseParser(t *testing.T) {
+	file := hash.Sum([]byte("source-target"))
+	target := kadWireHash(file)
+	user := hash.Sum([]byte("source-user"))
+	srcIP := net.ParseIP("192.0.2.10")
+	tags := []wire.Tag{
+		wire.NewTagUint8(0xFF, 1),
+		wire.NewTagUint32(0xFE, 0x0A01A8C0), // network-order IP, as Kad sends it
+		wire.NewTagUint16(0xFD, 4662),
+		wire.NewTagUint16(0xFC, 4672),
+	}
+	var body bytes.Buffer
+	body.Write(target[:])
+	var count [2]byte
+	binary.LittleEndian.PutUint16(count[:], 1)
+	body.Write(count[:])
+	body.Write(user[:])
+	body.WriteByte(byte(len(tags)))
+	for _, tag := range tags {
+		raw, err := tag.MarshalKad()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.Write(raw)
+	}
+	var payload bytes.Buffer
+	payload.Write(make([]byte, 16)) // sender ID
+	payload.Write(body.Bytes())
+
+	e := New(Config{ClientName: "source-parser", ListenPort: 4662, Logger: testLogger()})
+	d := &Download{Hash: file, Size: 100, Sources: []string{}, State: DownloadQueued}
+	e.downloads[file] = d
+	e.downloadOrder = []hash.Hash{file}
+	k := &kadNode{e: e, id: hash.Sum([]byte("self")), searches: map[hash.Hash]kadSearch{
+		target: {kind: kadKindSource, size: 100, sent: map[string]bool{}},
+	}}
+	k.handleSearchRes(payload.Bytes(), true)
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if len(d.Sources) != 1 || d.Sources[0] != net.JoinHostPort(srcIP.String(), "4662") {
+		t.Fatalf("sources = %v", d.Sources)
+	}
+}
