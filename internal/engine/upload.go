@@ -120,6 +120,7 @@ func (e *Engine) SetSharing(enabled bool) {
 	for _, c := range conns {
 		_ = c.Close()
 	}
+	e.cancelUploadWaiters(nil)
 }
 
 // SetFileSharing pauses or resumes sharing one completed file.
@@ -143,6 +144,7 @@ func (e *Engine) SetFileSharing(h hash.Hash, enabled bool) error {
 		for _, c := range conns {
 			_ = c.Close()
 		}
+		e.cancelUploadWaiters(func(uh hash.Hash) bool { return uh == h })
 	}
 	if enabled {
 		go e.offerFiles()

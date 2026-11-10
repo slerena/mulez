@@ -900,6 +900,7 @@ func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error 
 	if ha, err := ed2k.ParseHelloAnswer(helloPacket.Payload); err == nil {
 		peerUDP = peerUDPPort(ha.Tags)
 		peerVer = peerUDPVersion(ha.Tags)
+		e.rememberPeerHash(peerAddr, ha.UserHash)
 	}
 	_ = e.sendEmuleInfo(conn)
 	return e.downloadFile(conn, d, f, peerAddr, peerUDP, peerVer)

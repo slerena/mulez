@@ -32,6 +32,7 @@ type Config struct {
 	MaxIncomingConns  int
 	MaxIncomingPerIP  int
 	MaxUploadSlots    int
+	MaxUploadsPerIP   int
 	DownloadLimitKBps int
 	UploadLimitKBps   int
 	DisableSharing    bool
@@ -105,7 +106,11 @@ type Engine struct {
 	manualDisconnect  bool
 	activeConns       int
 	activeByIP        map[string]int
-	uploadGate        *uploadGate
+	uploadQueueMu     sync.Mutex
+	uploadQueue       []*uploadTicket
+	uploadActive      int
+	uploadByIP        map[string]int
+	peerHashes        map[string]hash.Hash
 	downLimiter       *rateLimiter
 	upLimiter         *rateLimiter
 	downloads         map[hash.Hash]*Download
@@ -170,6 +175,9 @@ func New(cfg Config) *Engine {
 	if cfg.MaxUploadSlots < 1 {
 		cfg.MaxUploadSlots = 8
 	}
+	if cfg.MaxUploadsPerIP < 1 {
+		cfg.MaxUploadsPerIP = 2
+	}
 	if cfg.DownloadDir == "" {
 		cfg.DownloadDir = "./downloads"
 	}
@@ -184,7 +192,8 @@ func New(cfg Config) *Engine {
 		cfg:           cfg,
 		geo:           geo.New(),
 		activeByIP:    make(map[string]int),
-		uploadGate:    newUploadGate(cfg.MaxUploadSlots),
+		uploadByIP:    make(map[string]int),
+		peerHashes:    make(map[string]hash.Hash),
 		downLimiter:   newRateLimiter(cfg.DownloadLimitKBps),
 		upLimiter:     newRateLimiter(cfg.UploadLimitKBps),
 		reconnectBase: 30 * time.Second,
@@ -853,3 +862,22 @@ func ptr[T any](v T) *T { return &v }
 
 // IPToHighID exposes the conversion for tests and tools.
 func IPToHighID(ip net.IP) uint32 { return ed2k.HighIDFromIP(ip) }
+
+func (e *Engine) rememberPeerHash(addr string, h hash.Hash) {
+	if addr == "" || h.IsZero() {
+		return
+	}
+	e.mu.Lock()
+	if len(e.peerHashes) > 4096 {
+		e.peerHashes = make(map[string]hash.Hash)
+	}
+	e.peerHashes[addr] = h
+	e.mu.Unlock()
+}
+
+func (e *Engine) peerHash(addr string) hash.Hash {
+	e.mu.RLock()
+	h := e.peerHashes[addr]
+	e.mu.RUnlock()
+	return h
+}

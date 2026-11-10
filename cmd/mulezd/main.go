@@ -139,6 +139,7 @@ func main() {
 		MaxIncomingConns:  cfg.MaxIncomingConns,
 		MaxIncomingPerIP:  cfg.MaxIncomingPerIP,
 		MaxUploadSlots:    cfg.MaxUploadSlots,
+		MaxUploadsPerIP:   cfg.MaxUploadsPerIP,
 		DownloadLimitKBps: cfg.DownloadLimitKBps,
 		UploadLimitKBps:   cfg.UploadLimitKBps,
 		DisableSharing:    !cfg.ShareCompleted,

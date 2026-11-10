@@ -25,6 +25,7 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 	type source struct {
 		id   uint32
 		port uint16
+		hash hash.Hash
 	}
 	seen := make(map[string]bool)
 	sources := make([]source, 0, len(addrs))
@@ -49,7 +50,11 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 		if ed2k.IsLowID(id) {
 			continue
 		}
-		sources = append(sources, source{id: id, port: uint16(port)})
+		userHash := e.peerHash(addr)
+		if sx2 && userHash.IsZero() {
+			continue
+		}
+		sources = append(sources, source{id: id, port: uint16(port), hash: userHash})
 		if len(sources) >= 100 {
 			break
 		}
@@ -59,12 +64,12 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 	}
 
 	var b bytes.Buffer
-	b.Write(h[:])
 	if sx2 {
 		b.WriteByte(2) // SourceExchange2 version
-		writeU16(&b, 0)
+		b.Write(h[:])
 		writeU16(&b, uint16(len(sources)))
 	} else {
+		b.Write(h[:])
 		writeU16(&b, uint16(len(sources)))
 	}
 	for _, s := range sources {
@@ -75,7 +80,7 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 		writeU32(&b, 0) // server IP, unknown
 		writeU16(&b, 0) // server port, unknown
 		if sx2 {
-			b.Write(make([]byte, 16)) // user hash, unknown
+			b.Write(s.hash[:])
 		}
 	}
 	return b.Bytes(), true
@@ -87,15 +92,17 @@ func (e *Engine) handleSourceExchangeAnswer(payload []byte, sx2 bool) {
 		return
 	}
 	var h hash.Hash
-	copy(h[:], payload[:16])
 	off := 16
 	version := byte(0)
 	if sx2 {
-		if len(payload) < 21 {
+		if len(payload) < 19 {
 			return
 		}
-		version = payload[16]
-		off = 21
+		version = payload[0]
+		copy(h[:], payload[1:17])
+		off = 19
+	} else {
+		copy(h[:], payload[:16])
 	}
 	if len(payload) < off+2 {
 		return
@@ -125,7 +132,13 @@ func (e *Engine) handleSourceExchangeAnswer(payload []byte, sx2 bool) {
 		if !validPeerIP(ip) {
 			continue
 		}
-		e.startDownload(d, net.JoinHostPort(ip.String(), strconv.Itoa(int(port))))
+		addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(port)))
+		if sx2 && entrySize >= 28 {
+			var userHash hash.Hash
+			copy(userHash[:], entry[12:28])
+			e.rememberPeerHash(addr, userHash)
+		}
+		e.startDownload(d, addr)
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -66,6 +67,7 @@ func (e *Engine) Close() {
 	if udp != nil {
 		_ = udp.Close()
 	}
+	e.cancelUploadWaiters(nil)
 	e.Disconnect()
 	if e.saveCancel != nil {
 		e.saveCancel()
@@ -150,6 +152,7 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		e.log.Debug("incoming peer hello invalid", "peer", c.RemoteAddr().String(), "err", err)
 		return
 	}
+	e.rememberPeerHash(c.RemoteAddr().String(), hello.UserHash)
 	if h := e.takeCallback(hello.ClientID); !h.IsZero() {
 		d := e.findDownload(h)
 		if d != nil {
@@ -286,6 +289,12 @@ func (e *Engine) serveLoop(c net.Conn) {
 	e.ensureUpload(c)
 	defer e.removeUpload(c)
 	var current *Download
+	var ticket *uploadTicket
+	defer func() {
+		if ticket != nil {
+			e.releaseUploadTicket(ticket)
+		}
+	}()
 	for {
 		p, err := readPacket(c)
 		if err != nil {
@@ -370,6 +379,22 @@ func (e *Engine) serveLoop(c net.Conn) {
 				continue
 			}
 			e.setUploadFile(c, current.Hash, current.Name)
+			if ticket != nil {
+				e.releaseUploadTicket(ticket)
+				ticket = nil
+			}
+			ticket, rank, immediate := e.acquireUploadTicket(c, current.Hash)
+			if !immediate {
+				var rankBuf [2]byte
+				binary.LittleEndian.PutUint16(rankBuf[:], rank)
+				if err := sendPeer(c, wire.ProtocolEMule, ed2k.OpQueueRanking, rankBuf[:]); err != nil {
+					e.cancelUploadTicket(ticket)
+					return
+				}
+				if !e.waitUploadTicket(ticket) {
+					return
+				}
+			}
 			if err := sendPeer(c, wire.ProtocolED2K, ed2k.OpAcceptUploadReq, nil); err != nil {
 				return
 			}
@@ -430,8 +455,6 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 	if path == "" {
 		return errors.New("file is not complete")
 	}
-	e.uploadGate.acquire()
-	defer e.uploadGate.release()
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -445,6 +468,17 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 		}
 		if uint64(end) >= size {
 			return fmt.Errorf("range %d-%d beyond file size %d", start, end, size)
+		}
+		if end-start+1 > uint32(hash.BlockSize) {
+			return fmt.Errorf("range %d-%d exceeds block size", start, end)
+		}
+		for j := 0; j < i; j++ {
+			if req.Ends[j] <= req.Starts[j] {
+				continue
+			}
+			if start <= req.Ends[j] && req.Starts[j] <= end {
+				return fmt.Errorf("overlapping ranges %d-%d and %d-%d", req.Starts[j], req.Ends[j], start, end)
+			}
 		}
 		n := int(end-start) + 1
 		buf := make([]byte, n)

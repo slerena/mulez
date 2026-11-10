@@ -43,7 +43,7 @@ func TestValidate(t *testing.T) {
 
 func TestDefaultConnectionLimits(t *testing.T) {
 	st := Defaults()
-	if st.MaxIncomingConns != 128 || st.MaxIncomingPerIP != 8 || st.MaxUploadSlots != 8 {
+	if st.MaxIncomingConns != 128 || st.MaxIncomingPerIP != 8 || st.MaxUploadSlots != 8 || st.MaxUploadsPerIP != 2 {
 		t.Fatalf("unsafe defaults: %+v", st)
 	}
 	st.MaxIncomingConns = 7

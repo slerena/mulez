@@ -935,6 +935,7 @@ function renderSettings() {
   $("set-dl-limit").value = s.download_limit_kbps || 0;
   $("set-ul-limit").value = s.upload_limit_kbps || 0;
   $("set-upload-slots").value = s.max_upload_slots || 8;
+  $("set-uploads-per-ip").value = s.max_uploads_per_ip || 2;
   $("set-share").classList.toggle("on", !!s.share_completed);
   $("set-language").value = s.language || "es";
   $("set-debug-events").classList.toggle("on", !!s.debug_events);
@@ -964,6 +965,7 @@ function readSettingsForm() {
     download_limit_kbps: Number($("set-dl-limit").value) || 0,
     upload_limit_kbps: Number($("set-ul-limit").value) || 0,
     max_upload_slots: Number($("set-upload-slots").value) || 8,
+    max_uploads_per_ip: Number($("set-uploads-per-ip").value) || 2,
     share_completed: $("set-share").classList.contains("on"),
     theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
     language: $("set-language").value,

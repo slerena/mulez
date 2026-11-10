@@ -74,3 +74,31 @@ func TestSourceExchangeAnswer(t *testing.T) {
 		t.Fatalf("source port = %d", port)
 	}
 }
+
+func TestSourceExchange2UsesKnownUserHash(t *testing.T) {
+	e := New(Config{ClientName: "sx2-test", ListenPort: 4662, Logger: testLogger()})
+	h := hash.Sum([]byte("sx2"))
+	user := hash.Sum([]byte("peer-user"))
+	e.downloads[h] = &Download{Hash: h, Sources: []string{"1.2.3.4:5000", "5.6.7.8:6000"}}
+	e.rememberPeerHash("1.2.3.4:5000", user)
+	defer func() {
+		e.mu.Lock()
+		delete(e.downloads, h)
+		e.mu.Unlock()
+	}()
+	body, ok := e.buildSourceExchangeAnswer(h, true)
+	if !ok {
+		t.Fatal("no SX2 answer")
+	}
+	if body[0] != 2 {
+		t.Fatalf("version = %d", body[0])
+	}
+	if count := binary.LittleEndian.Uint16(body[17:19]); count != 1 {
+		t.Fatalf("count = %d, want 1 (source without user hash must be omitted)", count)
+	}
+	var got hash.Hash
+	copy(got[:], body[31:47])
+	if got != user {
+		t.Fatalf("user hash = %s, want %s", got, user)
+	}
+}

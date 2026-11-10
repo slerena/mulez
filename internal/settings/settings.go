@@ -31,6 +31,7 @@ type Settings struct {
 	MaxIncomingConns     int    `json:"max_incoming_connections"`
 	MaxIncomingPerIP     int    `json:"max_incoming_per_ip"`
 	MaxUploadSlots       int    `json:"max_upload_slots"`
+	MaxUploadsPerIP      int    `json:"max_uploads_per_ip"`
 	ReaskIntervalSeconds int    `json:"reask_interval_seconds"`
 	DownloadLimitKBps    int    `json:"download_limit_kbps"`
 	UploadLimitKBps      int    `json:"upload_limit_kbps"`
@@ -54,6 +55,7 @@ func Defaults() Settings {
 		MaxIncomingConns:     128,
 		MaxIncomingPerIP:     8,
 		MaxUploadSlots:       8,
+		MaxUploadsPerIP:      2,
 		ReaskIntervalSeconds: 60,
 		ShareCompleted:       true,
 		Theme:                "dark",
@@ -180,6 +182,9 @@ func mergeDefaults(st *Settings, d Settings) {
 	if st.MaxUploadSlots == 0 {
 		st.MaxUploadSlots = d.MaxUploadSlots
 	}
+	if st.MaxUploadsPerIP == 0 {
+		st.MaxUploadsPerIP = d.MaxUploadsPerIP
+	}
 	if st.ReaskIntervalSeconds == 0 {
 		st.ReaskIntervalSeconds = d.ReaskIntervalSeconds
 	}
@@ -215,6 +220,9 @@ func Validate(st Settings) error {
 	}
 	if st.MaxUploadSlots < 1 || st.MaxUploadSlots > 64 {
 		return errors.New("settings: max upload slots must be 1..64")
+	}
+	if st.MaxUploadsPerIP < 1 || st.MaxUploadsPerIP > 32 {
+		return errors.New("settings: max uploads per IP must be 1..32")
 	}
 	if st.ReaskIntervalSeconds < 10 || st.ReaskIntervalSeconds > 86400 {
 		return errors.New("settings: reask interval must be 10..86400 seconds")
