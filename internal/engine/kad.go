@@ -90,6 +90,7 @@ type kadSearch struct {
 	query   string
 	size    uint64
 	started time.Time
+	sent    map[string]bool
 }
 
 type kadContact struct {
@@ -869,7 +870,26 @@ func (k *kadNode) handleRes(payload []byte, ip net.IP, port int) {
 		k.lookupHits[target] = hits
 	}
 	hits[key] = time.Now()
+	search, hasSourceSearch := k.searches[target]
+	lateSource := hasSourceSearch && search.kind == kadKindSource && !search.sent[key]
+	if lateSource {
+		if search.sent == nil {
+			search.sent = make(map[string]bool)
+		}
+		search.sent[key] = true
+		k.searches[target] = search
+	}
+	responder := k.contacts[key]
 	k.mu.Unlock()
+	if lateSource {
+		if responder.IP == nil {
+			responder = kadContact{IP: ip, UDPPort: uint16(port)}
+		}
+		k.mu.Lock()
+		k.requests++
+		k.mu.Unlock()
+		k.sendSearchRequest(responder, target, kadKindSource, search.size)
+	}
 	count := int(payload[16])
 	k.e.log.Debug("Kad find-node response", "from", net.JoinHostPort(ip.String(), strconv.Itoa(port)), "contacts", count)
 	off := 17
@@ -1011,13 +1031,51 @@ func kadWireHash(h hash.Hash) hash.Hash {
 	return out
 }
 
+func (k *kadNode) sendSearchRequest(c kadContact, target hash.Hash, kind kadSearchKind, size uint64) {
+	var payload bytes.Buffer
+	payload.Write(target[:])
+	var start [2]byte
+	payload.Write(start[:])
+	var opcode byte = kadSearchKey
+	if kind == kadKindSource {
+		opcode = kadSearchSource
+		var sizeBuf [8]byte
+		binary.LittleEndian.PutUint64(sizeBuf[:], size)
+		payload.Write(sizeBuf[:])
+	}
+	if c.Version >= 6 && !c.ID.IsZero() {
+		if err := k.sendKadObfuscated(c, opcode, payload.Bytes()); err == nil {
+			return
+		}
+	}
+	k.send(c, opcode, payload.Bytes())
+}
+
+func (k *kadNode) markSearchSent(target hash.Hash, key string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	search, ok := k.searches[target]
+	if !ok {
+		return false
+	}
+	if search.sent == nil {
+		search.sent = make(map[string]bool)
+	}
+	if search.sent[key] {
+		return false
+	}
+	search.sent[key] = true
+	k.searches[target] = search
+	return true
+}
+
 func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string, size uint64) {
 	k.mu.Lock()
 	if search, ok := k.searches[target]; ok && time.Since(search.started) < 30*time.Second {
 		k.mu.Unlock()
 		return
 	}
-	k.searches[target] = kadSearch{kind: kind, query: query, size: size, started: time.Now()}
+	k.searches[target] = kadSearch{kind: kind, query: query, size: size, started: time.Now(), sent: make(map[string]bool)}
 	k.lastSearchQuery = query
 	k.lastSearchAt = time.Now()
 	k.mu.Unlock()
@@ -1060,32 +1118,14 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 			contacts = k.closest(target, 1000)
 		}
 		for _, c := range contacts {
+			key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
+			if !k.markSearchSent(target, key) {
+				continue
+			}
 			k.mu.Lock()
 			k.requests++
 			k.mu.Unlock()
-			var payload bytes.Buffer
-			payload.Write(target[:])
-			var tmp [2]byte
-			binary.LittleEndian.PutUint16(tmp[:], 0)
-			payload.Write(tmp[:])
-			if kind == kadKindSource {
-				var sizeBuf [8]byte
-				binary.LittleEndian.PutUint64(sizeBuf[:], size)
-				payload.Write(sizeBuf[:])
-				if c.Version >= 6 {
-					if err := k.sendKadObfuscated(c, kadSearchSource, payload.Bytes()); err == nil {
-						continue
-					}
-				}
-				k.send(c, kadSearchSource, payload.Bytes())
-			} else {
-				if c.Version >= 6 {
-					if err := k.sendKadObfuscated(c, kadSearchKey, payload.Bytes()); err == nil {
-						continue
-					}
-				}
-				k.send(c, kadSearchKey, payload.Bytes())
-			}
+			k.sendSearchRequest(c, target, kind, size)
 		}
 		k.e.log.Info("Kad search request sent", "target", target.String(), "nodes", len(contacts), "kind", kind)
 	}()
