@@ -1055,7 +1055,10 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 			time.Sleep(400 * time.Millisecond)
 		}
 		time.Sleep(300 * time.Millisecond)
-		contacts := k.closest(target, 128)
+		contacts := k.lookupResponders(target)
+		if len(contacts) == 0 {
+			contacts = k.closest(target, 1000)
+		}
 		for _, c := range contacts {
 			k.mu.Lock()
 			k.requests++
