@@ -80,3 +80,21 @@ func TestTorrentDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("unexpected torrent settings error: %v", err)
 	}
 }
+
+func TestDLNADefaultsAndValidation(t *testing.T) {
+	st := Defaults()
+	if st.DLNAEnabled || st.DLNAPort != 8200 || st.DLNAFriendlyName != "MuleZ" {
+		t.Fatalf("unexpected DLNA defaults: %+v", st)
+	}
+	st.DLNAEnabled = true
+	st.DLNAPort = 8080
+	if err := Validate(st); err == nil {
+		t.Fatal("expected DLNA/API port conflict")
+	}
+	st = Defaults()
+	st.DLNAEnabled = true
+	st.DLNAPort = 8200
+	if err := Validate(st); err != nil {
+		t.Fatalf("unexpected DLNA error: %v", err)
+	}
+}

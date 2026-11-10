@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const CurrentVersion = 2
+const CurrentVersion = 3
 
 type Settings struct {
 	Version              int    `json:"version"`
@@ -53,6 +53,10 @@ type Settings struct {
 	TorrentDownloadKBps int    `json:"torrent_download_kbps"`
 	TorrentUploadKBps   int    `json:"torrent_upload_kbps"`
 	TorrentIPFilterPath string `json:"torrent_ip_filter_path,omitempty"`
+
+	DLNAEnabled      bool   `json:"dlna_enabled"`
+	DLNAPort         int    `json:"dlna_port"`
+	DLNAFriendlyName string `json:"dlna_friendly_name"`
 }
 
 func Defaults() Settings {
@@ -79,6 +83,8 @@ func Defaults() Settings {
 		TorrentUTP:           true,
 		TorrentSeed:          false,
 		TorrentMaxPeers:      50,
+		DLNAPort:             8200,
+		DLNAFriendlyName:     "MuleZ",
 	}
 }
 
@@ -105,13 +111,23 @@ func Open(path string, defaults Settings) (*Store, error) {
 		return nil, fmt.Errorf("settings file %s: %w", path, err)
 	}
 	if st.Version == 0 {
-		st.Version = CurrentVersion
+		st.Version = 1
 	}
 	if st.Version < 2 {
 		// v2 introduced BitTorrent. Keep the safe defaults for older files.
 		st.TorrentDHT = true
 		st.TorrentPEX = true
 		st.TorrentUTP = true
+		st.Version = 2
+	}
+	if st.Version < 3 {
+		// v3 introduced the built-in DLNA server.
+		if st.DLNAPort == 0 {
+			st.DLNAPort = 8200
+		}
+		if st.DLNAFriendlyName == "" {
+			st.DLNAFriendlyName = "MuleZ"
+		}
 		st.Version = CurrentVersion
 	}
 	mergeDefaults(&st, defaults)
@@ -229,6 +245,12 @@ func mergeDefaults(st *Settings, d Settings) {
 	if st.TorrentMaxPeers == 0 {
 		st.TorrentMaxPeers = d.TorrentMaxPeers
 	}
+	if st.DLNAPort == 0 {
+		st.DLNAPort = d.DLNAPort
+	}
+	if st.DLNAFriendlyName == "" {
+		st.DLNAFriendlyName = d.DLNAFriendlyName
+	}
 }
 
 func Validate(st Settings) error {
@@ -284,6 +306,21 @@ func Validate(st Settings) error {
 		_, listenPort, _ := splitHostPort(st.ListenAddr)
 		if port, err := strconv.Atoi(listenPort); err == nil && (st.TorrentListenPort == port || st.TorrentListenPort == int(st.UDPPort)) {
 			return errors.New("settings: torrent port must differ from eD2k TCP/UDP ports")
+		}
+	}
+	if st.DLNAEnabled {
+		if strings.TrimSpace(st.DLNAFriendlyName) == "" {
+			return errors.New("settings: DLNA friendly name is required")
+		}
+		if st.DLNAPort < 1 || st.DLNAPort > 65535 {
+			return errors.New("settings: DLNA port must be 1..65535")
+		}
+		_, listenPort, _ := splitHostPort(st.ListenAddr)
+		listenNum, _ := strconv.Atoi(listenPort)
+		_, apiPort, _ := splitHostPort(st.APIAddr)
+		apiNum, _ := strconv.Atoi(apiPort)
+		if st.DLNAPort == listenNum || st.DLNAPort == int(st.UDPPort) || st.DLNAPort == apiNum || st.DLNAPort == 1900 {
+			return errors.New("settings: DLNA port conflicts with another MuleZ port")
 		}
 	}
 	switch st.Theme {

@@ -30,6 +30,7 @@ const state = {
   probes: {},
   probeTimers: {},
   sharing: null,
+  dlna: null,
   kadNodes: [],
   events: [],
   eventsTotal: 0,
@@ -1176,6 +1177,21 @@ function renderServers() {
   });
 }
 
+function renderDLNAStatus() {
+  const d = state.dlna || {};
+  if ($("dlna-status")) {
+    $("dlna-status").textContent = d.running ? `${d.files || 0} archivos · activo` : (d.enabled ? "no iniciado" : "desactivado");
+  }
+  if ($("dlna-url")) $("dlna-url").textContent = d.url || "—";
+}
+
+async function refreshDLNA() {
+  try {
+    state.dlna = await api("/api/dlna");
+    renderDLNAStatus();
+  } catch (_) {}
+}
+
 function renderSettings() {
   const s = state.settings;
   if (!s) return;
@@ -1205,6 +1221,10 @@ function renderSettings() {
   if ($("set-torrent-pex")) $("set-torrent-pex").classList.toggle("on", s.torrent_pex !== false);
   if ($("set-torrent-utp")) $("set-torrent-utp").classList.toggle("on", s.torrent_utp !== false);
   if ($("set-torrent-seed")) $("set-torrent-seed").classList.toggle("on", !!s.torrent_seed);
+  if ($("set-dlna-enabled")) $("set-dlna-enabled").classList.toggle("on", !!s.dlna_enabled);
+  if ($("set-dlna-name")) $("set-dlna-name").value = s.dlna_friendly_name || "MuleZ";
+  if ($("set-dlna-port")) $("set-dlna-port").value = s.dlna_port || 8200;
+  renderDLNAStatus();
   $("set-language").value = s.language || "es";
   $("set-debug-events").classList.toggle("on", !!s.debug_events);
   $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
@@ -1246,6 +1266,9 @@ function readSettingsForm() {
     torrent_pex: $("set-torrent-pex") ? $("set-torrent-pex").classList.contains("on") : (base.torrent_pex !== false),
     torrent_utp: $("set-torrent-utp") ? $("set-torrent-utp").classList.contains("on") : (base.torrent_utp !== false),
     torrent_seed: $("set-torrent-seed") ? $("set-torrent-seed").classList.contains("on") : !!base.torrent_seed,
+    dlna_enabled: $("set-dlna-enabled") ? $("set-dlna-enabled").classList.contains("on") : !!base.dlna_enabled,
+    dlna_port: $("set-dlna-port") ? Number($("set-dlna-port").value) || 8200 : (base.dlna_port || 8200),
+    dlna_friendly_name: $("set-dlna-name") ? $("set-dlna-name").value.trim() : (base.dlna_friendly_name || "MuleZ"),
     theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
@@ -1573,7 +1596,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents(), refreshKadNodes()]);
+  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA()]);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
 }
 
@@ -1682,6 +1705,13 @@ document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("cl
 $("settings-theme").addEventListener("change", (e) => setTheme(e.target.value === "Claro" ? "light" : e.target.value === "Automático" ? "auto" : "dark", false));
 $("settings-density").addEventListener("change", (e) => setDensity(e.target.value));
 $("settings-save").addEventListener("click", saveSettings);
+$("dlna-rescan")?.addEventListener("click", async () => {
+  try {
+    state.dlna = await api("/api/dlna/rescan", { method: "POST" });
+    renderDLNAStatus();
+    toast("Biblioteca DLNA actualizada");
+  } catch (err) { toast(err.message); }
+});
 $("settings-discard").addEventListener("click", () => { if (state.settings) renderSettings(); toast("Cambios descartados"); });
 $("auth-change").addEventListener("click", changePassword);
 $("logout-btn").addEventListener("click", logout);

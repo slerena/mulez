@@ -93,12 +93,28 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - seeding activable/desactivable por torrent, sin activarlo globalmente,
 - detalle de archivos, peers y trackers con estado real de announce,
 - historial gráfico de velocidad de bajada y subida,
-- búsquedas con pestañas independientes, filtro por subcadena y resultados eD2k + Kad unificados.
+- búsquedas con pestañas independientes, filtro por subcadena y resultados eD2k + Kad unificados,
+- servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV.
 
 Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se
 conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin
 volver a pedir metadata. La carpeta de destino debe quedar dentro de la carpeta
 de torrents configurada. Consulta [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md).
+
+## DLNA / Smart TV
+
+MuleZ incluye un servidor DLNA/UPnP propio, sin depender de `minidlna`:
+
+- descubre la carpeta de descargas por SSDP,
+- expone ContentDirectory SOAP y un servidor HTTP con `Range`,
+- la TV lo ve como **MuleZ**,
+- funciona con MP4/MKV/AVI y otros formatos según los códecs del televisor,
+- no usa autenticación: está pensado para la LAN.
+
+Se activa en **Ajustes → DLNA / TV** y requiere reiniciar el daemon. El puerto
+por defecto es `8200`; SSDP usa `1900/UDP`. La carpeta de descargas se
+reindexa cada 30 segundos y también se puede forzar desde la API. Ver
+[`docs/DLNA.md`](docs/DLNA.md).
 
 ## Persistencia y resume
 
@@ -128,6 +144,21 @@ La máquina de pruebas es **192.0.2.10** y el router redirige TCP
 
 > Solo hay TCP redirigido. eD2k TCP/HighID funciona; para reasks UDP, búsqueda
 > global de fuentes y Kad hay que abrir también UDP 12000–12010.
+
+## DLNA / Smart TV
+
+MuleZ incluye un servidor DLNA/UPnP propio, sin depender de `minidlna`:
+
+- descubre la carpeta de descargas por SSDP,
+- expone ContentDirectory SOAP y un servidor HTTP con `Range`,
+- la TV lo ve como **MuleZ**,
+- funciona con MP4/MKV/AVI y otros formatos según los códecs del televisor,
+- no usa autenticación: está pensado para la LAN.
+
+Se activa en **Ajustes → DLNA / TV** y requiere reiniciar el daemon. El puerto
+por defecto es `8200`; SSDP usa `1900/UDP`. La carpeta de descargas se
+reindexa cada 30 segundos y también se puede forzar desde la API. Ver
+[`docs/DLNA.md`](docs/DLNA.md).
 
 ## Persistencia y resume
 
@@ -179,6 +210,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/downloads/{hash}/probe` | sondear TCP/hello/fichero de todas las fuentes |
 | GET | `/api/downloads/{hash}/peers` | resultado del sondeo de fuentes |
 | DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
+| GET | `/api/dlna` | estado del servidor DLNA |
+| POST | `/api/dlna/rescan` | reindexar la biblioteca DLNA |
 | GET | `/api/torrents` | lista de torrents |
 | POST | `/api/torrents` | `{"magnet":"...","dir":"..."}` |
 | POST | `/api/torrents/file` | subida multipart de un `.torrent` |
@@ -208,6 +241,7 @@ Todas las rutas `/api/*` salvo `login` y `health` requieren sesión.
   riesgos.
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — puertos y pruebas reales.
 - [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md) — plan y fases de BitTorrent.
+- [`docs/DLNA.md`](docs/DLNA.md) — servidor DLNA y uso desde la TV.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — licencias de dependencias.
 - Kad: nodo bootstrap desde `nodes.dat`, tabla de contactos, `FIND_NODE` y
   `SEARCH_SOURCE` por hash; `nodes.dat` se descarga de
@@ -229,6 +263,7 @@ internal/fakeserver/   servidor y peer falsos
 internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks, UDP
 internal/store/        persistencia atómica del estado
 internal/torrent/      manager BitTorrent (anacrolix/torrent)
+internal/dlna/         servidor DLNA/UPnP + SSDP + HTTP Range
 internal/api/          HTTP API + web embebida
 ```
 

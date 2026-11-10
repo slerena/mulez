@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mulez/internal/auth"
+	"mulez/internal/dlna"
 	"mulez/internal/engine"
 	"mulez/internal/hash"
 	"mulez/internal/settings"
@@ -33,9 +34,10 @@ type API struct {
 	secure   bool
 	settings *settings.Store
 	torrents *torrent.Manager
+	dlna     *dlna.Server
 }
 
-func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -51,6 +53,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		secure:   secure,
 		settings: settingsStore,
 		torrents: torrents,
+		dlna:     dlnaServer,
 	}
 
 	public := http.NewServeMux()
@@ -75,6 +78,8 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/search", a.search)
 	protected.HandleFunc("GET /api/results", a.results)
 	protected.HandleFunc("GET /api/downloads", a.downloads)
+	protected.HandleFunc("GET /api/dlna", a.dlnaStatus)
+	protected.HandleFunc("POST /api/dlna/rescan", a.dlnaRescan)
 	protected.HandleFunc("GET /api/torrents", a.listTorrents)
 	protected.HandleFunc("POST /api/torrents", a.addTorrent)
 	protected.HandleFunc("POST /api/torrents/file", a.addTorrentFile)
@@ -153,6 +158,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		next.TorrentDHT != old.TorrentDHT || next.TorrentPEX != old.TorrentPEX || next.TorrentUTP != old.TorrentUTP ||
 		next.TorrentSeed != old.TorrentSeed || next.TorrentIPFilterPath != old.TorrentIPFilterPath {
 		restart = append(restart, "torrent")
+	}
+	if next.DLNAEnabled != old.DLNAEnabled || next.DLNAPort != old.DLNAPort || next.DLNAFriendlyName != old.DLNAFriendlyName {
+		restart = append(restart, "dlna")
 	}
 	if err := a.settings.Set(next); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -355,6 +363,27 @@ func (a *API) addTorrentFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, snap)
+}
+
+func (a *API) dlnaStatus(w http.ResponseWriter, r *http.Request) {
+	if a.dlna == nil {
+		writeJSON(w, http.StatusOK, dlna.Status{Enabled: false})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.dlna.Status())
+}
+
+func (a *API) dlnaRescan(w http.ResponseWriter, r *http.Request) {
+	if a.dlna == nil {
+		writeError(w, http.StatusServiceUnavailable, "DLNA is not available")
+		return
+	}
+	status, err := a.dlna.Rescan()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {

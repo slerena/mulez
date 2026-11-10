@@ -24,6 +24,7 @@ import (
 
 	"mulez/internal/api"
 	"mulez/internal/auth"
+	"mulez/internal/dlna"
 	"mulez/internal/ed2k"
 	"mulez/internal/engine"
 	"mulez/internal/settings"
@@ -97,6 +98,7 @@ func main() {
 	defaults.APIAddr = *apiAddr
 	defaults.DownloadDir = filepath.Join(*dataDir, "downloads")
 	defaults.TorrentDownloadDir = filepath.Join(*dataDir, "downloads", "torrents")
+
 	defaults.Server = *server
 	defaults.ServerMet = *serverMet
 	defaults.TLSCert = *tlsCert
@@ -183,6 +185,20 @@ func main() {
 		defer tm.Close()
 	}
 
+	dlnaServer := dlna.New(dlna.Config{
+		Enabled:      cfg.DLNAEnabled,
+		Root:         cfg.DownloadDir,
+		Port:         cfg.DLNAPort,
+		FriendlyName: cfg.DLNAFriendlyName,
+		Logger:       log,
+	})
+	if err := dlnaServer.Start(context.Background()); err != nil {
+		log.Error("cannot start DLNA server", "err", err)
+		dlnaServer = nil
+	} else if cfg.DLNAEnabled {
+		defer dlnaServer.Close()
+	}
+
 	if serverMetPath != "" {
 		entries, err := loadServerMet(serverMetPath)
 		if err != nil {
@@ -229,7 +245,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              apiListen,
 		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm),
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

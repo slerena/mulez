@@ -398,6 +398,16 @@
             </div>
           </div>
           <div class="panel">
+            <div class="panel-head"><h2>DLNA / TV</h2><span class="hint" id="dlna-status">—</span></div>
+            <div class="panel-body form-grid">
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Activar servidor DLNA</strong><span>La tele verá las descargas como servidor multimedia. Requiere reinicio.</span></div><button class="switch" id="set-dlna-enabled" aria-label="Activar DLNA"></button></div>
+              <div class="field"><label>Nombre visible en la TV</label><input id="set-dlna-name"></div>
+              <div class="field"><label>Puerto DLNA</label><input id="set-dlna-port" inputmode="numeric"></div>
+              <div class="field" style="grid-column:1/-1"><label>Estado</label><div class="form-row"><span class="mono" id="dlna-url">—</span><button class="btn small ghost" id="dlna-rescan"><svg class="icon"><use href="#i-refresh"/></svg>Reexplorar</button></div></div>
+              <p class="help" style="grid-column:1/-1;color:var(--faint);font-size:10.5px;margin:0">Comparte la carpeta de descargas en la LAN sin autenticación. La TV debe estar en la misma red.</p>
+            </div>
+          </div>
+          <div class="panel">
             <div class="panel-head"><h2>Interfaz</h2></div>
             <div class="panel-body">
               <div class="form-grid">
