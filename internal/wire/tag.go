@@ -88,6 +88,17 @@ func NewNamedUint32(name string, v uint32) Tag {
 // and short-string types, as eMule extensions do; otherwise it writes the
 // classic fixed-width types.
 func (t Tag) Marshal(newStyle bool) ([]byte, error) {
+	return t.marshal(newStyle, false)
+}
+
+// MarshalKad encodes a tag in the classic form Kad uses: the name is always
+// a uint16 length followed by the name bytes, never the compact one-byte ID
+// form of eD2k. eMule's Kad reader rejects the compact form.
+func (t Tag) MarshalKad() ([]byte, error) {
+	return t.marshal(false, true)
+}
+
+func (t Tag) marshal(newStyle, classic bool) ([]byte, error) {
 	typ := t.Type
 	if newStyle {
 		typ = t.compactType()
@@ -103,6 +114,10 @@ func (t Tag) Marshal(newStyle bool) ([]byte, error) {
 		b.WriteByte(byte(typ))
 		writeUint16(&b, uint16(len(t.Name)))
 		b.WriteString(t.Name)
+	} else if classic {
+		b.WriteByte(byte(typ))
+		writeUint16(&b, 1)
+		b.WriteByte(t.NameID)
 	} else {
 		b.WriteByte(byte(typ) | 0x80)
 		b.WriteByte(t.NameID)

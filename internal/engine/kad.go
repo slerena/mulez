@@ -1296,9 +1296,8 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 	sourceTags := []wire.Tag{
 		wire.NewTagUint8(0xFF, 1), // high-ID ed2k source
 		wire.NewTagUint16(0xFD, cfg.ListenPort),
-		wire.NewTagUint16(0xFC, cfg.UDPPort),
 		sizeTag,
-		wire.NewTagUint8(0xF3, 0), // encryption options: no TCP obfuscation
+		wire.NewTagUint8(0xF3, 3), // crypt supported + requested
 	}
 	var sourceBody bytes.Buffer
 	wireFileHash := kadWireHash(h)
@@ -1307,7 +1306,7 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 	sourceBody.Write(wireUserHash[:])
 	sourceBody.WriteByte(byte(len(sourceTags)))
 	for _, t := range sourceTags {
-		raw, err := t.Marshal(false)
+		raw, err := t.MarshalKad()
 		if err != nil {
 			return
 		}
@@ -1337,7 +1336,7 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		body.Write(wireFileHash[:])
 		body.WriteByte(byte(len(keyTags)))
 		for _, t := range keyTags {
-			raw, err := t.Marshal(false)
+			raw, err := t.MarshalKad()
 			if err != nil {
 				return
 			}

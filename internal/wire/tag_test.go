@@ -149,3 +149,14 @@ func FuzzReadTag(f *testing.F) {
 		}
 	})
 }
+
+func TestKadTagUsesClassicName(t *testing.T) {
+	raw, err := NewTagUint8(0xFF, 1).MarshalKad()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x09, 0x01, 0x00, 0xFF, 0x01}
+	if !bytes.Equal(raw, want) {
+		t.Fatalf("kad tag = %x, want %x", raw, want)
+	}
+}
