@@ -1200,7 +1200,7 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		}
 		sourceBody.Write(raw)
 	}
-	k.startPublish(h, kadPublishSrc, sourceBody.Bytes())
+	k.startPublish(kadWireHash(h), kadPublishSrc, sourceBody.Bytes())
 
 	// Publish the file under its meaningful name keywords.
 	keyTags := []wire.Tag{
