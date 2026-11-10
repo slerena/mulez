@@ -137,11 +137,21 @@ func TestDecryptKadObfuscated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, senderKey, ok := decryptKadObfuscated(raw, id)
+	p, senderKey, ok := decryptKadObfuscated(raw, id, 0)
 	if !ok {
 		t.Fatal("could not decrypt")
 	}
 	if senderKey != 12345 || p.Opcode != kadPing || !bytes.Equal(p.Payload, payload) {
 		t.Fatalf("got op=%#x key=%d payload=%x", p.Opcode, senderKey, p.Payload)
+	}
+}
+
+func TestKadVerifyKeyStable(t *testing.T) {
+	ip := net.ParseIP("192.0.2.10")
+	a := kadVerifyKey(12345, ip)
+	b := kadVerifyKey(12345, ip)
+	c := kadVerifyKey(12345, net.ParseIP("192.0.2.11"))
+	if a == 0 || a != b || a == c {
+		t.Fatalf("keys a=%d b=%d c=%d", a, b, c)
 	}
 }

@@ -106,6 +106,7 @@ type kadContact struct {
 type kadNode struct {
 	e         *Engine
 	id        hash.Hash
+	udpSecret uint32
 	tcpPort   uint16
 	udpPort   uint16
 	nodesPath string
@@ -145,9 +146,16 @@ func (e *Engine) startKad() {
 		e.kadID = id
 		e.mu.Unlock()
 	}
+	var secretBuf [4]byte
+	_, _ = rand.Read(secretBuf[:])
+	secret := binary.LittleEndian.Uint32(secretBuf[:])
+	if secret == 0 {
+		secret = 1
+	}
 	k := &kadNode{
 		e:         e,
 		id:        id,
+		udpSecret: secret,
 		tcpPort:   e.cfg.ListenPort,
 		udpPort:   e.cfg.UDPPort,
 		nodesPath: e.cfg.KadNodesPath,
@@ -549,6 +557,23 @@ func (k *kadNode) send(c kadContact, opcode byte, payload []byte) {
 
 // sendKadObfuscated sends a Kad2 packet encrypted with the target node ID,
 // matching the obfuscation modern eMule/aMule peers use for v6+ contacts.
+// kadVerifyKey is aMule's CPrefs::GetUDPVerifyKey: a stable per-peer key
+// derived from our secret and the peer address.
+func kadVerifyKey(secret uint32, ip net.IP) uint32 {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		ip4 = net.IPv4zero.To4()
+	}
+	clientID := binary.LittleEndian.Uint32(ip4)
+	buf := make([]byte, 8)
+	binary.LittleEndian.PutUint32(buf[0:4], clientID)
+	binary.LittleEndian.PutUint32(buf[4:8], secret)
+	sum := md5.Sum(buf)
+	x := binary.LittleEndian.Uint32(sum[0:4]) ^ binary.LittleEndian.Uint32(sum[4:8]) ^
+		binary.LittleEndian.Uint32(sum[8:12]) ^ binary.LittleEndian.Uint32(sum[12:16])
+	return x%0xFFFFFFFE + 1
+}
+
 func buildKadObfuscated(target hash.Hash, opcode byte, payload []byte, receiverKey, senderKey uint32) ([]byte, error) {
 	var randomPart [2]byte
 	if _, err := rand.Read(randomPart[:]); err != nil {
@@ -591,7 +616,11 @@ func (k *kadNode) sendKadObfuscated(c kadContact, opcode byte, payload []byte) e
 	}
 	addr := &net.UDPAddr{IP: c.IP.To4(), Port: int(c.UDPPort)}
 	key := k.udpKey(c.IP, c.UDPPort)
-	raw, err := buildKadObfuscated(c.ID, opcode, payload, key, 0)
+	var senderKey uint32
+	if opcode == kadPublishKey || opcode == kadPublishSrc {
+		senderKey = kadVerifyKey(k.udpSecret, c.IP)
+	}
+	raw, err := buildKadObfuscated(c.ID, opcode, payload, key, senderKey)
 	if err != nil {
 		return err
 	}
@@ -629,33 +658,45 @@ func (k *kadNode) rememberUDPKey(ip net.IP, port uint16, key uint32) {
 
 // decryptKadObfuscated opens a node-ID-keyed Kad datagram and returns the
 // inner packet plus the peer's sender verify key.
-func decryptKadObfuscated(raw []byte, id hash.Hash) (*wire.Packet, uint32, bool) {
-	if len(raw) < 18 || raw[0]&0x01 != 0 || raw[0]&0x02 != 0 {
+func decryptKadObfuscated(raw []byte, id hash.Hash, receiverKey uint32) (*wire.Packet, uint32, bool) {
+	if len(raw) < 18 || raw[0]&0x01 != 0 {
 		return nil, 0, false
 	}
-	keyData := make([]byte, 18)
-	copy(keyData[:16], id[:])
-	copy(keyData[16:], raw[1:3])
-	sum := md5.Sum(keyData)
-	cipher, err := rc4.NewCipher(sum[:])
-	if err != nil {
-		return nil, 0, false
+	var keyParts [][]byte
+	if raw[0]&0x02 == 0 {
+		keyParts = append(keyParts, id[:])
 	}
-	stream := make([]byte, len(raw)-3)
-	cipher.XORKeyStream(stream, raw[3:])
-	if binary.LittleEndian.Uint32(stream[:4]) != 0x395F2EC1 {
-		return nil, 0, false
+	if receiverKey != 0 {
+		var kb [4]byte
+		binary.LittleEndian.PutUint32(kb[:], receiverKey)
+		keyParts = append(keyParts, kb[:])
 	}
-	pad := int(stream[4])
-	if len(stream) < 13+pad+2 {
-		return nil, 0, false
+	for _, part := range keyParts {
+		keyData := make([]byte, len(part)+2)
+		copy(keyData, part)
+		copy(keyData[len(part):], raw[1:3])
+		sum := md5.Sum(keyData)
+		cipher, err := rc4.NewCipher(sum[:])
+		if err != nil {
+			continue
+		}
+		stream := make([]byte, len(raw)-3)
+		cipher.XORKeyStream(stream, raw[3:])
+		if len(stream) < 15 || binary.LittleEndian.Uint32(stream[:4]) != 0x395F2EC1 {
+			continue
+		}
+		pad := int(stream[4])
+		if len(stream) < 13+pad+2 {
+			continue
+		}
+		senderKey := binary.LittleEndian.Uint32(stream[9+pad : 13+pad])
+		body := stream[13+pad:]
+		if body[0] != wire.ProtocolKad || len(body) < 2 {
+			continue
+		}
+		return &wire.Packet{Protocol: wire.ProtocolKad, Opcode: body[1], Payload: body[2:]}, senderKey, true
 	}
-	senderKey := binary.LittleEndian.Uint32(stream[9+pad : 13+pad])
-	body := stream[13+pad:]
-	if body[0] != wire.ProtocolKad || len(body) < 2 {
-		return nil, 0, false
-	}
-	return &wire.Packet{Protocol: wire.ProtocolKad, Opcode: body[1], Payload: body[2:]}, senderKey, true
+	return nil, 0, false
 }
 
 func (k *kadNode) handle(p *wire.Packet, addr *net.UDPAddr) {
@@ -1248,17 +1289,22 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		return
 	}
 
+	sizeTag := wire.NewTagUint32(0x02, uint32(size))
+	if size > 0xFFFFFFFF {
+		sizeTag = wire.NewTagUint64(0x02, size)
+	}
 	sourceTags := []wire.Tag{
 		wire.NewTagUint8(0xFF, 1), // high-ID ed2k source
 		wire.NewTagUint16(0xFD, cfg.ListenPort),
 		wire.NewTagUint16(0xFC, cfg.UDPPort),
-		wire.NewTagUint64(0x02, size),
+		sizeTag,
 		wire.NewTagUint8(0xF3, 0), // encryption options: no TCP obfuscation
 	}
 	var sourceBody bytes.Buffer
 	wireFileHash := kadWireHash(h)
 	sourceBody.Write(wireFileHash[:])
-	sourceBody.Write(k.e.cfg.UserHash[:])
+	wireUserHash := kadWireHash(k.e.cfg.UserHash)
+	sourceBody.Write(wireUserHash[:])
 	sourceBody.WriteByte(byte(len(sourceTags)))
 	for _, t := range sourceTags {
 		raw, err := t.Marshal(false)
@@ -1412,7 +1458,8 @@ func (e *Engine) handleKadEncrypted(raw []byte, addr *net.UDPAddr) bool {
 	if k == nil {
 		return false
 	}
-	p, senderKey, ok := decryptKadObfuscated(raw, k.id)
+	receiverKey := kadVerifyKey(k.udpSecret, addr.IP)
+	p, senderKey, ok := decryptKadObfuscated(raw, k.id, receiverKey)
 	if !ok {
 		return false
 	}
