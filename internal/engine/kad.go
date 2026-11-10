@@ -41,7 +41,7 @@ const (
 	kadPing         = 0x60
 	kadPong         = 0x61
 	kadVersion      = 8
-	kadBucketSize   = 40
+	kadBucketSize   = 80
 	kadContactTTL   = 2 * time.Hour
 
 	kadTagSourceIP   = 0xFE
@@ -403,7 +403,7 @@ func (k *kadNode) addContact(c kadContact) {
 			delete(k.contacts, oldestKey)
 		}
 	}
-	if len(k.contacts) > 1024 {
+	if len(k.contacts) > 4096 {
 		// Absolute safety cap; bucket limits should normally hit first.
 		type pair struct {
 			key string
@@ -414,7 +414,7 @@ func (k *kadNode) addContact(c kadContact) {
 			all = append(all, pair{key, c.LastSeen})
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
-		for i := 0; i < len(all)-900; i++ {
+		for i := 0; i < len(all)-3600; i++ {
 			delete(k.contacts, all[i].key)
 		}
 	}
