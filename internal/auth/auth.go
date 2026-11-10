@@ -25,7 +25,6 @@ import (
 const (
 	CurrentVersion = 1
 	DefaultUser    = "admin"
-	MinPasswordLen = 10
 	MaxPasswordLen = 1024
 	SessionCookie  = "mulez_session"
 )
@@ -251,10 +250,12 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
-// ValidatePassword enforces the minimum policy and rejects control chars.
+// ValidatePassword only rejects empty passwords, overlong passwords and
+// passwords containing control characters. Length is intentionally not
+// enforced beyond the maximum.
 func ValidatePassword(password string) error {
-	if len(password) < MinPasswordLen {
-		return fmt.Errorf("auth: password must be at least %d characters", MinPasswordLen)
+	if password == "" {
+		return errors.New("auth: password is required")
 	}
 	if len(password) > MaxPasswordLen {
 		return errors.New("auth: password is too long")

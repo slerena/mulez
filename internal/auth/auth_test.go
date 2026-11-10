@@ -70,8 +70,11 @@ func TestSetExistingKeepsUsernameAndReloads(t *testing.T) {
 }
 
 func TestPasswordPolicy(t *testing.T) {
-	if ValidatePassword("short") == nil {
-		t.Fatal("short password accepted")
+	if ValidatePassword("") == nil {
+		t.Fatal("empty password accepted")
+	}
+	if ValidatePassword("short") != nil {
+		t.Fatal("short non-empty password rejected")
 	}
 	if ValidatePassword("long-enough-password") != nil {
 		t.Fatal("valid password rejected")
