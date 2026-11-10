@@ -1469,11 +1469,8 @@ func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 			return
 		}
 		for _, c := range closest {
-			if c.Version >= 6 {
-				if err := k.sendKadObfuscated(c, opcode, payload); err == nil {
-					continue
-				}
-			}
+			// Plaintext publishing is accepted by eMule/aMule and avoids
+			// depending on a per-peer UDP key for the first publish.
 			k.send(c, opcode, payload)
 		}
 		k.e.log.Info("Kad publish sent", "target", target.String(), "opcode", opcode, "nodes", len(closest))
