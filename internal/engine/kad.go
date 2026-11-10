@@ -1128,6 +1128,21 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 		}
 		time.Sleep(300 * time.Millisecond)
 		contacts := k.lookupResponders(target)
+		// Always include the closest table nodes as storage-point candidates;
+		// responders alone can miss the node that actually holds the index.
+		for _, c := range k.closest(target, 8) {
+			key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
+			seen := false
+			for _, existing := range contacts {
+				if net.JoinHostPort(existing.IP.String(), strconv.Itoa(int(existing.UDPPort))) == key {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				contacts = append(contacts, c)
+			}
+		}
 		if len(contacts) == 0 {
 			contacts = k.closest(target, 1000)
 		}
