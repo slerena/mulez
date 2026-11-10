@@ -26,6 +26,11 @@ func (e *Engine) udpLoop(conn *net.UDPConn) {
 			e.log.Debug("udp read failed", "err", err)
 			continue
 		}
+		if n >= 16 && buf[0] != wire.ProtocolED2K && buf[0] != wire.ProtocolEMule && buf[0] != wire.ProtocolKad && buf[0] != wire.ProtocolKadPacked && buf[0] != wire.ProtocolPacked {
+			if e.handleKadEncrypted(buf[:n], addr) {
+				continue
+			}
+		}
 		p, err := wire.ParseUDP(buf[:n])
 		if err != nil {
 			e.RecordEvent("protocol", "warn", "Datagrama UDP inválido", fmt.Sprintf("Desde: %s\nBytes: %d\nError: %v", addr.String(), n, err))

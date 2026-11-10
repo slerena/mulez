@@ -56,7 +56,7 @@ func TestContactBytesRoundTrip(t *testing.T) {
 func TestKadObfuscatedPacketRoundTrip(t *testing.T) {
 	target := hash.Sum([]byte("kad-target"))
 	wanted := []byte{0xE4, kadSearchKey, 1, 2, 3, 4}
-	raw, err := buildKadObfuscated(target, kadSearchKey, wanted[2:])
+	raw, err := buildKadObfuscated(target, kadSearchKey, wanted[2:], 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +127,21 @@ func TestKadSourceIPEndian(t *testing.T) {
 	want := net.ParseIP("192.0.2.10")
 	if !got.Equal(want) {
 		t.Fatalf("ip = %s, want %s", got, want)
+	}
+}
+
+func TestDecryptKadObfuscated(t *testing.T) {
+	id := hash.Sum([]byte("our-kad-id"))
+	payload := []byte{1, 2, 3, 4}
+	raw, err := buildKadObfuscated(id, kadPing, payload, 0, 12345)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, senderKey, ok := decryptKadObfuscated(raw, id)
+	if !ok {
+		t.Fatal("could not decrypt")
+	}
+	if senderKey != 12345 || p.Opcode != kadPing || !bytes.Equal(p.Payload, payload) {
+		t.Fatalf("got op=%#x key=%d payload=%x", p.Opcode, senderKey, p.Payload)
 	}
 }
