@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"mulez/internal/auth"
 	"mulez/internal/dlna"
 	"mulez/internal/engine"
+	"mulez/internal/fileman"
 	"mulez/internal/hash"
 	"mulez/internal/settings"
 	"mulez/internal/torrent"
@@ -79,6 +82,12 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/search", a.search)
 	protected.HandleFunc("GET /api/results", a.results)
 	protected.HandleFunc("GET /api/downloads", a.downloads)
+	protected.HandleFunc("GET /api/files", a.listFiles)
+	protected.HandleFunc("GET /api/files/overview", a.filesOverview)
+	protected.HandleFunc("POST /api/files/mkdir", a.mkdirFile)
+	protected.HandleFunc("POST /api/files/move", a.moveFile)
+	protected.HandleFunc("POST /api/files/delete", a.deleteFile)
+	protected.HandleFunc("GET /api/files/download", a.downloadFile)
 	protected.HandleFunc("GET /api/dlna", a.dlnaStatus)
 	protected.HandleFunc("POST /api/dlna/rescan", a.dlnaRescan)
 	protected.HandleFunc("GET /api/torrents", a.listTorrents)
@@ -364,6 +373,120 @@ func (a *API) addTorrentFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, snap)
+}
+
+func (a *API) fileManager() (*fileman.Manager, error) {
+	return fileman.New(a.e.Config().DownloadDir)
+}
+
+func (a *API) filesOverview(w http.ResponseWriter, r *http.Request) {
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	overview, err := m.Overview()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, overview)
+}
+
+func (a *API) listFiles(w http.ResponseWriter, r *http.Request) {
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	clean, entries, err := m.List(r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": clean, "entries": entries})
+}
+
+func (a *API) mkdirFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := m.Mkdir(req.Path); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *API) moveFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := m.Move(req.From, req.To); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *API) deleteFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := m.Delete(req.Path); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *API) downloadFile(w http.ResponseWriter, r *http.Request) {
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f, info, name, err := m.OpenFile(r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	defer f.Close()
+	ct := mime.TypeByExtension(filepath.Ext(name))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(name, `"`, `"`)+`"`)
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
 func (a *API) dlnaStatus(w http.ResponseWriter, r *http.Request) {

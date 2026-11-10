@@ -32,6 +32,7 @@
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/><path d="m9 5-4 4 4 4M15 11l4 4-4 4"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
 </svg>
@@ -51,6 +52,7 @@
       <button class="nav-item active" data-view="overview"><svg class="icon"><use href="#i-dashboard"/></svg><span class="label">Resumen</span></button>
       <button class="nav-item" data-view="search"><svg class="icon"><use href="#i-search"/></svg><span class="label">Buscar</span></button>
       <button class="nav-item" data-view="downloads"><svg class="icon"><use href="#i-download"/></svg><span class="label">Descargas</span><span class="nav-badge" id="nav-downloads">0</span></button>
+      <button class="nav-item" data-view="files"><svg class="icon"><use href="#i-folder"/></svg><span class="label">Archivos</span></button>
       <button class="nav-item" data-view="shared"><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
       <button class="nav-item" data-view="servers"><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
@@ -226,6 +228,53 @@
               <tbody id="downloads-body"><tr class="empty"><td colspan="7">Sin descargas todavía.</td></tr></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- ARCHIVOS -->
+      <section class="screen" data-screen="files">
+        <div class="panel files-hero">
+          <div class="files-hero-main">
+            <div class="eyebrow">Biblioteca de archivos</div>
+            <h2>downloads <span id="files-summary">—</span></h2>
+            <p>Clasifica, mueve y limpia todo lo que ha descargado MuleZ.</p>
+            <div class="storage-line" id="files-storage-bar"></div>
+            <div class="storage-legend" id="files-legend"></div>
+          </div>
+          <aside class="files-hero-side">
+            <div class="used" id="files-used">—</div>
+            <div class="sub" id="files-used-sub">ocupados</div>
+            <button class="btn small ghost" id="files-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Reindexar</button>
+          </aside>
+        </div>
+
+        <div class="files-workspace section-gap">
+          <aside class="panel files-tree">
+            <div class="files-pane-head"><strong>Carpetas</strong><button class="btn small icon-only" id="files-tree-new" title="Nueva carpeta"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+            <div class="tree-search"><svg class="icon"><use href="#i-search"/></svg><input id="files-tree-filter" placeholder="Filtrar carpetas…" autocomplete="off"></div>
+            <div class="files-tree-body" id="files-tree"><div class="hint" style="padding:10px">Cargando…</div></div>
+          </aside>
+          <section class="panel">
+            <div class="toolbar files-toolbar">
+              <div class="toolbar-left files-pathbar"><div class="breadcrumb" id="files-breadcrumb"></div><span class="hint" id="files-count">—</span></div>
+              <div class="toolbar-right">
+                <button class="btn small ghost" id="files-new-folder"><svg class="icon"><use href="#i-folder"/></svg>Nueva carpeta</button>
+              </div>
+            </div>
+            <div class="bulkbar" id="files-bulkbar">
+              <strong id="files-bulk-count">0 seleccionados</strong><span class="hint" id="files-bulk-size"></span>
+              <div class="spacer"></div>
+              <button class="btn small primary" id="files-bulk-move"><svg class="icon"><use href="#i-move"/></svg>Mover</button>
+              <button class="btn small danger" id="files-bulk-delete"><svg class="icon"><use href="#i-trash"/></svg>Borrar</button>
+              <button class="btn small ghost" id="files-bulk-clear">Deseleccionar</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th><input class="check" type="checkbox" id="files-select-all" aria-label="Seleccionar todo"></th><th>Nombre</th><th>Tipo</th><th class="num">Tamaño</th><th>Modificado</th><th></th></tr></thead>
+                <tbody id="files-body"><tr class="empty"><td colspan="6">Cargando archivos…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -606,6 +655,29 @@
       </div>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="add-cancel">Cancelar</button><button class="btn primary" id="add-submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
+  </div>
+</div>
+
+<!-- Confirmación de mover/borrar archivos -->
+<div class="modal" id="file-confirm-modal">
+  <div class="modal-card" id="file-confirm-card">
+    <div class="modal-icon" id="file-confirm-icon"><svg class="icon"><use href="#i-move"/></svg></div>
+    <h2 id="file-confirm-title">Mover archivos</h2>
+    <p id="file-confirm-text">—</p>
+    <div class="file-confirm-target" id="file-confirm-target"><svg class="icon"><use href="#i-folder"/></svg><span>—</span></div>
+    <div class="modal-foot"><button class="btn ghost" id="file-confirm-cancel">Cancelar</button><button class="btn primary" id="file-confirm-ok">Mover</button></div>
+  </div>
+</div>
+
+<!-- Modal gestor de archivos -->
+<div class="modal" id="file-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><h2 id="file-modal-title">Archivo</h2><button class="icon-btn" id="file-modal-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body">
+      <div class="field"><label id="file-modal-label">Nombre</label><input id="file-modal-input"></div>
+      <p class="help" id="file-modal-help" style="color:var(--faint);font-size:10.5px;margin:0"></p>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="file-modal-cancel">Cancelar</button><button class="btn primary" id="file-modal-ok"><svg class="icon"><use href="#i-check"/></svg>Guardar</button></div>
   </div>
 </div>
 

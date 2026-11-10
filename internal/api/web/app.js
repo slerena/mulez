@@ -31,6 +31,14 @@ const state = {
   probeTimers: {},
   sharing: null,
   dlna: null,
+  filesPath: "",
+  filesEntries: [],
+  filesOverview: null,
+  filesSelected: {},
+  filesExpanded: new Set([""]),
+  filesDragging: [],
+  filePending: null,
+  fileConfirm: null,
   kadNodes: [],
   events: [],
   eventsTotal: 0,
@@ -1657,11 +1665,264 @@ function stopPolling() {
   state.pollTimer = null;
 }
 
+function fileBreadcrumb(path) {
+  const parts = String(path || "").split("/").filter(Boolean);
+  const out = [`<button data-file-crumb="" title="Raíz de descargas">downloads</button>`];
+  let acc = "";
+  parts.forEach((part, i) => {
+    acc = acc ? `${acc}/${part}` : part;
+    out.push(`<span class="sep">/</span>`);
+    out.push(i === parts.length - 1
+      ? `<span class="current">${escapeHTML(part)}</span>`
+      : `<button data-file-crumb="${escapeHTML(acc)}">${escapeHTML(part)}</button>`);
+  });
+  return out.join("");
+}
+
+function fileSelectedPaths() {
+  return Object.keys(state.filesSelected || {}).filter((p) => state.filesSelected[p]);
+}
+
+function fileSelectedSize() {
+  const selected = new Set(fileSelectedPaths());
+  return (state.filesEntries || []).filter((e) => selected.has(e.path)).reduce((n, e) => n + (e.size || 0), 0);
+}
+
+function updateFilesBulkBar() {
+  const selected = fileSelectedPaths();
+  const bar = $("files-bulkbar");
+  if (bar) bar.classList.toggle("show", selected.length > 0);
+  if ($("files-bulk-count")) $("files-bulk-count").textContent = `${selected.length} seleccionado${selected.length === 1 ? "" : "s"}`;
+  if ($("files-bulk-size")) $("files-bulk-size").textContent = selected.length ? `· ${formatBytes(fileSelectedSize())}` : "";
+  const all = $("files-select-all");
+  if (all) {
+    const total = (state.filesEntries || []).length;
+    all.checked = total > 0 && selected.length === total;
+    all.indeterminate = selected.length > 0 && selected.length < total;
+  }
+}
+
+function expandFileAncestors(path) {
+  const parts = String(path || "").split("/").filter(Boolean);
+  let acc = "";
+  state.filesExpanded.add("");
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : part;
+    state.filesExpanded.add(acc);
+  }
+}
+
+function renderFileHero() {
+  const o = state.filesOverview || {};
+  const types = o.types || [];
+  const total = types.reduce((n, t) => n + (t.bytes || 0), 0) || o.used || 0;
+  if ($("files-summary")) $("files-summary").textContent = `· ${formatInt(o.files || 0)} archivos · ${formatInt(o.folders || 0)} carpetas`;
+  if ($("files-used")) $("files-used").textContent = formatBytes(o.used || 0);
+  if ($("files-used-sub")) $("files-used-sub").textContent = `ocupados · ${formatInt(o.files || 0)} archivos`;
+  const colors = ["video", "audio", "image", "doc", "other"];
+  if ($("files-storage-bar")) {
+    $("files-storage-bar").innerHTML = types.map((t, i) => {
+      const pct = total ? Math.max(0, (t.bytes / total) * 100) : 0;
+      return `<span class="${colors[i] || "other"}" style="width:${pct}%"></span>`;
+    }).join("");
+  }
+  if ($("files-legend")) {
+    $("files-legend").innerHTML = types.map((t, i) => `<span><i style="background:${{video:"var(--accent)",audio:"#a78bfa",image:"var(--green)",doc:"var(--amber, #d9a441)",other:"#4b5566"}[colors[i]] || "#4b5566"}"></i>${escapeHTML(t.name)} ${formatBytes(t.bytes || 0)}</span>`).join("");
+  }
+}
+
+function treeMatches(node, filter) {
+  if (!filter) return true;
+  if (String(node.name || "").toLowerCase().includes(filter)) return true;
+  return (node.children || []).some((c) => treeMatches(c, filter));
+}
+
+function renderFileTree() {
+  const box = $("files-tree");
+  if (!box) return;
+  const tree = state.filesOverview && state.filesOverview.tree ? state.filesOverview.tree : [];
+  const filter = ($("files-tree-filter") && $("files-tree-filter").value || "").trim().toLowerCase();
+  const selected = state.filesPath;
+  const rootActive = selected === "" ? " active" : "";
+  const rootChev = state.filesExpanded.has("") ? "▾" : "▸";
+  const rootCount = state.filesOverview ? state.filesOverview.files : 0;
+  const parts = [`<div class="file-tree-node${rootActive}" data-tree-path=""><button class="chev" data-tree-toggle="">${rootChev}</button><svg class="icon folder"><use href="#i-folder"/></svg><span class="tree-name">downloads</span><span class="count">${formatInt(rootCount)}</span></div>`];
+  const walk = (nodes, depth) => {
+    for (const node of nodes) {
+      if (!treeMatches(node, filter)) continue;
+      const expanded = state.filesExpanded.has(node.path);
+      const hasChildren = node.children && node.children.length;
+      const active = selected === node.path ? " active" : "";
+      const pad = 7 + (depth + 1) * 15;
+      parts.push(`<div class="file-tree-node${active}" data-tree-path="${escapeHTML(node.path)}" style="padding-left:${pad}px"><button class="chev" data-tree-toggle="${escapeHTML(node.path)}">${hasChildren ? (expanded ? "▾" : "▸") : "·"}</button><svg class="icon folder"><use href="#i-folder"/></svg><span class="tree-name" title="${escapeHTML(node.path)}">${escapeHTML(node.name)}</span><span class="count">${formatInt(node.files || 0)}</span></div>`);
+      if (expanded && hasChildren && !filter) walk(node.children, depth + 1);
+      else if (expanded && hasChildren && filter) walk(node.children, depth + 1);
+    }
+  };
+  if (state.filesExpanded.has("")) walk(tree, 0);
+  box.innerHTML = parts.join("");
+}
+
+function renderFiles() {
+  const entries = state.filesEntries || [];
+  const dirs = entries.filter((e) => e.is_dir).length;
+  const files = entries.length - dirs;
+  if ($("files-breadcrumb")) $("files-breadcrumb").innerHTML = fileBreadcrumb(state.filesPath);
+  if ($("files-count")) $("files-count").textContent = `${entries.length} elementos · ${dirs} carpetas · ${files} archivos`;
+  const body = $("files-body");
+  if (!body) return;
+  const selected = state.filesSelected || {};
+  body.innerHTML = entries.length
+    ? entries.map((e) => {
+        const path = escapeHTML(e.path);
+        const kind = e.is_dir ? "Carpeta" : (e.part ? "Parcial" : "Archivo");
+        const size = e.is_dir ? "—" : formatBytes(e.size);
+        const date = e.mod_time ? new Date(e.mod_time).toLocaleString("es-ES") : "—";
+        return `<tr class="${selected[e.path] ? "selected" : ""}" data-file-path="${path}" data-file-dir="${e.is_dir ? "1" : "0"}" draggable="true">
+          <td><input class="file-select" type="checkbox" data-file-check="${path}" ${selected[e.path] ? "checked" : ""}></td>
+          <td class="name-cell"><button class="file-link ${e.is_dir ? "dir" : ""}" data-file-open="${path}"><svg class="icon"><use href="#${e.is_dir ? "i-folder" : "i-download"}"/></svg><span>${escapeHTML(e.name)}</span>${e.part ? '<span class="file-part-badge">.part</span>' : ""}</button></td>
+          <td class="file-kind">${kind}</td>
+          <td class="num">${size}</td>
+          <td>${escapeHTML(date)}</td>
+          <td class="actions file-actions">
+            <button class="btn small icon-only" title="Mover o renombrar" data-tip="Mover o renombrar" data-file-move="${path}"><svg class="icon"><use href="#i-move"/></svg></button>
+            ${e.is_dir ? "" : `<button class="btn small icon-only" title="Descargar" data-tip="Descargar" data-file-download="${path}"><svg class="icon"><use href="#i-download"/></svg></button>`}
+            <button class="btn small icon-only" title="Borrar" data-tip="Borrar" data-file-delete="${path}"><svg class="icon"><use href="#i-trash"/></svg></button>
+          </td>
+        </tr>`;
+      }).join("")
+    : `<tr class="empty"><td colspan="6">Esta carpeta está vacía.</td></tr>`;
+  updateFilesBulkBar();
+}
+
+async function refreshFiles(path = state.filesPath) {
+  const next = path === undefined ? state.filesPath : path;
+  const [data, overview] = await Promise.all([
+    api(`/api/files?path=${encodeURIComponent(next || "")}`),
+    api("/api/files/overview").catch(() => state.filesOverview || {}),
+  ]);
+  const resolved = data.path || "";
+  if (resolved !== state.filesPath) state.filesSelected = {};
+  state.filesPath = resolved;
+  state.filesEntries = data.entries || [];
+  state.filesOverview = overview || {};
+  expandFileAncestors(resolved);
+  renderFileHero();
+  renderFileTree();
+  renderFiles();
+}
+
+function openFileEntry(path, isDir) {
+  if (isDir) { refreshFiles(path).catch((err) => toast(err.message)); return; }
+  downloadFile(path);
+}
+
+function downloadFile(path) {
+  window.open(`/api/files/download?path=${encodeURIComponent(path)}`, "_blank", "noopener");
+}
+
+function openFileModal(op, entry) {
+  const bulk = op === "bulk-move";
+  state.filePending = { op, path: entry ? entry.path : "", paths: bulk ? fileSelectedPaths() : [] };
+  const mkdir = op === "mkdir";
+  $("file-modal-title").textContent = mkdir ? "Nueva carpeta" : bulk ? "Mover seleccionados" : "Mover o renombrar";
+  $("file-modal-label").textContent = mkdir ? "Ruta de la nueva carpeta" : bulk ? "Carpeta de destino" : "Nueva ruta";
+  $("file-modal-input").value = mkdir ? (state.filesPath ? `${state.filesPath}/` : "") : bulk ? (state.filesPath ? `${state.filesPath}/` : "") : (entry ? entry.path : "");
+  $("file-modal-help").textContent = mkdir
+    ? "Ruta relativa dentro de downloads. Puedes crear varios niveles: Películas/Acción."
+    : bulk ? `Se moverán ${state.filePending.paths.length} elementos. Escribe la carpeta de destino relativa a downloads.`
+    : "Puedes moverlo a otra carpeta o cambiarle el nombre. La ruta debe quedar dentro de downloads.";
+  $("file-modal").classList.add("open");
+  $("file-modal-input").focus();
+  $("file-modal-input").select();
+}
+
+function closeFileModal() {
+  $("file-modal").classList.remove("open");
+  state.filePending = null;
+}
+
+async function submitFileModal() {
+  const pending = state.filePending;
+  if (!pending) return;
+  const value = $("file-modal-input").value.trim();
+  if (!value) { toast("Escribe una ruta."); return; }
+  try {
+    if (pending.op === "mkdir") {
+      await api("/api/files/mkdir", { method: "POST", body: JSON.stringify({ path: value }) });
+      toast("Carpeta creada");
+    } else if (pending.op === "bulk-move") {
+      for (const from of pending.paths) {
+        await api("/api/files/move", { method: "POST", body: JSON.stringify({ from, to: value }) });
+      }
+      state.filesSelected = {};
+      toast("Elementos movidos");
+    } else {
+      await api("/api/files/move", { method: "POST", body: JSON.stringify({ from: pending.path, to: value }) });
+      toast("Elemento movido");
+    }
+    closeFileModal();
+    refreshFiles().catch((err) => toast(err.message));
+  } catch (err) { toast(err.message); }
+}
+
+function openMoveConfirm(paths, target) {
+  if (!paths.length) return;
+  state.fileConfirm = { op: "move", paths: [...paths], target };
+  $("file-confirm-card").className = "modal-card";
+  $("file-confirm-icon").innerHTML = '<svg class="icon"><use href="#i-move"/></svg>';
+  $("file-confirm-title").textContent = "Mover archivos";
+  $("file-confirm-text").textContent = `Se moverán ${paths.length} elemento${paths.length === 1 ? "" : "s"} a la carpeta de destino.`;
+  $("file-confirm-target").className = "file-confirm-target";
+  $("file-confirm-target").innerHTML = `<svg class="icon"><use href="#i-folder"/></svg><span>${escapeHTML(target || "downloads")}</span>`;
+  $("file-confirm-ok").textContent = "Mover";
+  $("file-confirm-ok").className = "btn primary";
+  $("file-confirm-modal").classList.add("open");
+}
+
+function openDeleteConfirm(paths) {
+  if (!paths.length) return;
+  state.fileConfirm = { op: "delete", paths: [...paths], target: "" };
+  $("file-confirm-card").className = "modal-card danger";
+  $("file-confirm-icon").innerHTML = '<svg class="icon"><use href="#i-trash"/></svg>';
+  $("file-confirm-title").textContent = "Borrar archivos";
+  $("file-confirm-text").textContent = `Se eliminarán ${paths.length} elemento${paths.length === 1 ? "" : "s"} de forma permanente. Esta acción no se puede deshacer.`;
+  $("file-confirm-target").className = "file-confirm-target danger";
+  $("file-confirm-target").innerHTML = `<svg class="icon"><use href="#i-trash"/></svg><span>${paths.length} elemento${paths.length === 1 ? "" : "s"} seleccionado${paths.length === 1 ? "" : "s"}</span>`;
+  $("file-confirm-ok").textContent = "Sí, borrar";
+  $("file-confirm-ok").className = "btn danger";
+  $("file-confirm-modal").classList.add("open");
+}
+
+function closeFileConfirm() {
+  $("file-confirm-modal").classList.remove("open");
+  state.fileConfirm = null;
+}
+
+async function confirmFileAction() {
+  const c = state.fileConfirm;
+  if (!c) return;
+  try {
+    for (const path of c.paths) {
+      if (c.op === "move") {
+        await api("/api/files/move", { method: "POST", body: JSON.stringify({ from: path, to: c.target }) });
+      } else {
+        await api("/api/files/delete", { method: "POST", body: JSON.stringify({ path }) });
+      }
+    }
+    state.filesSelected = {};
+    closeFileConfirm();
+    toast(c.op === "move" ? "Elementos movidos" : "Elementos borrados");
+    refreshFiles().catch((err) => toast(err.message));
+  } catch (err) { toast(err.message); }
+}
+
 function setView(view) {
   const titles = {
     overview: ["Resumen", "Estado de la conexión y actividad reciente"],
     search: ["Buscar", "Busca archivos en eD2k y en la red Kad"],
     downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
+    files: ["Archivos", "Clasifica, mueve y renombra los archivos descargados"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
     events: ["Eventos", "Actividad completa del sistema"],
@@ -1673,11 +1934,110 @@ function setView(view) {
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
+  if (view === "files") refreshFiles().catch((err) => toast(err.message));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 // Bind controls
 document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+$("files-refresh").addEventListener("click", () => refreshFiles().catch((err) => toast(err.message)));
+$("files-new-folder").addEventListener("click", () => openFileModal("mkdir", null));
+$("files-tree-new").addEventListener("click", () => openFileModal("mkdir", null));
+$("files-tree-filter").addEventListener("input", renderFileTree);
+$("files-breadcrumb").addEventListener("click", (e) => {
+  const crumb = e.target.closest("[data-file-crumb]");
+  if (crumb) refreshFiles(crumb.dataset.fileCrumb).catch((err) => toast(err.message));
+});
+$("files-body").addEventListener("click", (e) => {
+  const action = e.target.closest("[data-file-move],[data-file-delete],[data-file-download]");
+  if (action) {
+    e.stopPropagation();
+    if (action.dataset.fileMove !== undefined) return openFileModal("move", { path: action.dataset.fileMove });
+    if (action.dataset.fileDownload !== undefined) return downloadFile(action.dataset.fileDownload);
+    if (action.dataset.fileDelete !== undefined) return openDeleteConfirm([action.dataset.fileDelete]);
+  }
+  const open = e.target.closest("[data-file-open]");
+  if (open) {
+    const row = open.closest("tr");
+    openFileEntry(open.dataset.fileOpen, row && row.dataset.fileDir === "1");
+  }
+});
+$("files-body").addEventListener("change", (e) => {
+  const check = e.target.closest("[data-file-check]");
+  if (!check) return;
+  const path = check.dataset.fileCheck;
+  if (check.checked) state.filesSelected[path] = true; else delete state.filesSelected[path];
+  const row = check.closest("tr");
+  if (row) row.classList.toggle("selected", check.checked);
+  updateFilesBulkBar();
+});
+$("files-select-all").addEventListener("change", (e) => {
+  state.filesSelected = {};
+  if (e.target.checked) for (const entry of state.filesEntries || []) state.filesSelected[entry.path] = true;
+  renderFiles();
+});
+$("files-bulk-move").addEventListener("click", () => {
+  if (fileSelectedPaths().length) openFileModal("bulk-move", null);
+});
+$("files-bulk-delete").addEventListener("click", () => {
+  const paths = fileSelectedPaths();
+  if (paths.length) openDeleteConfirm(paths);
+});
+$("files-bulk-clear").addEventListener("click", () => { state.filesSelected = {}; renderFiles(); });
+$("files-body").addEventListener("dragstart", (e) => {
+  const row = e.target.closest("tr[data-file-path]");
+  if (!row) return;
+  const path = row.dataset.filePath;
+  const selected = fileSelectedPaths();
+  state.filesDragging = selected.includes(path) ? selected : [path];
+  if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", path); }
+  row.classList.add("dragging");
+});
+$("files-body").addEventListener("dragend", (e) => {
+  const row = e.target.closest("tr[data-file-path]");
+  if (row) row.classList.remove("dragging");
+  state.filesDragging = [];
+});
+$("files-tree").addEventListener("click", (e) => {
+  const toggle = e.target.closest("[data-tree-toggle]");
+  if (toggle) {
+    e.stopPropagation();
+    const path = toggle.dataset.treeToggle;
+    if (state.filesExpanded.has(path)) state.filesExpanded.delete(path); else state.filesExpanded.add(path);
+    renderFileTree();
+    return;
+  }
+  const node = e.target.closest("[data-tree-path]");
+  if (node) refreshFiles(node.dataset.treePath).catch((err) => toast(err.message));
+});
+$("files-tree").addEventListener("dragover", (e) => {
+  const node = e.target.closest("[data-tree-path]");
+  if (!node) return;
+  e.preventDefault();
+  node.classList.add("drop-target");
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+});
+$("files-tree").addEventListener("dragleave", (e) => {
+  const node = e.target.closest("[data-tree-path]");
+  if (node) node.classList.remove("drop-target");
+});
+$("files-tree").addEventListener("drop", (e) => {
+  const node = e.target.closest("[data-tree-path]");
+  if (!node) return;
+  e.preventDefault();
+  node.classList.remove("drop-target");
+  const paths = state.filesDragging && state.filesDragging.length ? state.filesDragging : [];
+  if (paths.length) openMoveConfirm(paths, node.dataset.treePath);
+  state.filesDragging = [];
+});
+$("file-modal-close").addEventListener("click", closeFileModal);
+$("file-modal-cancel").addEventListener("click", closeFileModal);
+$("file-modal-ok").addEventListener("click", submitFileModal);
+$("file-modal").addEventListener("click", (e) => { if (e.target === $("file-modal")) closeFileModal(); });
+$("file-modal-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitFileModal(); });
+$("file-confirm-cancel").addEventListener("click", closeFileConfirm);
+$("file-confirm-ok").addEventListener("click", confirmFileAction);
+$("file-confirm-modal").addEventListener("click", (e) => { if (e.target === $("file-confirm-modal")) closeFileConfirm(); });
 $("theme-quick").addEventListener("click", () => {
   const current = document.documentElement.dataset.theme;
   setTheme(current === "dark" ? "light" : "dark");
