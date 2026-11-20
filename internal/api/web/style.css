@@ -843,3 +843,4 @@ input[type="checkbox"] { width:14px; height:14px; padding:0; margin:0; vertical-
 .user-row select { width:auto; height:28px; padding:0 7px; font-size:10px; }
 body:not(.is-admin) [data-admin-only] { display:none !important; }
 body:not(.is-admin) .admin-action { display:none !important; }
+.detail-toolbar-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }

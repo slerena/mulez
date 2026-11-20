@@ -73,6 +73,9 @@ type Manager struct {
 	trackerStatus   map[string]map[string]trackerState
 	trackerInflight map[string]bool
 	trackerWG       sync.WaitGroup
+
+	peerMu    sync.Mutex
+	peerCache map[string]time.Time
 }
 
 type trackerState struct {
@@ -85,18 +88,19 @@ type trackerState struct {
 }
 
 type record struct {
-	id          string
-	ih          metainfo.Hash
-	magnet      string
-	torrentFile string
-	dir         string
-	addedAt     time.Time
-	paused      bool
-	seed        bool
-	displayName string
-	err         string
-	infoChecked bool
-	selected    map[string]bool
+	id            string
+	ih            metainfo.Hash
+	magnet        string
+	torrentFile   string
+	dir           string
+	addedAt       time.Time
+	paused        bool
+	seed          bool
+	displayName   string
+	err           string
+	infoChecked   bool
+	selected      map[string]bool
+	extraTrackers []string
 
 	t            *bt.Torrent
 	storageImpl  storage.ClientImplCloser
@@ -115,15 +119,16 @@ type persistedState struct {
 }
 
 type persistedEntry struct {
-	ID           string    `json:"id"`
-	Magnet       string    `json:"magnet,omitempty"`
-	TorrentFile  string    `json:"torrent_file,omitempty"`
-	Dir          string    `json:"dir"`
-	Paused       bool      `json:"paused,omitempty"`
-	Seed         bool      `json:"seed,omitempty"`
-	Selected     []string  `json:"selected,omitempty"`
-	SelectionSet bool      `json:"selection_set,omitempty"`
-	AddedAt      time.Time `json:"added_at"`
+	ID            string    `json:"id"`
+	Magnet        string    `json:"magnet,omitempty"`
+	TorrentFile   string    `json:"torrent_file,omitempty"`
+	Dir           string    `json:"dir"`
+	Paused        bool      `json:"paused,omitempty"`
+	Seed          bool      `json:"seed,omitempty"`
+	Selected      []string  `json:"selected,omitempty"`
+	SelectionSet  bool      `json:"selection_set,omitempty"`
+	ExtraTrackers []string  `json:"extra_trackers,omitempty"`
+	AddedAt       time.Time `json:"added_at"`
 }
 
 // New creates a torrent manager. Start must be called before use.
@@ -152,6 +157,7 @@ func New(cfg Config) *Manager {
 		records:         make(map[string]*record),
 		trackerStatus:   make(map[string]map[string]trackerState),
 		trackerInflight: make(map[string]bool),
+		peerCache:       make(map[string]time.Time),
 	}
 }
 
@@ -665,15 +671,26 @@ func (m *Manager) Trackers(id string) ([]TrackerSnapshot, error) {
 	lists := mi.UpvertedAnnounceList()
 	ih := rec.ih.HexString()
 	out := make([]TrackerSnapshot, 0)
+	seen := map[string]bool{}
+	add := func(tier int, u string) {
+		if u == "" || seen[u] {
+			return
+		}
+		seen[u] = true
+		state := m.trackerSnapshot(ih, u)
+		out = append(out, TrackerSnapshot{
+			URL: u, Tier: tier, Status: state.status, Error: state.err,
+			Peers: state.peers, Seeders: state.seeders, Leechers: state.leechers,
+			LastResponse: state.last,
+		})
+	}
 	for tier, urls := range lists {
 		for _, u := range urls {
-			state := m.trackerSnapshot(ih, u)
-			out = append(out, TrackerSnapshot{
-				URL: u, Tier: tier, Status: state.status, Error: state.err,
-				Peers: state.peers, Seeders: state.seeders, Leechers: state.leechers,
-				LastResponse: state.last,
-			})
+			add(tier, u)
 		}
+	}
+	for _, u := range rec.extraTrackers {
+		add(len(lists), u)
 	}
 	return out, nil
 }
@@ -1056,6 +1073,10 @@ func (m *Manager) addRestoredMagnetLocked(e persistedEntry) (Snapshot, error) {
 		addedAt: e.AddedAt, seed: e.Seed, displayName: mag.DisplayName, t: t,
 		storageImpl: impl, completion: completion,
 	}
+	rec.extraTrackers = append([]string(nil), e.ExtraTrackers...)
+	if len(rec.extraTrackers) > 0 {
+		t.AddTrackers([][]string{rec.extraTrackers})
+	}
 	rec.applyStoredSelection(e)
 	applySelectionLocked(rec)
 	applySeed(rec.t, rec.seed)
@@ -1105,6 +1126,10 @@ func (m *Manager) addRestoredFileLocked(e persistedEntry) (Snapshot, error) {
 		seed: e.Seed, displayName: spec.DisplayName, t: t, infoChecked: true,
 		storageImpl: impl, completion: completion,
 	}
+	rec.extraTrackers = append([]string(nil), e.ExtraTrackers...)
+	if len(rec.extraTrackers) > 0 {
+		t.AddTrackers([][]string{rec.extraTrackers})
+	}
 	rec.applyStoredSelection(e)
 	applySelectionLocked(rec)
 	applySeed(rec.t, rec.seed)
@@ -1123,7 +1148,7 @@ func (m *Manager) saveLocked() {
 		entry := persistedEntry{
 			ID: rec.id, Magnet: rec.magnet, TorrentFile: rec.torrentFile, Dir: rec.dir,
 			Paused: rec.paused, Seed: rec.seed, AddedAt: rec.addedAt,
-			SelectionSet: rec.selected != nil,
+			SelectionSet: rec.selected != nil, ExtraTrackers: append([]string(nil), rec.extraTrackers...),
 		}
 		if rec.selected != nil {
 			for path, on := range rec.selected {

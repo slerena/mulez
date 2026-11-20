@@ -101,6 +101,7 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - seeding activable/desactivable por torrent, sin activarlo globalmente,
 - detalle de archivos, peers y trackers con estado real de announce,
 - historial gráfico de velocidad de bajada y subida,
+- botón **Buscar más fuentes**: reannounce, scrape, DHT, caché cross-swarm y peers manuales,
 - búsquedas con pestañas independientes, filtro por subcadena y resultados eD2k + Kad unificados,
 - servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV.
 
@@ -229,6 +230,9 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/torrents/{id}/files` | archivos del torrent |
 | GET | `/api/torrents/{id}/peers` | peers conectados |
 | GET | `/api/torrents/{id}/trackers` | trackers declarados y estado real |
+| POST | `/api/torrents/{id}/sources` | forzar trackers/DHT/PEX y buscar peers |
+| POST | `/api/torrents/{id}/peers` | añadir peers manuales |
+| POST | `/api/torrents/{id}/trackers` | añadir trackers manuales |
 | PUT | `/api/torrents/{id}/files` | `{"selected":["archivo1","archivo2"]}` |
 | POST | `/api/torrents/{id}/seed` | `{"seed":true\|false}` |
 | GET | `/api/events` | SSE de estado/resultados/descargas |

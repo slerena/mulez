@@ -26,6 +26,8 @@ const state = {
   currentSpeeds: new Map(),
   torrentDetails: {},
   torrentDetailsAt: {},
+  sourceReports: {},
+  sourceModal: null,
   addTab: "ed2k",
   probes: {},
   probeTimers: {},
@@ -527,6 +529,67 @@ async function loadTorrentDetails(hash) {
   if (state.detailHash === hash) renderDownloadDetail();
 }
 
+function openTorrentSourceModal(kind) {
+  const d = state.downloads.find((x) => x.hash === state.detailHash);
+  if (!d) return;
+  state.sourceModal = { kind, hash: d.hash };
+  const tracker = kind === "tracker";
+  $("torrent-source-title").textContent = tracker ? "Añadir tracker" : "Añadir peer";
+  $("torrent-source-label").textContent = tracker ? "URL del tracker" : "Dirección IP:puerto";
+  $("torrent-source-input").placeholder = tracker ? "udp://tracker.example:6969/announce" : "1.2.3.4:51413";
+  $("torrent-source-input").value = "";
+  $("torrent-source-help").textContent = tracker
+    ? "Puedes pegar varias URLs separadas por líneas o comas. Se añadirán al torrent y se persistirán."
+    : "Puedes pegar varias direcciones IP:puerto separadas por líneas o comas.";
+  $("torrent-source-modal").classList.add("open");
+  $("torrent-source-input").focus();
+}
+
+function closeTorrentSourceModal() {
+  $("torrent-source-modal").classList.remove("open");
+  state.sourceModal = null;
+}
+
+async function submitTorrentSource() {
+  const modal = state.sourceModal;
+  if (!modal) return;
+  const d = state.downloads.find((x) => x.hash === modal.hash);
+  if (!d) return;
+  const values = $("torrent-source-input").value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean);
+  if (!values.length) { toast("Escribe al menos un valor."); return; }
+  try {
+    const id = d.id || `torrent:${d.hash}`;
+    if (modal.kind === "tracker") {
+      await api(`/api/torrents/${encodeURIComponent(id)}/trackers`, { method: "POST", body: JSON.stringify({ trackers: values }) });
+    } else {
+      await api(`/api/torrents/${encodeURIComponent(id)}/peers`, { method: "POST", body: JSON.stringify({ peers: values }) });
+    }
+    toast(modal.kind === "tracker" ? "Tracker añadido" : "Peer añadido");
+    closeTorrentSourceModal();
+    loadTorrentDetails(d.hash).catch(() => {});
+  } catch (err) { toast(err.message); }
+}
+
+async function findTorrentSources(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  if (!d) return;
+  const id = d.id || `torrent:${d.hash}`;
+  const button = $("detail-find-sources");
+  if (button) { button.disabled = true; button.textContent = "Buscando…"; }
+  try {
+    const report = await api(`/api/torrents/${encodeURIComponent(id)}/sources`, { method: "POST" });
+    state.sourceReports[hash] = report;
+    const bits = [`${report.trackers_ok}/${report.trackers} trackers`, `${report.seeders} seeds`, `${report.leechers} leechers`, `${report.peers_added} peers añadidos`];
+    toast(bits.join(" · "));
+    if (state.detailHash === hash) renderDownloadDetail();
+    loadTorrentDetails(hash).catch(() => {});
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (button) { button.disabled = false; button.innerHTML = '<svg class="icon"><use href="#i-search"/></svg>Buscar más fuentes'; }
+  }
+}
+
 function closeDownload() {
   $("download-modal").classList.remove("open");
   state.detailHash = null;
@@ -660,12 +723,18 @@ function renderDownloadDetail() {
   const probe = state.probes[d.hash];
   const probeButton = $("detail-probe");
   probeButton.style.display = isTorrent ? "none" : "";
+  for (const id of ["detail-find-sources", "detail-add-peer", "detail-add-tracker"]) {
+    const b = $(id); if (b) b.style.display = isTorrent ? "" : "none";
+  }
+  const report = isTorrent ? state.sourceReports[hash] : null;
   if (isTorrent) {
     const detail = state.torrentDetails[hash] || { peers: [], trackers: [] };
     const peers = detail.peers || [];
     const trackers = detail.trackers || [];
     $("detail-sources-label").textContent = `${peers.length} peers · ${trackers.length} trackers`;
-    $("detail-probe-status").textContent = "";
+    $("detail-probe-status").textContent = report
+      ? `Última búsqueda: ${report.trackers_ok}/${report.trackers} trackers · ${report.seeders} seeds · ${report.leechers} leechers · ${report.peers_added} peers añadidos · caché ${report.cache_size}`
+      : "";
     const peerRows = peers.map((p) => {
       const pct = Math.round((p.progress || 0) * 100);
       return `<div class="detail-source"><span class="mono">${escapeHTML(p.addr)}</span><span>${escapeHTML(p.client || "cliente desconocido")}</span><span class="status ${pct >= 100 ? "ok" : pct > 0 ? "warn" : ""}"><span class="dot"></span>${pct}% · ${formatSpeed(p.download_rate)}</span></div>`;
@@ -2275,6 +2344,14 @@ $("shared-body").addEventListener("click", (e) => {
   if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");
 });
 $("detail-probe").addEventListener("click", () => { if (state.detailHash) probeDownload(state.detailHash); });
+$("detail-find-sources").addEventListener("click", () => { if (state.detailHash) findTorrentSources(state.detailHash); });
+$("detail-add-peer").addEventListener("click", () => openTorrentSourceModal("peer"));
+$("detail-add-tracker").addEventListener("click", () => openTorrentSourceModal("tracker"));
+$("torrent-source-close").addEventListener("click", closeTorrentSourceModal);
+$("torrent-source-cancel").addEventListener("click", closeTorrentSourceModal);
+$("torrent-source-ok").addEventListener("click", submitTorrentSource);
+$("torrent-source-modal").addEventListener("click", (e) => { if (e.target === $("torrent-source-modal")) closeTorrentSourceModal(); });
+$("torrent-source-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTorrentSource(); });
 $("detail-close").addEventListener("click", closeDownload);
 $("detail-close-2").addEventListener("click", closeDownload);
 document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));

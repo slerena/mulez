@@ -617,7 +617,12 @@
       <section class="detail-panel" data-detail-panel="sources">
         <div class="detail-toolbar">
           <span class="hint" id="detail-sources-label">—</span>
-          <button class="btn small secondary" id="detail-probe"><svg class="icon"><use href="#i-search"/></svg>Verificar disponibilidad</button>
+          <div class="detail-toolbar-actions">
+            <button class="btn small primary" id="detail-find-sources"><svg class="icon"><use href="#i-search"/></svg>Buscar más fuentes</button>
+            <button class="btn small ghost" id="detail-add-peer"><svg class="icon"><use href="#i-plus"/></svg>Peer</button>
+            <button class="btn small ghost" id="detail-add-tracker"><svg class="icon"><use href="#i-plus"/></svg>Tracker</button>
+            <button class="btn small secondary" id="detail-probe"><svg class="icon"><use href="#i-search"/></svg>Verificar disponibilidad</button>
+          </div>
         </div>
         <p class="hint" id="detail-probe-status"></p>
         <div class="detail-sources" id="detail-source-list"></div>
@@ -668,6 +673,18 @@
       </div>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="add-cancel">Cancelar</button><button class="btn primary" id="add-submit"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
+  </div>
+</div>
+
+<!-- Añadir peer o tracker -->
+<div class="modal" id="torrent-source-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><h2 id="torrent-source-title">Añadir peer</h2><button class="icon-btn" id="torrent-source-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body">
+      <div class="field"><label id="torrent-source-label">Dirección</label><input id="torrent-source-input" autocomplete="off"></div>
+      <p class="help" id="torrent-source-help" style="color:var(--faint);font-size:10.5px;margin:0"></p>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="torrent-source-cancel">Cancelar</button><button class="btn primary" id="torrent-source-ok"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
   </div>
 </div>
 

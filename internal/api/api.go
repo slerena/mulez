@@ -97,6 +97,9 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/torrents/{id}/files", a.torrentFiles)
 	protected.HandleFunc("GET /api/torrents/{id}/peers", a.torrentPeers)
 	protected.HandleFunc("GET /api/torrents/{id}/trackers", a.torrentTrackers)
+	protected.HandleFunc("POST /api/torrents/{id}/trackers", a.addTorrentTrackers)
+	protected.HandleFunc("POST /api/torrents/{id}/peers", a.addTorrentPeers)
+	protected.HandleFunc("POST /api/torrents/{id}/sources", a.findTorrentSources)
 	protected.HandleFunc("PUT /api/torrents/{id}/files", a.setTorrentFiles)
 	protected.HandleFunc("POST /api/torrents/{id}/seed", a.adminOnly(a.setTorrentSeed))
 	protected.HandleFunc("DELETE /api/downloads/{hash}", a.removeDownload)
@@ -533,6 +536,59 @@ func (a *API) getTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (a *API) addTorrentTrackers(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	var req struct {
+		Trackers []string `json:"trackers"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	n, err := tm.AddTrackers(r.PathValue("id"), req.Trackers)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"added": n})
+}
+
+func (a *API) addTorrentPeers(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	var req struct {
+		Peers []string `json:"peers"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	n, err := tm.AddPeers(r.PathValue("id"), req.Peers)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"added": n})
+}
+
+func (a *API) findTorrentSources(w http.ResponseWriter, r *http.Request) {
+	tm := a.torrentManager(w)
+	if tm == nil {
+		return
+	}
+	report, err := tm.FindSources(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (a *API) setTorrentFiles(w http.ResponseWriter, r *http.Request) {
