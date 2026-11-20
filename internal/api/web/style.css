@@ -834,3 +834,12 @@ tr.selected td { background:var(--accent-soft); }
 .modal-card.danger .modal-icon { background:var(--red-soft); color:var(--red); }
 @media (max-width: 900px) { .files-hero { grid-template-columns:1fr; } .files-hero-side { border-left:0; border-top:1px solid var(--border); padding:14px 0 0; } .files-workspace { grid-template-columns:1fr; } .files-tree { min-height:0; max-height:280px; } }
 input[type="checkbox"] { width:14px; height:14px; padding:0; margin:0; vertical-align:middle; accent-color:var(--accent); flex:0 0 auto; }
+
+/* Users manager */
+.users-list { display:flex; flex-direction:column; gap:6px; margin-top:14px; }
+.user-row { display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--panel-2); }
+.user-row .user-name { min-width:0; flex:1; font-weight:650; }
+.user-row .user-name small { display:block; color:var(--faint); font-size:9px; font-weight:400; margin-top:2px; }
+.user-row select { width:auto; height:28px; padding:0 7px; font-size:10px; }
+body:not(.is-admin) [data-admin-only] { display:none !important; }
+body:not(.is-admin) .admin-action { display:none !important; }

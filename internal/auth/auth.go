@@ -1,9 +1,9 @@
-// Package auth stores the single web account and its password hash.
+// Package auth stores web users and their password hashes.
 //
-// Passwords are hashed with Argon2id. The file is written atomically with
-// 0600 permissions. A daemon running from the same data directory reloads it
-// when the file changes, so `mulezd -set-password` can recover a lost login
-// without restarting the service.
+// The file is written atomically with 0600 permissions. A daemon running from
+// the same data directory reloads it when the file changes, so users can be
+// managed from the web without restarting the service. Version 1 files with a
+// single account are migrated automatically to the multi-user format.
 package auth
 
 import (
@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,10 +24,13 @@ import (
 )
 
 const (
-	CurrentVersion = 1
+	CurrentVersion = 2
 	DefaultUser    = "admin"
 	MaxPasswordLen = 1024
 	SessionCookie  = "mulez_session"
+
+	RoleAdmin  = "admin"
+	RoleNormal = "normal"
 )
 
 var ErrNotConfigured = errors.New("auth: credentials are not configured")
@@ -42,8 +46,31 @@ type Params struct {
 // DefaultParams is a conservative interactive-login cost.
 var DefaultParams = Params{Memory: 64 * 1024, Time: 3, Threads: 2, KeyLen: 32}
 
-// Record is the on-disk auth file.
-type Record struct {
+// User is one on-disk account.
+type User struct {
+	Username  string    `json:"username"`
+	Role      string    `json:"role"`
+	Salt      string    `json:"salt"`
+	Hash      string    `json:"hash"`
+	Params    Params    `json:"params"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// UserInfo is a public user view.
+type UserInfo struct {
+	Username  string    `json:"username"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type fileRecord struct {
+	Version int    `json:"version"`
+	Users   []User `json:"users"`
+}
+
+type legacyRecord struct {
 	Version   int       `json:"version"`
 	Username  string    `json:"username"`
 	Salt      string    `json:"salt"`
@@ -56,22 +83,22 @@ type Record struct {
 type Store struct {
 	path    string
 	mu      sync.RWMutex
-	rec     Record
+	users   map[string]User
 	modTime time.Time
 }
 
 // Open loads an existing auth file. It returns ErrNotConfigured if the file
 // does not exist.
 func Open(path string) (*Store, error) {
-	s := &Store{path: path}
+	s := &Store{path: path, users: make(map[string]User)}
 	if err := s.reloadLocked(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-// Ensure loads the auth file or creates one with a random password. The
-// generated password is returned only when created is true.
+// Ensure loads the auth file or creates one with an admin and a random
+// password. The generated password is returned only when created is true.
 func Ensure(path string) (store *Store, generated string, created bool, err error) {
 	s, err := Open(path)
 	if err == nil {
@@ -97,39 +124,163 @@ func Ensure(path string) (store *Store, generated string, created bool, err erro
 // Path returns the auth file path.
 func (s *Store) Path() string { return s.path }
 
-// Username returns the configured username.
+// Username returns the default admin account, or the first account if an
+// admin no longer exists.
 func (s *Store) Username() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.rec.Username
+	if u, ok := s.users[DefaultUser]; ok {
+		return u.Username
+	}
+	for _, name := range sortedNames(s.users) {
+		return name
+	}
+	return DefaultUser
 }
 
-// Verify checks a username and password against the stored record.
-func (s *Store) Verify(username, password string) bool {
+// List returns all users sorted by name.
+func (s *Store) List() []UserInfo {
 	s.mu.Lock()
 	_ = s.reloadLocked()
-	rec := s.rec
+	defer s.mu.Unlock()
+	out := make([]UserInfo, 0, len(s.users))
+	for _, name := range sortedNames(s.users) {
+		out = append(out, infoFor(s.users[name]))
+	}
+	return out
+}
+
+// Authenticate verifies a username/password pair and returns its role.
+func (s *Store) Authenticate(username, password string) (UserInfo, bool) {
+	s.mu.Lock()
+	_ = s.reloadLocked()
+	u, ok := s.users[username]
 	s.mu.Unlock()
-
-	userOK := subtle.ConstantTimeCompare([]byte(username), []byte(rec.Username)) == 1
-	salt, err := base64.RawStdEncoding.DecodeString(rec.Salt)
-	if err != nil {
-		return false
+	if !ok {
+		return UserInfo{}, false
 	}
-	want, err := base64.RawStdEncoding.DecodeString(rec.Hash)
-	if err != nil {
-		return false
+	if !verifyPassword(u, password) {
+		return UserInfo{}, false
 	}
-	got := argon2.IDKey([]byte(password), salt, rec.Params.Time, rec.Params.Memory, rec.Params.Threads, rec.Params.KeyLen)
-	return userOK && subtle.ConstantTimeCompare(got, want) == 1
+	return infoFor(u), true
 }
 
-// SetCredentials creates or replaces the credentials atomically.
+// Verify checks a username and password against the store.
+func (s *Store) Verify(username, password string) bool {
+	_, ok := s.Authenticate(username, password)
+	return ok
+}
+
+// SetCredentials changes an existing user's password.
 func (s *Store) SetCredentials(username, password string) error {
-	return Set(s.path, username, password)
+	return s.SetPassword(username, password)
 }
 
-// Set writes a new auth file (creating it if needed).
+// SetPassword changes an existing user's password.
+func (s *Store) SetPassword(username, password string) error {
+	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.reloadLocked()
+	u, ok := s.users[username]
+	if !ok {
+		return fmt.Errorf("auth: user %q not found", username)
+	}
+	hash, salt, params, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	u.Hash, u.Salt, u.Params = hash, salt, params
+	u.UpdatedAt = time.Now().UTC()
+	s.users[username] = u
+	return s.writeLocked()
+}
+
+// CreateUser adds a new account.
+func (s *Store) CreateUser(username, password, role string) error {
+	username = strings.TrimSpace(username)
+	if err := ValidateUsername(username); err != nil {
+		return err
+	}
+	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	if err := ValidateRole(role); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.reloadLocked()
+	if _, ok := s.users[username]; ok {
+		return fmt.Errorf("auth: user %q already exists", username)
+	}
+	hash, salt, params, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	s.users[username] = User{
+		Username: username, Role: role, Salt: salt, Hash: hash, Params: params,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	return s.writeLocked()
+}
+
+// UpdateUser changes a user's role and, optionally, password.
+func (s *Store) UpdateUser(username, role, password string) error {
+	username = strings.TrimSpace(username)
+	if err := ValidateRole(role); err != nil {
+		return err
+	}
+	if password != "" {
+		if err := ValidatePassword(password); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.reloadLocked()
+	u, ok := s.users[username]
+	if !ok {
+		return fmt.Errorf("auth: user %q not found", username)
+	}
+	if u.Role == RoleAdmin && role != RoleAdmin && adminCount(s.users) <= 1 {
+		return errors.New("auth: cannot demote the last admin")
+	}
+	u.Role = role
+	if password != "" {
+		hash, salt, params, err := hashPassword(password)
+		if err != nil {
+			return err
+		}
+		u.Hash, u.Salt, u.Params = hash, salt, params
+	}
+	u.UpdatedAt = time.Now().UTC()
+	s.users[username] = u
+	return s.writeLocked()
+}
+
+// DeleteUser removes an account. The last admin cannot be removed.
+func (s *Store) DeleteUser(username string) error {
+	username = strings.TrimSpace(username)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.reloadLocked()
+	u, ok := s.users[username]
+	if !ok {
+		return fmt.Errorf("auth: user %q not found", username)
+	}
+	if u.Role == RoleAdmin && adminCount(s.users) <= 1 {
+		return errors.New("auth: cannot delete the last admin")
+	}
+	delete(s.users, username)
+	return s.writeLocked()
+}
+
+// Set creates an admin account when the file does not exist, or updates/
+// creates the requested account when it does. It is used by the CLI.
 func Set(path, username, password string) error {
 	username = strings.TrimSpace(username)
 	if err := ValidateUsername(username); err != nil {
@@ -138,25 +289,28 @@ func Set(path, username, password string) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
 	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return err
+	s, err := Open(path)
+	if err != nil {
+		if !errors.Is(err, ErrNotConfigured) {
+			return err
+		}
+		s = &Store{path: path, users: make(map[string]User)}
+		hash, salt, params, err := hashPassword(password)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		s.users[username] = User{Username: username, Role: RoleAdmin, Salt: salt, Hash: hash, Params: params, CreatedAt: now, UpdatedAt: now}
+		return s.writeLocked()
 	}
-	params := DefaultParams
-	hash := argon2.IDKey([]byte(password), salt, params.Time, params.Memory, params.Threads, params.KeyLen)
-	rec := Record{
-		Version:   CurrentVersion,
-		Username:  username,
-		Salt:      base64.RawStdEncoding.EncodeToString(salt),
-		Hash:      base64.RawStdEncoding.EncodeToString(hash),
-		Params:    params,
-		UpdatedAt: time.Now().UTC(),
+	if _, ok := s.Users()[username]; ok {
+		return s.SetPassword(username, password)
 	}
-	return writeAtomic(path, rec)
+	return s.CreateUser(username, password, RoleAdmin)
 }
 
-// SetExisting changes the password, keeping the current username when
-// username is empty.
+// SetExisting changes a password, keeping the current username when username
+// is empty.
 func SetExisting(path, username, password string) error {
 	if username == "" {
 		if s, err := Open(path); err == nil {
@@ -166,6 +320,74 @@ func SetExisting(path, username, password string) error {
 		}
 	}
 	return Set(path, username, password)
+}
+
+// Users returns a snapshot without password material.
+func (s *Store) Users() map[string]UserInfo {
+	s.mu.Lock()
+	_ = s.reloadLocked()
+	defer s.mu.Unlock()
+	out := make(map[string]UserInfo, len(s.users))
+	for k, u := range s.users {
+		out[k] = infoFor(u)
+	}
+	return out
+}
+
+// ValidateRole accepts the two supported roles.
+func ValidateRole(role string) error {
+	switch role {
+	case RoleAdmin, RoleNormal:
+		return nil
+	default:
+		return errors.New("auth: role must be admin or normal")
+	}
+}
+
+func verifyPassword(u User, password string) bool {
+	salt, err := base64.RawStdEncoding.DecodeString(u.Salt)
+	if err != nil {
+		return false
+	}
+	want, err := base64.RawStdEncoding.DecodeString(u.Hash)
+	if err != nil {
+		return false
+	}
+	got := argon2.IDKey([]byte(password), salt, u.Params.Time, u.Params.Memory, u.Params.Threads, u.Params.KeyLen)
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+func hashPassword(password string) (hash, salt string, params Params, err error) {
+	rawSalt := make([]byte, 16)
+	if _, err := rand.Read(rawSalt); err != nil {
+		return "", "", Params{}, err
+	}
+	params = DefaultParams
+	rawHash := argon2.IDKey([]byte(password), rawSalt, params.Time, params.Memory, params.Threads, params.KeyLen)
+	return base64.RawStdEncoding.EncodeToString(rawHash), base64.RawStdEncoding.EncodeToString(rawSalt), params, nil
+}
+
+func infoFor(u User) UserInfo {
+	return UserInfo{Username: u.Username, Role: u.Role, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+}
+
+func adminCount(users map[string]User) int {
+	n := 0
+	for _, u := range users {
+		if u.Role == RoleAdmin {
+			n++
+		}
+	}
+	return n
+}
+
+func sortedNames(users map[string]User) []string {
+	names := make([]string, 0, len(users))
+	for name := range users {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (s *Store) reloadLocked() error {
@@ -183,33 +405,65 @@ func (s *Store) reloadLocked() error {
 	if err != nil {
 		return err
 	}
-	var rec Record
+	var rec fileRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return fmt.Errorf("auth file %s: %w", s.path, err)
 	}
-	if rec.Version != CurrentVersion {
-		return fmt.Errorf("auth: unsupported version %d", rec.Version)
+	if rec.Version != CurrentVersion || len(rec.Users) == 0 {
+		var legacy legacyRecord
+		if err := json.Unmarshal(data, &legacy); err != nil || legacy.Username == "" {
+			return fmt.Errorf("auth: unsupported auth file")
+		}
+		rec = fileRecord{Version: CurrentVersion, Users: []User{{
+			Username: legacy.Username, Role: RoleAdmin, Salt: legacy.Salt, Hash: legacy.Hash,
+			Params: legacy.Params, CreatedAt: legacy.UpdatedAt, UpdatedAt: legacy.UpdatedAt,
+		}}}
+		if err := s.setUsersLocked(rec.Users); err != nil {
+			return err
+		}
+		if err := s.writeLocked(); err != nil {
+			return err
+		}
+		fi, _ = os.Stat(s.path)
+		s.modTime = fi.ModTime()
+		return nil
 	}
-	if rec.Username == "" || rec.Salt == "" || rec.Hash == "" {
-		return errors.New("auth: incomplete credentials file")
+	for _, u := range rec.Users {
+		if u.Username == "" || u.Salt == "" || u.Hash == "" || ValidateRole(u.Role) != nil {
+			return errors.New("auth: invalid user record")
+		}
+		if u.Params.Memory == 0 || u.Params.Time == 0 || u.Params.Threads == 0 || u.Params.KeyLen == 0 {
+			return errors.New("auth: incomplete Argon2 parameters")
+		}
 	}
-	if rec.Params.Memory == 0 || rec.Params.Time == 0 || rec.Params.Threads == 0 || rec.Params.KeyLen == 0 {
-		return errors.New("auth: incomplete Argon2 parameters")
+	if err := s.setUsersLocked(rec.Users); err != nil {
+		return err
 	}
-	s.rec = rec
 	s.modTime = fi.ModTime()
 	return nil
 }
 
-func writeAtomic(path string, rec Record) error {
+func (s *Store) setUsersLocked(users []User) error {
+	s.users = make(map[string]User, len(users))
+	for _, u := range users {
+		s.users[u.Username] = u
+	}
+	return nil
+}
+
+func (s *Store) writeLocked() error {
+	rec := fileRecord{Version: CurrentVersion}
+	for _, name := range sortedNames(s.users) {
+		rec.Users = append(rec.Users, s.users[name])
+	}
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".auth-*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".auth-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -230,7 +484,13 @@ func writeAtomic(path string, rec Record) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(s.path); err == nil {
+		s.modTime = fi.ModTime()
+	}
+	return nil
 }
 
 // ValidateUsername checks a non-empty, control-free username.
@@ -246,13 +506,15 @@ func ValidateUsername(username string) error {
 		if r < 0x20 || r == 0x7F {
 			return errors.New("auth: username contains control characters")
 		}
+		if r == '/' || r == '\\' {
+			return errors.New("auth: username contains a path separator")
+		}
 	}
 	return nil
 }
 
 // ValidatePassword only rejects empty passwords, overlong passwords and
-// passwords containing control characters. Length is intentionally not
-// enforced beyond the maximum.
+// passwords containing control characters.
 func ValidatePassword(password string) error {
 	if password == "" {
 		return errors.New("auth: password is required")

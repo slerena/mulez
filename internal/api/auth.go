@@ -64,6 +64,21 @@ func (a *API) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
+func (a *API) adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s, ok := a.session(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		if s.Role != auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin role required")
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (a *API) session(r *http.Request) (auth.Session, bool) {
 	s, ok := r.Context().Value(sessionCtxKey).(auth.Session)
 	return s, ok
@@ -144,7 +159,8 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "demasiados intentos; espera unos minutos")
 		return
 	}
-	if !a.auth.Verify(req.Username, req.Password) {
+	user, ok := a.auth.Authenticate(req.Username, req.Password)
+	if !ok {
 		a.limiter.Fail(key)
 		a.log.Warn("login failed", "ip", ip, "user", req.Username)
 		a.e.RecordEvent("security", "warn", "Login web fallido", fmt.Sprintf("Usuario: %s\nIP: %s", req.Username, ip))
@@ -152,7 +168,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.limiter.Success(key)
-	token, expires := a.sessions.Create(req.Username, ip)
+	token, expires := a.sessions.Create(req.Username, user.Role, ip)
 	a.setSessionCookie(w, token, expires)
 	a.log.Info("login ok", "ip", ip, "user", req.Username)
 	a.e.RecordEvent("security", "ok", "Login web correcto", fmt.Sprintf("Usuario: %s\nIP: %s", req.Username, ip))
@@ -173,7 +189,7 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"username": s.Username})
+	writeJSON(w, http.StatusOK, map[string]string{"username": s.Username, "role": s.Role})
 }
 
 type changePasswordRequest struct {
@@ -205,7 +221,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.sessions.DeleteAll()
-	token, expires := a.sessions.Create(s.Username, remoteIP(r))
+	token, expires := a.sessions.Create(s.Username, s.Role, remoteIP(r))
 	a.setSessionCookie(w, token, expires)
 	a.log.Info("web password changed", "user", s.Username, "ip", remoteIP(r))
 	a.e.RecordEvent("security", "ok", "Contraseña web cambiada", fmt.Sprintf("Usuario: %s\nIP: %s", s.Username, remoteIP(r)))

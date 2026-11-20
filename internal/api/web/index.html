@@ -53,11 +53,11 @@
       <button class="nav-item" data-view="search"><svg class="icon"><use href="#i-search"/></svg><span class="label">Buscar</span></button>
       <button class="nav-item" data-view="downloads"><svg class="icon"><use href="#i-download"/></svg><span class="label">Descargas</span><span class="nav-badge" id="nav-downloads">0</span></button>
       <button class="nav-item" data-view="files"><svg class="icon"><use href="#i-folder"/></svg><span class="label">Archivos</span></button>
-      <button class="nav-item" data-view="shared"><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
-      <button class="nav-item" data-view="servers"><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
+      <button class="nav-item" data-view="shared" data-admin-only><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
+      <button class="nav-item" data-view="servers" data-admin-only><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
       <button class="nav-item" data-view="events"><svg class="icon"><use href="#i-activity"/></svg><span class="label">Eventos</span><span class="nav-badge" id="nav-events">0</span></button>
-      <button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-settings"/></svg><span class="label">Ajustes</span></button>
+      <button class="nav-item" data-view="settings" data-admin-only><svg class="icon"><use href="#i-settings"/></svg><span class="label">Ajustes</span></button>
     </nav>
 
     <div class="sidebar-foot">
@@ -250,7 +250,7 @@
 
         <div class="files-workspace section-gap">
           <aside class="panel files-tree">
-            <div class="files-pane-head"><strong>Carpetas</strong><button class="btn small icon-only" id="files-tree-new" title="Nueva carpeta"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+            <div class="files-pane-head"><strong>Carpetas</strong><button class="btn small icon-only admin-action" id="files-tree-new" title="Nueva carpeta"><svg class="icon"><use href="#i-plus"/></svg></button></div>
             <div class="tree-search"><svg class="icon"><use href="#i-search"/></svg><input id="files-tree-filter" placeholder="Filtrar carpetas…" autocomplete="off"></div>
             <div class="files-tree-body" id="files-tree"><div class="hint" style="padding:10px">Cargando…</div></div>
           </aside>
@@ -258,14 +258,14 @@
             <div class="toolbar files-toolbar">
               <div class="toolbar-left files-pathbar"><div class="breadcrumb" id="files-breadcrumb"></div><span class="hint" id="files-count">—</span></div>
               <div class="toolbar-right">
-                <button class="btn small ghost" id="files-new-folder"><svg class="icon"><use href="#i-folder"/></svg>Nueva carpeta</button>
+                <button class="btn small ghost admin-action" id="files-new-folder"><svg class="icon"><use href="#i-folder"/></svg>Nueva carpeta</button>
               </div>
             </div>
             <div class="bulkbar" id="files-bulkbar">
               <strong id="files-bulk-count">0 seleccionados</strong><span class="hint" id="files-bulk-size"></span>
               <div class="spacer"></div>
-              <button class="btn small primary" id="files-bulk-move"><svg class="icon"><use href="#i-move"/></svg>Mover</button>
-              <button class="btn small danger" id="files-bulk-delete"><svg class="icon"><use href="#i-trash"/></svg>Borrar</button>
+              <button class="btn small primary admin-action" id="files-bulk-move"><svg class="icon"><use href="#i-move"/></svg>Mover</button>
+              <button class="btn small danger admin-action" id="files-bulk-delete"><svg class="icon"><use href="#i-trash"/></svg>Borrar</button>
               <button class="btn small ghost" id="files-bulk-clear">Deseleccionar</button>
             </div>
             <div class="table-wrap">
@@ -482,6 +482,18 @@
           </div>
         </div>
 
+        <div class="panel section-gap" data-admin-only>
+          <div class="panel-head"><h2>Usuarios web</h2><span class="hint" id="users-count">—</span></div>
+          <div class="panel-body">
+            <form class="form-grid" id="user-create-form">
+              <div class="field"><label>Usuario</label><input id="user-create-name" autocomplete="off"></div>
+              <div class="field"><label>Contraseña</label><input id="user-create-password" type="password" autocomplete="new-password"></div>
+              <div class="field"><label>Perfil</label><select id="user-create-role"><option value="normal">Normal</option><option value="admin">Administrador</option></select></div>
+              <div class="field" style="justify-content:flex-end"><button class="btn primary" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Crear usuario</button></div>
+            </form>
+            <div id="users-list" class="users-list"><div class="hint">Cargando usuarios…</div></div>
+          </div>
+        </div>
         <div class="panel section-gap">
           <div class="panel-head"><h2>Cuenta web</h2><span class="hint" id="account-user">—</span></div>
           <div class="panel-body form-grid">

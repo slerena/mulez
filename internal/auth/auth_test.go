@@ -86,7 +86,7 @@ func TestPasswordPolicy(t *testing.T) {
 
 func TestSessionManager(t *testing.T) {
 	m := NewManager(time.Minute)
-	token, exp := m.Create("alice", "127.0.0.1")
+	token, exp := m.Create("alice", RoleAdmin, "127.0.0.1")
 	if token == "" || !exp.After(time.Now()) {
 		t.Fatal("bad session")
 	}
@@ -100,7 +100,7 @@ func TestSessionManager(t *testing.T) {
 	}
 
 	ended := NewManager(time.Millisecond)
-	tok, _ := ended.Create("a", "")
+	tok, _ := ended.Create("a", RoleNormal, "")
 	time.Sleep(3 * time.Millisecond)
 	if _, ok := ended.Get(tok); ok {
 		t.Fatal("expired session accepted")
@@ -121,5 +121,55 @@ func TestLimiter(t *testing.T) {
 	l.Success(key)
 	if ok, _ := l.Allow(key); !ok {
 		t.Fatal("success did not clear lock")
+	}
+}
+
+func TestMultiUserRolesAndLastAdmin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := Set(path, "admin", "admin-pass"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser("bob", "bob-pass", RoleNormal); err != nil {
+		t.Fatal(err)
+	}
+	user, ok := s.Authenticate("bob", "bob-pass")
+	if !ok || user.Role != RoleNormal {
+		t.Fatalf("bob auth = %+v, %v", user, ok)
+	}
+	if err := s.UpdateUser("bob", RoleAdmin, ""); err != nil {
+		t.Fatal(err)
+	}
+	user, _ = s.Authenticate("bob", "bob-pass")
+	if user.Role != RoleAdmin {
+		t.Fatalf("bob role = %q", user.Role)
+	}
+	if err := s.DeleteUser("bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser("admin"); err == nil {
+		t.Fatal("last admin deletion accepted")
+	}
+	if err := s.UpdateUser("admin", RoleNormal, ""); err == nil {
+		t.Fatal("last admin demotion accepted")
+	}
+}
+
+func TestMigratesLegacySingleUser(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	legacy := `{"version":1,"username":"old","salt":"c2FsdA","hash":"aGFzaA","params":{"memory":65536,"time":3,"threads":2,"key_len":32},"updated_at":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := s.List()
+	if len(users) != 1 || users[0].Username != "old" || users[0].Role != RoleAdmin {
+		t.Fatalf("migrated users = %+v", users)
 	}
 }

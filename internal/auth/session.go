@@ -10,6 +10,7 @@ import (
 // Session is a logged-in browser session.
 type Session struct {
 	Username  string
+	Role      string
 	Remote    string
 	ExpiresAt time.Time
 }
@@ -32,7 +33,7 @@ func NewManager(ttl time.Duration) *Manager {
 func (m *Manager) TTL() time.Duration { return m.ttl }
 
 // Create issues a new random session token.
-func (m *Manager) Create(username, remote string) (token string, expires time.Time) {
+func (m *Manager) Create(username, role, remote string) (token string, expires time.Time) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic("auth: cannot generate session token: " + err.Error())
@@ -42,7 +43,7 @@ func (m *Manager) Create(username, remote string) (token string, expires time.Ti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cleanupLocked(time.Now())
-	m.sessions[token] = Session{Username: username, Remote: remote, ExpiresAt: expires}
+	m.sessions[token] = Session{Username: username, Role: role, Remote: remote, ExpiresAt: expires}
 	return token, expires
 }
 
@@ -74,6 +75,17 @@ func (m *Manager) Delete(token string) {
 func (m *Manager) DeleteAll() {
 	m.mu.Lock()
 	m.sessions = make(map[string]Session)
+	m.mu.Unlock()
+}
+
+// DeleteByUsername invalidates every session belonging to one account.
+func (m *Manager) DeleteByUsername(username string) {
+	m.mu.Lock()
+	for token, s := range m.sessions {
+		if s.Username == username {
+			delete(m.sessions, token)
+		}
+	}
 	m.mu.Unlock()
 }
 

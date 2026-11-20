@@ -16,6 +16,12 @@ están protegidas por usuario y contraseña; solo `/login`, los estáticos y
 
 - Contraseñas con **Argon2id**, sal aleatoria y archivo `auth.json` con permisos
   `0600`.
+- **Multiusuario** con dos perfiles:
+  - **Administrador:** todo, incluidos ajustes, servidores, compartición, Kad y
+    gestión de usuarios.
+  - **Normal:** inicio de sesión, búsqueda, descargas, torrents, archivos
+    (consulta/descarga) y eventos; no puede cambiar ajustes, usuarios,
+    compartición, servidores ni operaciones destructivas del gestor de archivos.
 - Sesiones en memoria, cookie `HttpOnly`, `SameSite=Strict` y `Secure`
   obligatoriamente porque la web siempre se sirve por HTTPS.
 - Límite de intentos fallidos por IP + usuario.
@@ -28,7 +34,9 @@ están protegidas por usuario y contraseña; solo `/login`, los estáticos y
   guardan, pero requieren reiniciar el daemon; la web lo indica.
 
 En el primer arranque se genera una contraseña aleatoria y se imprime **una
-vez** en stderr. Cámbiala desde **Ajustes → Cuenta web** o por CLI:
+vez** en stderr. Cámbiala desde **Ajustes → Cuenta web** o por CLI. En
+**Ajustes → Usuarios web** un administrador puede crear usuarios, cambiarles el
+perfil o eliminarlos.
 
 ```sh
 mulezd -set-password -data ./data
@@ -195,7 +203,9 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/login` | `{"username","password"}` · público |
 | POST | `/api/logout` | cierra la sesión |
 | GET | `/api/me` | usuario autenticado |
-| POST | `/api/auth/password` | cambia la contraseña web |
+| POST | `/api/auth/password` | cambia la contraseña del usuario actual |
+| GET/POST | `/api/users` | lista/crea usuarios (admin) |
+| PUT/DELETE | `/api/users/{username}` | cambia rol/contraseña o borra (admin) |
 | GET/PUT | `/api/settings` | ajustes de la web |
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |

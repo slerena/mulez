@@ -30,6 +30,7 @@ const state = {
   probes: {},
   probeTimers: {},
   sharing: null,
+  users: [],
   dlna: null,
   filesPath: "",
   filesEntries: [],
@@ -290,7 +291,7 @@ function downloadActionsHTML(d) {
   const copy = isTorrent ? "" : `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
   const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
   const retry = d.state === "error" ? `<button class="btn small icon-only" title="Reintentar" data-tip="Reintentar" data-retry="${hash}"><svg class="icon"><use href="#i-refresh"/></svg></button>` : "";
-  const seed = isTorrent ? `<button class="btn small icon-only ${d.seeding ? "secondary" : "ghost"}" title="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-tip="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-seed-toggle="${hash}" data-seed="${d.seeding ? "0" : "1"}"><svg class="icon"><use href="#i-upload"/></svg></button>` : "";
+  const seed = isTorrent ? `<button class="btn small icon-only admin-action ${d.seeding ? "secondary" : "ghost"}" title="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-tip="${d.seeding ? "Desactivar seeding" : "Activar seeding"}" data-seed-toggle="${hash}" data-seed="${d.seeding ? "0" : "1"}"><svg class="icon"><use href="#i-upload"/></svg></button>` : "";
   const pause = d.state === "paused"
     ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${hash}"><svg class="icon"><use href="#i-play"/></svg></button>`
     : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${hash}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
@@ -1568,6 +1569,74 @@ async function logout() {
   location.assign("/login");
 }
 
+function isAdmin() {
+  return !!state.me && state.me.role === "admin";
+}
+
+function applyRole() {
+  document.body.classList.toggle("is-admin", isAdmin());
+  const active = document.querySelector(".screen.active")?.dataset.screen;
+  if (!isAdmin() && ["settings", "servers", "shared"].includes(active)) setView("overview");
+}
+
+async function refreshUsers() {
+  if (!isAdmin()) return;
+  state.users = await api("/api/users") || [];
+  renderUsers();
+}
+
+function renderUsers() {
+  const box = $("users-list");
+  if (!box) return;
+  if ($("users-count")) $("users-count").textContent = `${state.users.length} usuario${state.users.length === 1 ? "" : "s"}`;
+  box.innerHTML = state.users.length
+    ? state.users.map((u) => {
+        const current = state.me && state.me.username === u.username;
+        const role = u.role === "admin" ? "Administrador" : "Normal";
+        return `<div class="user-row">
+          <div class="user-name">${escapeHTML(u.username)}${current ? ' <span class="pill">tú</span>' : ""}<small>${escapeHTML(role)}</small></div>
+          <select data-user-role="${escapeHTML(u.username)}" ${current ? "disabled" : ""}>
+            <option value="normal" ${u.role === "normal" ? "selected" : ""}>Normal</option>
+            <option value="admin" ${u.role === "admin" ? "selected" : ""}>Administrador</option>
+          </select>
+          <button class="btn small icon-only danger" title="Borrar usuario" data-tip="Borrar usuario" data-delete-user="${escapeHTML(u.username)}" ${current ? "disabled" : ""}><svg class="icon"><use href="#i-trash"/></svg></button>
+        </div>`;
+      }).join("")
+    : `<div class="hint">No hay usuarios.</div>`;
+}
+
+async function createUser(event) {
+  event.preventDefault();
+  const username = $("user-create-name").value.trim();
+  const password = $("user-create-password").value;
+  const role = $("user-create-role").value;
+  if (!username || !password) { toast("Usuario y contraseña son obligatorios."); return; }
+  try {
+    await api("/api/users", { method: "POST", body: JSON.stringify({ username, password, role }) });
+    $("user-create-name").value = "";
+    $("user-create-password").value = "";
+    toast("Usuario creado");
+    await refreshUsers();
+  } catch (err) { toast(err.message); }
+}
+
+async function updateUserRole(username, role) {
+  try {
+    await api(`/api/users/${encodeURIComponent(username)}`, { method: "PUT", body: JSON.stringify({ role }) });
+    toast("Perfil actualizado");
+    await refreshUsers();
+  } catch (err) { toast(err.message); await refreshUsers(); }
+}
+
+async function deleteUser(username) {
+  if (!window.confirm(`¿Borrar el usuario "${username}"?`)) return;
+  try {
+    await api(`/api/users/${encodeURIComponent(username)}`, { method: "DELETE" });
+    toast("Usuario borrado");
+    await refreshUsers();
+  } catch (err) { toast(err.message); }
+}
+
 async function loadMe() {
   try {
     state.me = await api("/api/me");
@@ -1575,6 +1644,7 @@ async function loadMe() {
       $("user-name").textContent = state.me.username;
       $("account-user").textContent = state.me.username;
     }
+    applyRole();
   } catch (_) {}
 }
 
@@ -1606,7 +1676,9 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  await Promise.all([refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshSettings(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA()]);
+  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA()];
+  if (isAdmin()) tasks.push(refreshSettings(), refreshUsers());
+  await Promise.all(tasks);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
 }
 
@@ -1787,9 +1859,9 @@ function renderFiles() {
           <td class="num">${size}</td>
           <td>${escapeHTML(date)}</td>
           <td class="actions file-actions">
-            <button class="btn small icon-only" title="Mover o renombrar" data-tip="Mover o renombrar" data-file-move="${path}"><svg class="icon"><use href="#i-move"/></svg></button>
+            <button class="btn small icon-only admin-action" title="Mover o renombrar" data-tip="Mover o renombrar" data-file-move="${path}"><svg class="icon"><use href="#i-move"/></svg></button>
             ${e.is_dir ? "" : `<button class="btn small icon-only" title="Descargar" data-tip="Descargar" data-file-download="${path}"><svg class="icon"><use href="#i-download"/></svg></button>`}
-            <button class="btn small icon-only" title="Borrar" data-tip="Borrar" data-file-delete="${path}"><svg class="icon"><use href="#i-trash"/></svg></button>
+            <button class="btn small icon-only admin-action" title="Borrar" data-tip="Borrar" data-file-delete="${path}"><svg class="icon"><use href="#i-trash"/></svg></button>
           </td>
         </tr>`;
       }).join("")
@@ -2067,6 +2139,15 @@ document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("cl
 $("settings-theme").addEventListener("change", (e) => setTheme(e.target.value === "Claro" ? "light" : e.target.value === "Automático" ? "auto" : "dark", false));
 $("settings-density").addEventListener("change", (e) => setDensity(e.target.value));
 $("settings-save").addEventListener("click", saveSettings);
+$("user-create-form")?.addEventListener("submit", createUser);
+$("users-list")?.addEventListener("change", (e) => {
+  const sel = e.target.closest("[data-user-role]");
+  if (sel) updateUserRole(sel.dataset.userRole, sel.value);
+});
+$("users-list")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-delete-user]");
+  if (btn && !btn.disabled) deleteUser(btn.dataset.deleteUser);
+});
 $("dlna-rescan")?.addEventListener("click", async () => {
   try {
     state.dlna = await api("/api/dlna/rescan", { method: "POST" });
