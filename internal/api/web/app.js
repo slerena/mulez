@@ -925,14 +925,21 @@ function closeSearchTab(id) {
   }
 }
 
+function normalizeSearchText(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
 function filteredResults() {
   const type = ($("type") && $("type").value) || "Todos";
   const minSize = sizeFromOption(($("min") && $("min").value) || "Cualquiera");
   const minSources = Number(($("src") && $("src").value) || 0) || 0;
-  const needle = String(state.searchFilter || "").trim().toLowerCase();
+  const filterInput = $("search-filter");
+  const rawFilter = filterInput ? filterInput.value : state.searchFilter;
+  state.searchFilter = rawFilter;
+  const needle = normalizeSearchText(rawFilter).trim();
   return (state.results || []).filter((r) => {
     if (needle) {
-      const haystack = `${r.name || ""} ${r.hash || ""} ${r.type || ""}`.toLowerCase();
+      const haystack = normalizeSearchText(`${r.name || ""} ${r.hash || ""} ${r.type || ""}`);
       if (!haystack.includes(needle)) return false;
     }
     if (type !== "Todos" && (r.type || "Otro") !== type) return false;
@@ -2173,6 +2180,15 @@ $("search-filter").addEventListener("input", () => {
   if (tab) tab.filter = state.searchFilter;
   state.searchPage = 1;
   renderResults();
+});
+$("search-filter").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    $("search-filter").value = "";
+    state.searchFilter = "";
+    state.searchPage = 1;
+    renderResults();
+  }
 });
 $("search-tabs").addEventListener("click", (e) => {
   const close = e.target.closest("[data-close-search]");
