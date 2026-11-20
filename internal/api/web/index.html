@@ -170,7 +170,7 @@
             <form class="form-grid" id="search-form">
               <div class="field" style="grid-column:1/-1">
                 <label for="q">Texto</label>
-                <div class="input-icon"><svg class="icon"><use href="#i-search"/></svg><input id="q" value="" placeholder="Nombre, extensión o palabra clave"></div>
+                <div class="input-icon"><svg class="icon"><use href="#i-search"/></svg><input id="q" value="" placeholder="Ej.: the show 1080p · &quot;frase exacta&quot; · -excluir"></div>
               </div>
               <div class="field"><label for="network">Red</label><select id="network"><option value="all">eD2k + Kad</option><option value="ed2k">Solo eD2k</option><option value="kad">Solo Kad</option></select></div>
               <div class="field"><label for="type">Tipo</label><select id="type"><option>Todos</option><option>Vídeo</option><option>Audio</option><option>Documento</option><option>Programa</option><option>Imagen</option></select></div>
@@ -178,6 +178,7 @@
               <div class="field"><label for="src">Fuentes mínimas</label><select id="src"><option>Cualquiera</option><option>2</option><option>5</option><option>10</option></select></div>
               <div class="field" style="justify-content:flex-end"><button class="btn primary" type="submit"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></div>
             </form>
+            <p class="hint" style="margin:8px 0 0">Varias palabras = todas deben aparecer · <strong>&quot;frase exacta&quot;</strong> · <strong>-palabra</strong> para excluir.</p>
           </div>
         </div>
 

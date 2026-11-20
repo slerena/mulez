@@ -102,7 +102,8 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - detalle de archivos, peers y trackers con estado real de announce,
 - historial gráfico de velocidad de bajada y subida,
 - botón **Buscar más fuentes**: reannounce, scrape, DHT, caché cross-swarm y peers manuales,
-- búsquedas con pestañas independientes, filtro por subcadena y resultados eD2k + Kad unificados,
+- búsquedas con pestañas independientes y resultados eD2k + Kad unificados,
+- varias palabras en una búsqueda: todas deben aparecer; `"frase exacta"` y `-palabra` para excluir,
 - servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV.
 
 Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se

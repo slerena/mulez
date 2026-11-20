@@ -972,7 +972,7 @@ func TestEngineUDPSearch(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool { return e.Status().ClientID != 0 })
 	// A second server whose UDP port is our test listener.
 	e.rememberServer(net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", udpPort-4)), "udp-test")
-	if err := e.Search("test"); err != nil {
+	if err := e.Search("udp"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 5*time.Second, func() bool {

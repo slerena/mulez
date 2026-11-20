@@ -995,7 +995,23 @@ function closeSearchTab(id) {
 }
 
 function normalizeSearchText(value) {
-  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[._\-+/\\|:;,\[\]{}'`"!?*&]/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+function searchFilterTokens(value) {
+  const tokens = [];
+  let current = "";
+  let quoted = false;
+  for (const ch of String(value || "")) {
+    if (ch === '"') { quoted = !quoted; continue; }
+    if (!quoted && /\s/.test(ch)) {
+      if (current) { tokens.push(current); current = ""; }
+    } else current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
 }
 
 function filteredResults() {
@@ -1005,11 +1021,16 @@ function filteredResults() {
   const filterInput = $("search-filter");
   const rawFilter = filterInput ? filterInput.value : state.searchFilter;
   state.searchFilter = rawFilter;
-  const needle = normalizeSearchText(rawFilter).trim();
+  const tokens = searchFilterTokens(rawFilter);
   return (state.results || []).filter((r) => {
-    if (needle) {
+    if (tokens.length) {
       const haystack = normalizeSearchText(`${r.name || ""} ${r.hash || ""} ${r.type || ""}`);
-      if (!haystack.includes(needle)) return false;
+      for (const raw of tokens) {
+        const negative = raw.startsWith("-") && raw.length > 1;
+        const token = normalizeSearchText(negative ? raw.slice(1) : raw);
+        if (!token) continue;
+        if (negative ? haystack.includes(token) : !haystack.includes(token)) return false;
+      }
     }
     if (type !== "Todos" && (r.type || "Otro") !== type) return false;
     if (minSize && (r.size || 0) < minSize) return false;

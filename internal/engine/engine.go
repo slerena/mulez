@@ -84,6 +84,7 @@ type searchSession struct {
 	id      string
 	query   string
 	network string
+	matcher *queryMatcher
 	results []SearchResult
 	started time.Time
 	updated time.Time
@@ -747,7 +748,10 @@ func (e *Engine) SearchNetworkSession(query, network string) (string, error) {
 	id := fmt.Sprintf("search-%d", atomic.AddUint64(&e.searchSeq, 1))
 	e.mu.Lock()
 	now := time.Now()
-	e.searchSessions[id] = &searchSession{id: id, query: query, network: network, started: now, updated: now}
+	e.searchSessions[id] = &searchSession{
+		id: id, query: query, network: network, matcher: newQueryMatcher(query),
+		started: now, updated: now,
+	}
 	e.searchID = id
 	e.results = nil
 	if useED2K {
@@ -926,6 +930,13 @@ func (e *Engine) onSearchResultsFor(id string, results []SearchResult) {
 		id = e.searchID
 	}
 	ss := e.searchSessions[id]
+	matcher := (*queryMatcher)(nil)
+	if ss != nil {
+		matcher = ss.matcher
+	} else if current := e.searchSessions[e.searchID]; current != nil {
+		matcher = current.matcher
+	}
+	results = matcher.filterResults(results)
 	if ss == nil {
 		// Legacy callers that do not know about sessions still get the
 		// previous single-result behaviour.
