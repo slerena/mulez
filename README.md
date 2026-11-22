@@ -85,7 +85,7 @@ archivo aparece en `./data/downloads/`.
 La lista de servidores se guarda en `state.json`. Al conectar, MuleZ pide al
 servidor su propia lista con `OP_GETSERVERLIST` y añade los que falten. En
 **Servidores → Buscar en la red** se puede forzar: primero pregunta al servidor
-conectado y, si no responde en 8 segundos, descarga `server.met` desde los
+conectado y, si no responde en 5 segundos, descarga `server.met` desde los
 mirrors públicos indicados en `internal/engine/serverlist.go`. Los servidores
 nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
 existían. Kad no distribuye listas de servidores: es una red sin servidores.

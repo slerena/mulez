@@ -107,60 +107,61 @@ type Engine struct {
 	cfg Config
 	log *slog.Logger
 
-	mu                sync.RWMutex
-	status            Status
-	results           []SearchResult
-	searchID          string
-	searchSeq         uint64
-	searchSessions    map[string]*searchSession
-	lastED2KSearchID  string
-	server            *ServerConn
-	connectMu         sync.Mutex
-	connectGen        uint64
-	lastServer        string
-	reconnectTimer    *time.Timer
-	reconnectAttempts int
-	reconnectBase     time.Duration
-	reconnectMax      time.Duration
-	manualDisconnect  bool
-	activeConns       int
-	activeByIP        map[string]int
-	uploadQueueMu     sync.Mutex
-	uploadQueue       []*uploadTicket
-	uploadActive      int
-	uploadByIP        map[string]int
-	peerHashes        map[string]hash.Hash
-	downLimiter       *rateLimiter
-	upLimiter         *rateLimiter
-	downloads         map[hash.Hash]*Download
-	downloadOrder     []hash.Hash
-	callbacks         map[uint32]hash.Hash
-	pendingReasks     map[string]hash.Hash
-	sourceScore       map[string]int
-	debugEvents       atomic.Bool
-	uploadMu          sync.Mutex
-	uploads           map[net.Conn]*uploadSession
-	shareMu           sync.Mutex
-	externalShares    map[hash.Hash]*Download
-	shareByPath       map[string]*Download
-	shareCache        map[string]shareCacheEntry
-	shareScan         ShareScanStatus
-	shareExcluder     func() []string
-	shareCancel       context.CancelFunc
-	shareWG           sync.WaitGroup
-	serverListMu      sync.Mutex
-	serverListWait    chan serverListResult
-	listener          net.Listener
-	udpConn           *net.UDPConn
-	stateStore        *store.Store
-	knownServers      []store.ServerState
-	kadID             hash.Hash
-	kadUDPSecret      uint32
-	kadSeed           []store.KadContactState
-	kad               *kadNode
-	pingInflight      map[string]bool
-	geo               *geo.Resolver
-	saveCancel        context.CancelFunc
+	mu                    sync.RWMutex
+	status                Status
+	results               []SearchResult
+	searchID              string
+	searchSeq             uint64
+	searchSessions        map[string]*searchSession
+	lastED2KSearchID      string
+	server                *ServerConn
+	connectMu             sync.Mutex
+	connectGen            uint64
+	lastServer            string
+	reconnectTimer        *time.Timer
+	reconnectAttempts     int
+	reconnectBase         time.Duration
+	reconnectMax          time.Duration
+	manualDisconnect      bool
+	activeConns           int
+	activeByIP            map[string]int
+	uploadQueueMu         sync.Mutex
+	uploadQueue           []*uploadTicket
+	uploadActive          int
+	uploadByIP            map[string]int
+	peerHashes            map[string]hash.Hash
+	downLimiter           *rateLimiter
+	upLimiter             *rateLimiter
+	downloads             map[hash.Hash]*Download
+	downloadOrder         []hash.Hash
+	callbacks             map[uint32]hash.Hash
+	pendingReasks         map[string]hash.Hash
+	sourceScore           map[string]int
+	debugEvents           atomic.Bool
+	uploadMu              sync.Mutex
+	uploads               map[net.Conn]*uploadSession
+	shareMu               sync.Mutex
+	externalShares        map[hash.Hash]*Download
+	shareByPath           map[string]*Download
+	shareCache            map[string]shareCacheEntry
+	shareScan             ShareScanStatus
+	shareExcluder         func() []string
+	shareCancel           context.CancelFunc
+	shareWG               sync.WaitGroup
+	serverListMu          sync.Mutex
+	serverListWait        chan serverListResult
+	serverListUnsupported map[string]time.Time
+	listener              net.Listener
+	udpConn               *net.UDPConn
+	stateStore            *store.Store
+	knownServers          []store.ServerState
+	kadID                 hash.Hash
+	kadUDPSecret          uint32
+	kadSeed               []store.KadContactState
+	kad                   *kadNode
+	pingInflight          map[string]bool
+	geo                   *geo.Resolver
+	saveCancel            context.CancelFunc
 
 	eventMu     sync.Mutex
 	events      []EventLogEntry
@@ -222,23 +223,24 @@ func New(cfg Config) *Engine {
 		cfg.Logger = slog.Default()
 	}
 	e := &Engine{
-		cfg:            cfg,
-		geo:            geo.New(),
-		activeByIP:     make(map[string]int),
-		uploadByIP:     make(map[string]int),
-		peerHashes:     make(map[string]hash.Hash),
-		downLimiter:    newRateLimiter(cfg.DownloadLimitKBps),
-		upLimiter:      newRateLimiter(cfg.UploadLimitKBps),
-		reconnectBase:  30 * time.Second,
-		reconnectMax:   5 * time.Minute,
-		log:            cfg.Logger,
-		subs:           make(map[int]chan Event),
-		downloads:      make(map[hash.Hash]*Download),
-		searchSessions: make(map[string]*searchSession),
-		callbacks:      make(map[uint32]hash.Hash),
-		pendingReasks:  make(map[string]hash.Hash),
-		pingInflight:   make(map[string]bool),
-		sourceScore:    make(map[string]int),
+		cfg:                   cfg,
+		geo:                   geo.New(),
+		activeByIP:            make(map[string]int),
+		uploadByIP:            make(map[string]int),
+		peerHashes:            make(map[string]hash.Hash),
+		downLimiter:           newRateLimiter(cfg.DownloadLimitKBps),
+		upLimiter:             newRateLimiter(cfg.UploadLimitKBps),
+		reconnectBase:         30 * time.Second,
+		reconnectMax:          5 * time.Minute,
+		log:                   cfg.Logger,
+		subs:                  make(map[int]chan Event),
+		downloads:             make(map[hash.Hash]*Download),
+		searchSessions:        make(map[string]*searchSession),
+		callbacks:             make(map[uint32]hash.Hash),
+		pendingReasks:         make(map[string]hash.Hash),
+		pingInflight:          make(map[string]bool),
+		sourceScore:           make(map[string]int),
+		serverListUnsupported: make(map[string]time.Time),
 		status: Status{
 			Updated: time.Now(),
 			UDPPort: cfg.UDPPort,

@@ -60,12 +60,15 @@ func (e *Engine) UpdateServerList(ctx context.Context) (ServerListUpdate, error)
 		ctx = context.Background()
 	}
 	var lastErr error
-	if e.Status().Connected {
-		res, err := e.requestServerListFromServer(ctx)
-		if err == nil && res.added > 0 {
-			return ServerListUpdate{Source: "servidor", Servers: res.servers, Added: res.added, Total: res.total}, nil
-		}
-		if err != nil {
+	if st := e.Status(); st.ClientID != 0 {
+		e.serverListMu.Lock()
+		unsupported := e.serverListUnsupported[st.ServerAddr]
+		e.serverListMu.Unlock()
+		if time.Since(unsupported) > 30*time.Minute {
+			res, err := e.requestServerListFromServer(ctx)
+			if err == nil {
+				return ServerListUpdate{Source: "servidor", Servers: res.servers, Added: res.added, Total: res.total}, nil
+			}
 			lastErr = err
 		}
 	}
@@ -108,15 +111,21 @@ func (e *Engine) requestServerListFromServer(ctx context.Context) (serverListRes
 	if err := c.Send(ed2k.OpGetServerList, nil); err != nil {
 		return serverListResult{}, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	select {
 	case <-runCtx.Done():
+		e.serverListMu.Lock()
+		e.serverListUnsupported[c.addr] = time.Now()
+		e.serverListMu.Unlock()
 		return serverListResult{}, errors.New("el servidor no respondió a la petición de lista")
 	case res := <-ch:
 		if res.err != nil {
 			return serverListResult{}, res.err
 		}
+		e.serverListMu.Lock()
+		delete(e.serverListUnsupported, c.addr)
+		e.serverListMu.Unlock()
 		return res, nil
 	}
 }
