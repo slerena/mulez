@@ -1290,7 +1290,7 @@ function renderServers() {
         const desc = srv.description ? ` · ${escapeHTML(srv.description)}` : "";
         return `
           <tr>
-            <td><div class="file-name"><span class="flag">${flagEmoji(srv.country_code)}</span> ${escapeHTML(srv.name || srv.addr)}</div><div class="file-sub" title="${escapeHTML(srv.addr)}${escapeHTML(srv.description ? " · " + srv.description : "")}">${escapeHTML(srv.addr)}${desc}</div></td>
+            <td><div class="file-name"><span class="flag">${flagEmoji(srv.country_code)}</span> ${escapeHTML(srv.name || "Servidor sin identificar")}</div><div class="file-sub" title="${escapeHTML(srv.addr)}${escapeHTML(srv.description ? " · " + srv.description : "")}">${escapeHTML(srv.addr)}${desc}</div></td>
             <td class="num">${srv.users ? formatInt(srv.users) : "—"}</td>
             <td class="num">${srv.files ? formatInt(srv.files) : "—"}</td>
             <td class="num">${srv.ping_ms ? `${srv.ping_ms} ms` : "—"}</td>
@@ -1788,7 +1788,8 @@ async function updateServerList() {
   if (btn) { btn.disabled = true; btn.textContent = "Buscando…"; }
   try {
     const r = await api("/api/servers/update", { method: "POST" });
-    toast(`${r.added} nuevos · ${r.total} servidores (${r.source})`);
+    const visible = Math.max(0, (r.total || 0) - (r.unknown || 0));
+    toast(`${r.added} nuevos · ${visible} servidores con datos · ${r.unknown || 0} por identificar (${r.source})`);
     await refreshServers();
   } catch (err) {
     toast(err.message);

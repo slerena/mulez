@@ -208,8 +208,16 @@ func (e *Engine) handleServerUDP(p *wire.Packet, addr *net.UDPAddr) {
 // Servers returns the known servers.
 func (e *Engine) Servers() []store.ServerState {
 	e.mu.RLock()
-	out := make([]store.ServerState, len(e.knownServers))
-	copy(out, e.knownServers)
+	connected := e.status.ServerAddr
+	out := make([]store.ServerState, 0, len(e.knownServers))
+	for _, srv := range e.knownServers {
+		// OP_SERVERLIST only carries IP:port. Keep those entries hidden until
+		// a probe identifies them, unless they are the server we are on.
+		if srv.Name == "" && srv.Addr != connected {
+			continue
+		}
+		out = append(out, srv)
+	}
 	e.mu.RUnlock()
 	for i := range out {
 		out[i].CountryCode = e.countryCode(out[i].Addr)
@@ -248,7 +256,7 @@ func (e *Engine) udpTargets() []*net.UDPAddr {
 	e.mu.RUnlock()
 	var out []*net.UDPAddr
 	for _, s := range servers {
-		if s.Addr == "" || s.Addr == connected {
+		if s.Addr == "" || s.Addr == connected || s.Name == "" {
 			continue
 		}
 		host, portStr, err := net.SplitHostPort(s.Addr)

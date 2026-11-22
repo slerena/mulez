@@ -20,6 +20,7 @@ type ServerListUpdate struct {
 	Servers int    `json:"servers"`
 	Added   int    `json:"added"`
 	Total   int    `json:"total"`
+	Unknown int    `json:"unknown"`
 }
 
 type serverListResult struct {
@@ -210,6 +211,19 @@ func (e *Engine) mergeServerList(addrs []ed2k.ServerAddr) (added, total int) {
 		e.persist()
 	}
 	return added, total
+}
+
+// UnknownServerCount returns how many known servers still lack identification.
+func (e *Engine) UnknownServerCount() int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	count := 0
+	for _, srv := range e.knownServers {
+		if srv.Name == "" {
+			count++
+		}
+	}
+	return count
 }
 
 func validServerAddr(a ed2k.ServerAddr) bool {

@@ -201,6 +201,7 @@ func (a *API) updateServers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go a.e.EnrichUnknownServers()
+	update.Unknown = a.e.UnknownServerCount()
 	writeJSON(w, http.StatusOK, update)
 }
 

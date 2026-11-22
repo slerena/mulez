@@ -89,7 +89,8 @@ conectado y, si no responde en 5 segundos, descarga `server.met` desde los
 mirrors públicos indicados en `internal/engine/serverlist.go`. Los servidores
 nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
 existían. `OP_SERVERLIST` solo trae IP y puerto, así que los servidores nuevos
-se identifican con un login corto para mostrar nombre, descripción y contadores.
+se identifican con un login corto para mostrar nombre, descripción y contadores;
+los que no responden a esa identificación no se muestran en la lista.
 Kad no distribuye listas de servidores: es una red sin servidores.
 
 ## Descargas
