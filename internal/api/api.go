@@ -77,6 +77,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/auth/password", a.changePassword)
 	protected.HandleFunc("GET /api/status", a.status)
 	protected.HandleFunc("GET /api/servers", a.servers)
+	protected.HandleFunc("POST /api/servers/update", a.adminOnly(a.updateServers))
 	protected.HandleFunc("POST /api/connect", a.adminOnly(a.connect))
 	protected.HandleFunc("POST /api/disconnect", a.adminOnly(a.disconnect))
 	protected.HandleFunc("POST /api/search", a.search)
@@ -189,6 +190,17 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) servers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.e.Servers())
+}
+
+func (a *API) updateServers(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	update, err := a.e.UpdateServerList(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, update)
 }
 
 func (a *API) status(w http.ResponseWriter, r *http.Request) {

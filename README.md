@@ -80,6 +80,16 @@ open https://127.0.0.1:8080/
 En la web puedes conectar, buscar el archivo de prueba y descargarlo. El
 archivo aparece en `./data/downloads/`.
 
+## Servidores eD2k
+
+La lista de servidores se guarda en `state.json`. Al conectar, MuleZ pide al
+servidor su propia lista con `OP_GETSERVERLIST` y añade los que falten. En
+**Servidores → Buscar en la red** se puede forzar: primero pregunta al servidor
+conectado y, si no responde en 8 segundos, descarga `server.met` desde los
+mirrors públicos indicados en `internal/engine/serverlist.go`. Los servidores
+nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
+existían. Kad no distribuye listas de servidores: es una red sin servidores.
+
 ## Descargas
 
 Desde la tabla de descargas se puede pausar, reanudar, reintentar, copiar el
@@ -221,6 +231,7 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET/PUT | `/api/settings` | ajustes de la web |
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |
+| POST | `/api/servers/update` | pedir servidores al conectado o a `server.met` |
 | POST | `/api/disconnect` | desconectar |
 | POST | `/api/search` | `{"query":"texto","network":"all\|ed2k\|kad"}`; devuelve `search_id` |
 | GET | `/api/results?search_id=...` | resultados de una búsqueda; sin ID, la activa |

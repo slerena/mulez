@@ -1783,6 +1783,23 @@ async function refreshResults() {
   renderSearchTabs();
   renderResults();
 }
+async function updateServerList() {
+  const btn = $("servers-refresh");
+  if (btn) { btn.disabled = true; btn.textContent = "Buscando…"; }
+  try {
+    const r = await api("/api/servers/update", { method: "POST" });
+    toast(`${r.added} nuevos · ${r.total} servidores (${r.source})`);
+    await refreshServers();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<svg class="icon"><use href="#i-refresh"/></svg>Buscar en la red';
+    }
+  }
+}
+
 async function refreshServers() {
   state.servers = await api("/api/servers") || [];
   renderServers();
@@ -2398,7 +2415,7 @@ $("torrent-source-input").addEventListener("keydown", (e) => { if (e.key === "En
 $("detail-close").addEventListener("click", closeDownload);
 $("detail-close-2").addEventListener("click", closeDownload);
 document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));
-$("servers-refresh").addEventListener("click", () => { refreshServers().catch((err) => toast(err.message)); });
+$("servers-refresh").addEventListener("click", updateServerList);
 document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
 
 const params = new URLSearchParams(location.search);

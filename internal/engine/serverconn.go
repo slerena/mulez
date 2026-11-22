@@ -194,6 +194,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 			return err
 		}
 		s.e.log.Debug("server list received", "count", len(v.Servers))
+		s.e.handleServerList(v)
 		return nil
 
 	default:

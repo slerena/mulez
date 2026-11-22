@@ -148,6 +148,8 @@ type Engine struct {
 	shareExcluder     func() []string
 	shareCancel       context.CancelFunc
 	shareWG           sync.WaitGroup
+	serverListMu      sync.Mutex
+	serverListWait    chan serverListResult
 	listener          net.Listener
 	udpConn           *net.UDPConn
 	stateStore        *store.Store
@@ -890,6 +892,9 @@ func (e *Engine) onIDChange(id uint32) {
 	e.persist()
 	e.resumeDownloads()
 	go e.offerFiles()
+	// Ask the server for its own server list; many servers answer with a
+	// handful of live servers.
+	go e.RequestServerList()
 }
 
 func (e *Engine) onServerIdent(name, description, version string) {
