@@ -145,6 +145,7 @@ func (e *Engine) handleServerList(list *ed2k.ServerList) {
 	if added > 0 {
 		e.RecordEvent("connection", "ok", "Lista de servidores actualizada",
 			fmt.Sprintf("Servidores recibidos: %d\nNuevos: %d\nTotal conocido: %d", len(list.Servers), added, total))
+		go e.EnrichUnknownServers()
 	}
 }
 

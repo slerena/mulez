@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"mulez/internal/ed2k"
+	"mulez/internal/fakeserver"
 )
 
 func testServerEngine(t *testing.T) *Engine {
@@ -91,5 +92,32 @@ func TestUpdateServerListFallsBackToServerMet(t *testing.T) {
 	}
 	if !names["Uno"] || !names["Dos"] {
 		t.Fatalf("nombres de server.met no aplicados: %+v", servers)
+	}
+}
+
+func TestProbeServerIdentifiesFakeServer(t *testing.T) {
+	srv, err := fakeserver.New(fakeserver.Config{
+		Addr:       "127.0.0.1:0",
+		ServerName: "Probe Test Server",
+		PeerAddr:   "127.0.0.1:4662",
+		FileName:   "probe.bin",
+		FileSize:   1,
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	e := testServerEngine(t)
+	info, err := e.probeServer(srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.name != "Probe Test Server" || info.users != 1 || info.files != 1 {
+		t.Fatalf("info = %+v", info)
 	}
 }

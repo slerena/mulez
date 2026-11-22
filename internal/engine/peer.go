@@ -47,6 +47,12 @@ func (e *Engine) Start() (net.Addr, error) {
 		}
 	}
 	e.log.Info("peer listener started", "addr", ln.Addr().String(), "udp_port", e.cfg.UDPPort)
+	// Servers learned from OP_SERVERLIST have no name or counters until we
+	// identify them with a short login.
+	go func() {
+		time.Sleep(20 * time.Second)
+		e.EnrichUnknownServers()
+	}()
 	return ln.Addr(), nil
 }
 

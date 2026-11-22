@@ -200,6 +200,7 @@ func (a *API) updateServers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	go a.e.EnrichUnknownServers()
 	writeJSON(w, http.StatusOK, update)
 }
 
@@ -461,10 +462,18 @@ func (a *API) moveFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	root := a.e.Config().DownloadDir
+	fromAbs := filepath.Join(root, filepath.FromSlash(req.From))
+	toAbs := filepath.Join(root, filepath.FromSlash(req.To))
+	if info, err := os.Stat(toAbs); err == nil && info.IsDir() {
+		toAbs = filepath.Join(toAbs, filepath.Base(fromAbs))
+	}
 	if err := m.Move(req.From, req.To); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	a.e.MoveDownloadPath(fromAbs, toAbs)
+	a.afterFileChange()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -485,7 +494,21 @@ func (a *API) deleteFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	abs := filepath.Join(a.e.Config().DownloadDir, filepath.FromSlash(req.Path))
+	a.e.ForgetPath(abs)
+	a.afterFileChange()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// afterFileChange reconciles the download/share views and DLNA after the file
+// manager deletes or moves something.
+func (a *API) afterFileChange() {
+	if a.e != nil {
+		a.e.RefreshShares()
+	}
+	if a.dlna != nil {
+		go func() { _, _ = a.dlna.Rescan() }()
+	}
 }
 
 func (a *API) downloadFile(w http.ResponseWriter, r *http.Request) {

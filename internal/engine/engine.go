@@ -151,6 +151,9 @@ type Engine struct {
 	serverListMu          sync.Mutex
 	serverListWait        chan serverListResult
 	serverListUnsupported map[string]time.Time
+	serverProbeMu         sync.Mutex
+	serverProbeActive     bool
+	serverProbeAt         map[string]time.Time
 	listener              net.Listener
 	udpConn               *net.UDPConn
 	stateStore            *store.Store
@@ -241,6 +244,7 @@ func New(cfg Config) *Engine {
 		pingInflight:          make(map[string]bool),
 		sourceScore:           make(map[string]int),
 		serverListUnsupported: make(map[string]time.Time),
+		serverProbeAt:         make(map[string]time.Time),
 		status: Status{
 			Updated: time.Now(),
 			UDPPort: cfg.UDPPort,
@@ -268,6 +272,7 @@ func New(cfg Config) *Engine {
 	}
 	e.cfg = cfg
 	e.loadShareCache()
+	e.pruneMissingDownloads()
 	return e
 }
 

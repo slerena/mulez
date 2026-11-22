@@ -88,7 +88,9 @@ servidor su propia lista con `OP_GETSERVERLIST` y añade los que falten. En
 conectado y, si no responde en 5 segundos, descarga `server.met` desde los
 mirrors públicos indicados en `internal/engine/serverlist.go`. Los servidores
 nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
-existían. Kad no distribuye listas de servidores: es una red sin servidores.
+existían. `OP_SERVERLIST` solo trae IP y puerto, así que los servidores nuevos
+se identifican con un login corto para mostrar nombre, descripción y contadores.
+Kad no distribuye listas de servidores: es una red sin servidores.
 
 ## Descargas
 
@@ -96,6 +98,9 @@ Desde la tabla de descargas se puede pausar, reanudar, reintentar, copiar el
 enlace eD2k y quitar la descarga. El diálogo de borrado es propio de la web e
 incluye la opción de borrar también el archivo parcial o completado. Las
 descargas pausadas se conservan en `state.json` y siguen pausadas al reiniciar.
+Borrar un archivo desde **Archivos** elimina también su entrada de **Descargas**
+y deja de compartirlo; al arrancar se limpian los completados cuyo archivo ya
+no existe.
 
 ## BitTorrent
 
