@@ -389,3 +389,32 @@ func peerInfo(addr string) (bt.PeerInfo, bool) {
 	}
 	return bt.PeerInfo{Addr: &net.TCPAddr{IP: ip, Port: port}}, true
 }
+
+// IncompletePaths returns the files of torrents that are still downloading.
+// The eD2k share scanner uses it to avoid publishing half-written files.
+func (m *Manager) IncompletePaths() []string {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	torrents := make([]*bt.Torrent, 0, len(m.records))
+	for _, rec := range m.records {
+		if rec.t != nil {
+			torrents = append(torrents, rec.t)
+		}
+	}
+	m.mu.RUnlock()
+	var out []string
+	for _, t := range torrents {
+		if t.Info() == nil || t.BytesCompleted() >= t.Length() {
+			continue
+		}
+		for _, f := range t.Files() {
+			if f.BytesCompleted() >= f.Length() {
+				continue
+			}
+			out = append(out, f.Path())
+		}
+	}
+	return out
+}

@@ -150,6 +150,8 @@ func main() {
 		DisableSharing:    !cfg.ShareCompleted,
 		DownloadDir:       cfg.DownloadDir,
 		TempDir:           cfg.TempDir,
+		ShareDirs:         []string{cfg.TorrentDownloadDir},
+		ShareCachePath:    filepath.Join(*dataDir, "shares.json"),
 		StatePath:         filepath.Join(*dataDir, "state.json"),
 		KadNodesPath:      filepath.Join(*dataDir, "nodes.dat"),
 		ForceClientID:     uint32(*forceID),
@@ -186,6 +188,12 @@ func main() {
 	} else if tm.Enabled() {
 		defer tm.Close()
 	}
+	// Share completed files found anywhere under the download folders, but
+	// never the ones a torrent is still writing.
+	if tm != nil {
+		e.SetShareExcluder(tm.IncompletePaths)
+	}
+	e.StartShares()
 
 	dlnaServer := dlna.New(dlna.Config{
 		Enabled:      cfg.DLNAEnabled,

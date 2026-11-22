@@ -361,13 +361,25 @@ func (s *ServerConn) OfferFiles() error {
 	s.e.mu.RLock()
 	status := s.e.status
 	s.e.mu.RUnlock()
-	limit := len(files)
-	if limit > 200 {
-		limit = 200
+	// eD2k servers accept several offers; sending chunks avoids dropping files
+	// when the share list is long.
+	const chunkSize = 100
+	for start := 0; start < len(files); start += chunkSize {
+		end := start + chunkSize
+		if end > len(files) {
+			end = len(files)
+		}
+		if err := s.offerFilesChunk(files[start:end], status); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (s *ServerConn) offerFilesChunk(files []SharedFile, status Status) error {
 	body := make([]byte, 4)
 	count := 0
-	for _, f := range files[:limit] {
+	for _, f := range files {
 		if f.Paused {
 			continue
 		}

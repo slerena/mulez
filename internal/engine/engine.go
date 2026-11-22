@@ -41,6 +41,8 @@ type Config struct {
 	UserHash          hash.Hash
 	DownloadDir       string
 	TempDir           string
+	ShareDirs         []string
+	ShareCachePath    string
 	StatePath         string
 	KadNodesPath      string
 	Logger            *slog.Logger
@@ -138,6 +140,14 @@ type Engine struct {
 	debugEvents       atomic.Bool
 	uploadMu          sync.Mutex
 	uploads           map[net.Conn]*uploadSession
+	shareMu           sync.Mutex
+	externalShares    map[hash.Hash]*Download
+	shareByPath       map[string]*Download
+	shareCache        map[string]shareCacheEntry
+	shareScan         ShareScanStatus
+	shareExcluder     func() []string
+	shareCancel       context.CancelFunc
+	shareWG           sync.WaitGroup
 	listener          net.Listener
 	udpConn           *net.UDPConn
 	stateStore        *store.Store
@@ -253,6 +263,7 @@ func New(cfg Config) *Engine {
 		cfg.UserHash = randomHash()
 	}
 	e.cfg = cfg
+	e.loadShareCache()
 	return e
 }
 

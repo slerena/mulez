@@ -113,6 +113,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/events/history", a.eventHistory)
 	protected.HandleFunc("GET /api/shared", a.shared)
 	protected.HandleFunc("POST /api/sharing", a.adminOnly(a.setSharing))
+	protected.HandleFunc("POST /api/shared/refresh", a.adminOnly(a.refreshShared))
 	protected.HandleFunc("POST /api/shared/{hash}/pause", a.adminOnly(a.pauseSharedFile))
 	protected.HandleFunc("POST /api/shared/{hash}/resume", a.adminOnly(a.resumeSharedFile))
 	protected.HandleFunc("GET /api/users", a.adminOnly(a.users))
@@ -943,6 +944,10 @@ func (a *API) setSharing(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, a.e.Sharing())
+}
+
+func (a *API) refreshShared(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusAccepted, a.e.RefreshShares())
 }
 
 func (a *API) pauseSharedFile(w http.ResponseWriter, r *http.Request) {

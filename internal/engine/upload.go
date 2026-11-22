@@ -23,6 +23,7 @@ type UploadSnapshot struct {
 type SharedFile struct {
 	Hash        string   `json:"hash"`
 	Name        string   `json:"name"`
+	Source      string   `json:"source,omitempty"`
 	Size        uint64   `json:"size"`
 	Path        string   `json:"path,omitempty"`
 	Paused      bool     `json:"paused"`
@@ -36,6 +37,7 @@ type SharedFile struct {
 type SharingSnapshot struct {
 	Enabled     bool             `json:"enabled"`
 	Files       []SharedFile     `json:"files"`
+	Scan        ShareScanStatus  `json:"scan"`
 	Uploads     []UploadSnapshot `json:"uploads"`
 	Uploaded    uint64           `json:"uploaded"`
 	UploadSpeed uint64           `json:"upload_speed"`
@@ -125,7 +127,7 @@ func (e *Engine) SetSharing(enabled bool) {
 
 // SetFileSharing pauses or resumes sharing one completed file.
 func (e *Engine) SetFileSharing(h hash.Hash, enabled bool) error {
-	d := e.findDownload(h)
+	d := e.findSharedFile(h)
 	if d == nil {
 		return errNotDownload
 	}
@@ -187,15 +189,25 @@ func (e *Engine) Sharing() SharingSnapshot {
 	e.uploadMu.Unlock()
 	sort.Slice(uploads, func(i, j int) bool { return uploads[i].StartedAt.Before(uploads[j].StartedAt) })
 
-	out := SharingSnapshot{Enabled: !disabled, Files: make([]SharedFile, 0), Uploads: uploads}
-	for _, d := range ds {
+	e.shareMu.Lock()
+	external := make([]*Download, 0, len(e.externalShares))
+	for _, d := range e.externalShares {
+		external = append(external, d)
+	}
+	scan := e.shareScan
+	e.shareMu.Unlock()
+	sort.Slice(external, func(i, j int) bool { return external[i].Name < external[j].Name })
+
+	out := SharingSnapshot{Enabled: !disabled, Files: make([]SharedFile, 0), Uploads: uploads, Scan: scan}
+	seen := make(map[hash.Hash]bool, len(ds)+len(external))
+	add := func(d *Download, source string) {
 		d.mu.RLock()
 		if d.State != DownloadComplete || d.Path == "" {
 			d.mu.RUnlock()
-			continue
+			return
 		}
 		sf := SharedFile{
-			Hash: d.Hash.String(), Name: d.Name, Size: d.Size, Path: d.Path,
+			Hash: d.Hash.String(), Name: d.Name, Size: d.Size, Path: d.Path, Source: source,
 			Paused: d.SharePaused || disabled, Uploaded: d.Uploaded,
 			UploadSpeed: speeds[d.Hash], UploadPeers: peers[d.Hash], Peers: peerAddrs[d.Hash],
 		}
@@ -204,5 +216,34 @@ func (e *Engine) Sharing() SharingSnapshot {
 		out.Uploaded += sf.Uploaded
 		out.UploadSpeed += sf.UploadSpeed
 	}
+	for _, d := range ds {
+		if seen[d.Hash] {
+			continue
+		}
+		seen[d.Hash] = true
+		add(d, "ed2k")
+	}
+	for _, d := range external {
+		if seen[d.Hash] {
+			continue
+		}
+		seen[d.Hash] = true
+		add(d, "disco")
+	}
 	return out
+}
+
+// findSharedFile resolves a hash to a completed eD2k download or to a file
+// discovered by the recursive share scanner.
+func (e *Engine) findSharedFile(h hash.Hash) *Download {
+	e.mu.RLock()
+	d := e.downloads[h]
+	e.mu.RUnlock()
+	if d != nil {
+		return d
+	}
+	e.shareMu.Lock()
+	d = e.externalShares[h]
+	e.shareMu.Unlock()
+	return d
 }

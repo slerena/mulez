@@ -1125,7 +1125,20 @@ function renderShared() {
   $("shared-uploaded").textContent = formatBytes(s.uploaded || 0);
   $("shared-speed").textContent = s.upload_speed ? formatSpeed(s.upload_speed) : "—";
   $("shared-peers").textContent = uploads.length;
-  $("shared-hint").textContent = `${files.length} archivo${files.length === 1 ? "" : "s"} · ${enabled ? "publicados" : "pausados"}`;
+  const scan = s.scan || {};
+  if (scan.scanning) {
+    const current = scan.current ? ` · ${String(scan.current).split("/").pop()}` : "";
+    $("shared-hint").textContent = `Analizando… ${scan.files || 0} archivos${current}`;
+  } else {
+    const when = scan.last_scan ? new Date(scan.last_scan).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : "";
+    const errors = scan.errors ? ` · ${scan.errors} errores` : "";
+    $("shared-hint").textContent = `${files.length} archivo${files.length === 1 ? "" : "s"} · ${enabled ? "publicados" : "pausados"}${when ? ` · revisado ${when}` : ""}${errors}`;
+  }
+  const refresh = $("shared-refresh");
+  if (refresh) {
+    refresh.disabled = !!scan.scanning;
+    refresh.innerHTML = `<svg class="icon"><use href="#i-refresh"/></svg>${scan.scanning ? "Analizando…" : "Refrescar"}`;
+  }
 
   const uploadBox = $("shared-uploads");
   uploadBox.innerHTML = uploads.length
@@ -1134,13 +1147,21 @@ function renderShared() {
 
   const body = $("shared-body");
   body.innerHTML = files.length
-    ? files.map((f) => `<tr class="${f.paused ? "shared-paused" : ""}"><td><div class="shared-name">${escapeHTML(f.name)}</div><div class="shared-sub mono">${escapeHTML(shortHash(f.hash))}</div></td><td class="num">${formatBytes(f.size)}</td><td><span class="status ${f.paused ? "paused" : ""}"><span class="dot"></span>${f.paused ? "Pausado" : "Compartido"}</span></td><td class="num" style="color:${f.upload_speed ? "var(--green)" : "var(--faint)"};font-weight:700">${f.upload_speed ? formatSpeed(f.upload_speed) : "—"}</td><td>${(f.peers && f.peers.length) ? `<div class="peer-list">${f.peers.slice(0, 3).map((p) => `<span class="peer">${escapeHTML(p.split(":")[0])}</span>`).join("")}${f.peers.length > 3 ? `<span class="peer">+${f.peers.length - 3}</span>` : ""}</div>` : `<span class="hint">—</span>`}</td><td class="num">${formatBytes(f.uploaded || 0)}</td><td class="actions"><button class="btn small icon-only" data-share-toggle="${escapeHTML(f.hash)}" data-share-paused="${f.paused ? "1" : "0"}" title="${f.paused ? "Reanudar" : "Pausar"}" data-tip="${f.paused ? "Reanudar" : "Pausar"}"><svg class="icon"><use href="#${f.paused ? "i-play" : "i-pause"}"/></svg></button></td></tr>`).join("")
+    ? files.map((f) => `<tr class="${f.paused ? "shared-paused" : ""}"><td><div class="shared-name">${escapeHTML(f.name)}</div><div class="shared-sub mono">${f.source === "disco" ? "disco" : "eD2k"} · ${escapeHTML(shortHash(f.hash))}</div></td><td class="num">${formatBytes(f.size)}</td><td><span class="status ${f.paused ? "paused" : ""}"><span class="dot"></span>${f.paused ? "Pausado" : "Compartido"}</span></td><td class="num" style="color:${f.upload_speed ? "var(--green)" : "var(--faint)"};font-weight:700">${f.upload_speed ? formatSpeed(f.upload_speed) : "—"}</td><td>${(f.peers && f.peers.length) ? `<div class="peer-list">${f.peers.slice(0, 3).map((p) => `<span class="peer">${escapeHTML(p.split(":")[0])}</span>`).join("")}${f.peers.length > 3 ? `<span class="peer">+${f.peers.length - 3}</span>` : ""}</div>` : `<span class="hint">—</span>`}</td><td class="num">${formatBytes(f.uploaded || 0)}</td><td class="actions"><button class="btn small icon-only" data-share-toggle="${escapeHTML(f.hash)}" data-share-paused="${f.paused ? "1" : "0"}" title="${f.paused ? "Reanudar" : "Pausar"}" data-tip="${f.paused ? "Reanudar" : "Pausar"}"><svg class="icon"><use href="#${f.paused ? "i-play" : "i-pause"}"/></svg></button></td></tr>`).join("")
     : `<tr class="empty"><td colspan="7">No hay archivos completos para compartir.</td></tr>`;
 }
 
 async function refreshShared() {
   state.sharing = await api("/api/shared");
   renderShared();
+}
+
+async function refreshShareScan() {
+  try {
+    const st = await api("/api/shared/refresh", { method: "POST" });
+    toast(st.scanning ? "Analizando archivos…" : "Revisión completada");
+    await refreshShared();
+  } catch (err) { toast(err.message); }
 }
 
 async function toggleSharing() {
@@ -2360,6 +2381,7 @@ $("kad-test-search").addEventListener("click", testKadSearch);
 if ($("kad-source-search")) $("kad-source-search").addEventListener("click", testKadSources);
 $("kad-node-filter").addEventListener("input", renderKadNodes);
 $("sharing-toggle").addEventListener("click", toggleSharing);
+$("shared-refresh").addEventListener("click", refreshShareScan);
 $("shared-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-share-toggle]");
   if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");

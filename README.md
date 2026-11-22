@@ -111,6 +111,16 @@ conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin
 volver a pedir metadata. La carpeta de destino debe quedar dentro de la carpeta
 de torrents configurada. Consulta [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md).
 
+## Compartición de la carpeta de descargas
+
+MuleZ recorre **recursivamente** la carpeta de descargas y la carpeta de
+torrents cada 5 minutos, y al pulsar **Compartidos → Refrescar**. Publica en
+eD2k/Kad todos los archivos completos que encuentra, incluidos los descargados
+por BitTorrent dentro de subcarpetas. Ignora archivos en curso (`.part`), la
+carpeta temporal, carpetas ocultas y los torrents que todavía no han
+terminado. Los hashes eD2k se guardan en `<data>/shares.json` para no tener que
+recalcularlos en cada arranque.
+
 ## DLNA / Smart TV
 
 MuleZ incluye un servidor DLNA/UPnP propio, sin depender de `minidlna`:
@@ -237,7 +247,8 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | PUT | `/api/torrents/{id}/files` | `{"selected":["archivo1","archivo2"]}` |
 | POST | `/api/torrents/{id}/seed` | `{"seed":true\|false}` |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
-| GET | `/api/shared` | archivos compartidos y subidas activas |
+| GET | `/api/shared` | archivos compartidos, subidas activas y estado del escaneo |
+| POST | `/api/shared/refresh` | reescanear carpetas y republicar archivos |
 | POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |
 | POST | `/api/shared/{hash}/pause` | pausa un archivo compartido |
 | POST | `/api/shared/{hash}/resume` | reanuda un archivo compartido |

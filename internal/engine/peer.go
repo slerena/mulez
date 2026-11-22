@@ -52,6 +52,7 @@ func (e *Engine) Start() (net.Addr, error) {
 
 // Close stops the listener and the server connection.
 func (e *Engine) Close() {
+	e.StopShares()
 	e.stopKad()
 	e.mu.Lock()
 	ln := e.listener
@@ -350,14 +351,21 @@ func (e *Engine) serveLoop(c net.Conn) {
 			if d == nil {
 				continue
 			}
-			f, err := os.Open(d.Path)
-			if err != nil {
-				continue
-			}
-			_, parts, err := hash.FileAt(f, d.Size)
-			f.Close()
-			if err != nil {
-				continue
+			d.mu.RLock()
+			parts := append([]hash.Hash(nil), d.PartHashes...)
+			path := d.Path
+			size := d.Size
+			d.mu.RUnlock()
+			if len(parts) == 0 {
+				f, err := os.Open(path)
+				if err != nil {
+					continue
+				}
+				_, parts, err = hash.FileAt(f, size)
+				f.Close()
+				if err != nil {
+					continue
+				}
 			}
 			var hashes []hash.Hash
 			if len(parts) > 1 {
@@ -511,6 +519,11 @@ func (e *Engine) findCompleted(h hash.Hash) *Download {
 	e.mu.RLock()
 	d := e.downloads[h]
 	e.mu.RUnlock()
+	if d == nil {
+		e.shareMu.Lock()
+		d = e.externalShares[h]
+		e.shareMu.Unlock()
+	}
 	if d == nil {
 		return nil
 	}
