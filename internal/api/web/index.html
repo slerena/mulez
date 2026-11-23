@@ -13,6 +13,7 @@
 <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
   <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 20h16"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M4 4h16"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6"/><path d="m8.2 13.2 7.6 3.6"/></symbol>
@@ -622,6 +623,7 @@
             <button class="btn small primary" id="detail-find-sources"><svg class="icon"><use href="#i-search"/></svg>Buscar más fuentes</button>
             <button class="btn small ghost" id="detail-add-peer"><svg class="icon"><use href="#i-plus"/></svg>Peer</button>
             <button class="btn small ghost" id="detail-add-tracker"><svg class="icon"><use href="#i-plus"/></svg>Tracker</button>
+            <button class="btn small ghost" id="detail-alt-sources"><svg class="icon"><use href="#i-radar"/></svg>Buscar alternativas</button>
             <button class="btn small secondary" id="detail-probe"><svg class="icon"><use href="#i-search"/></svg>Verificar disponibilidad</button>
           </div>
         </div>
@@ -686,6 +688,24 @@
       <p class="help" id="torrent-source-help" style="color:var(--faint);font-size:10.5px;margin:0"></p>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="torrent-source-cancel">Cancelar</button><button class="btn primary" id="torrent-source-ok"><svg class="icon"><use href="#i-plus"/></svg>Añadir</button></div>
+  </div>
+</div>
+
+<!-- Fuentes alternativas de una descarga -->
+<div class="modal" id="alt-sources-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><h2>Fuentes alternativas</h2><button class="icon-btn" id="alt-sources-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body">
+      <p class="hint" id="alt-sources-file" style="margin:0 0 8px">—</p>
+      <p class="hint" id="alt-sources-status" style="margin:0 0 10px">—</p>
+      <div class="table-wrap" id="alt-sources-wrap" hidden>
+        <table>
+          <thead><tr><th>Otras copias</th><th class="num">Tamaño</th><th class="num">Fuentes</th><th>Red</th><th></th></tr></thead>
+          <tbody id="alt-sources-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="alt-sources-cancel">Cerrar</button><button class="btn secondary" id="alt-sources-probe">Verificar disponibilidad</button></div>
   </div>
 </div>
 

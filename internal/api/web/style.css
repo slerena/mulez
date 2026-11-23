@@ -844,3 +844,5 @@ input[type="checkbox"] { width:14px; height:14px; padding:0; margin:0; vertical-
 body:not(.is-admin) [data-admin-only] { display:none !important; }
 body:not(.is-admin) .admin-action { display:none !important; }
 .detail-toolbar-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+#alt-sources-modal .modal-card { max-width: 780px; }
+#alt-sources-modal .table-wrap { max-height: 45vh; overflow: auto; }

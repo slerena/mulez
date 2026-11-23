@@ -108,6 +108,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/retry", a.retryDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/probe", a.probePeers)
+	protected.HandleFunc("POST /api/downloads/{hash}/alternatives", a.checkAlternatives)
 	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
 	protected.HandleFunc("GET /api/events", a.events)
@@ -853,6 +854,22 @@ func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) checkAlternatives(w http.ResponseWriter, r *http.Request) {
+	h, err := hash.Parse(r.PathValue("hash"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	report, err := a.e.CheckAlternativeSources(ctx, h)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (a *API) probePeers(w http.ResponseWriter, r *http.Request) {

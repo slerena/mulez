@@ -104,7 +104,9 @@ Borrar un archivo desde **Archivos** elimina también su entrada de **Descargas*
 y deja de compartirlo; al arrancar se limpian los completados cuyo archivo ya
 no existe. Los peers que fallan entran en cuarentena temporal y los reintentos
 de descargas sin fuentes usan espera creciente (30 s → 30 min) para no saturar
-la red ni el registro de eventos.
+la red ni el registro de eventos. El botón **Buscar alternativas** de cada
+descarga fuerza una consulta de fuentes para ese hash y, si no hay ninguna,
+busca en Kad otras copias con un nombre similar para añadirlas a descargas.
 
 ## BitTorrent
 
@@ -241,6 +243,7 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/status` | estado de la conexión |
 | POST | `/api/connect` | `{"addr":"host:puerto"}` |
 | POST | `/api/servers/update` | pedir servidores al conectado o a `server.met` |
+| POST | `/api/downloads/{hash}/alternatives` | buscar fuentes del hash y copias alternativas |
 | POST | `/api/disconnect` | desconectar |
 | POST | `/api/search` | `{"query":"texto","network":"all\|ed2k\|kad"}`; devuelve `search_id` |
 | GET | `/api/results?search_id=...` | resultados de una búsqueda; sin ID, la activa |

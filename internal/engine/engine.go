@@ -86,6 +86,7 @@ type searchSession struct {
 	id      string
 	query   string
 	network string
+	hidden  bool
 	matcher *queryMatcher
 	results []SearchResult
 	started time.Time
@@ -759,6 +760,15 @@ func (e *Engine) SearchNetwork(query, network string) error {
 // eD2k and Kad results for that search are emitted with this ID, so the UI can
 // keep one tab per query.
 func (e *Engine) SearchNetworkSession(query, network string) (string, error) {
+	return e.searchNetworkSession(query, network, false)
+}
+
+// searchNetworkSession runs a normal or hidden search. Hidden searches are
+// used for internal lookups (alternative copies) and do not create UI tabs.
+func (e *Engine) searchNetworkSession(query, network string, hidden bool) (string, error) {
+	if hidden {
+		network = "kad"
+	}
 	e.mu.RLock()
 	c := e.server
 	kad := e.kad
@@ -775,18 +785,22 @@ func (e *Engine) SearchNetworkSession(query, network string) (string, error) {
 	e.mu.Lock()
 	now := time.Now()
 	e.searchSessions[id] = &searchSession{
-		id: id, query: query, network: network, matcher: newQueryMatcher(query),
+		id: id, query: query, network: network, hidden: hidden, matcher: newQueryMatcher(query),
 		started: now, updated: now,
 	}
-	e.searchID = id
-	e.results = nil
-	if useED2K {
-		e.lastED2KSearchID = id
-	} else {
-		e.lastED2KSearchID = ""
+	if !hidden {
+		e.searchID = id
+		e.results = nil
+		if useED2K {
+			e.lastED2KSearchID = id
+		} else {
+			e.lastED2KSearchID = ""
+		}
 	}
 	e.mu.Unlock()
-	e.emit(Event{Type: "results", SearchID: id, Results: []SearchResult{}})
+	if !hidden {
+		e.emit(Event{Type: "results", SearchID: id, Results: []SearchResult{}})
+	}
 
 	if useED2K && c != nil {
 		payload, err := ed2k.BuildSearchRequest(query)
@@ -801,8 +815,16 @@ func (e *Engine) SearchNetworkSession(query, network string) (string, error) {
 	if useKad {
 		e.SearchKeywordFor(query, id)
 	}
-	e.RecordEvent("search", "info", "Búsqueda iniciada", fmt.Sprintf("Consulta: %s\nRed: %s", query, network))
+	if !hidden {
+		e.RecordEvent("search", "info", "Búsqueda iniciada", fmt.Sprintf("Consulta: %s\nRed: %s", query, network))
+	}
 	return id, nil
+}
+
+func (e *Engine) dropSearchSession(id string) {
+	e.mu.Lock()
+	delete(e.searchSessions, id)
+	e.mu.Unlock()
 }
 
 func (e *Engine) currentSearchID() string {
@@ -981,6 +1003,12 @@ func (e *Engine) onSearchResultsFor(id string, results []SearchResult) {
 	}
 	results = matcher.filterResults(results)
 	if ss == nil {
+		if id != "" {
+			// Results for a closed or hidden session must not leak into the
+			// user's current result list.
+			e.mu.Unlock()
+			return
+		}
 		// Legacy callers that do not know about sessions still get the
 		// previous single-result behaviour.
 		seen := make(map[string]bool, len(e.results))
@@ -1014,6 +1042,10 @@ func (e *Engine) onSearchResultsFor(id string, results []SearchResult) {
 	ss.updated = time.Now()
 	all := make([]SearchResult, len(ss.results))
 	copy(all, ss.results)
+	if ss.hidden {
+		e.mu.Unlock()
+		return
+	}
 	if id == e.searchID {
 		e.results = all
 	}

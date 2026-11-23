@@ -28,6 +28,7 @@ const state = {
   torrentDetailsAt: {},
   sourceReports: {},
   sourceModal: null,
+  altSources: null,
   addTab: "ed2k",
   probes: {},
   probeTimers: {},
@@ -289,6 +290,7 @@ function downloadSpeed(d) {
 function downloadActionsHTML(d) {
   const hash = escapeHTML(d.hash);
   const isTorrent = d.network === "Torrent";
+  const alt = isTorrent ? "" : `<button class="btn small icon-only" title="Buscar fuentes alternativas" data-tip="Buscar fuentes alternativas" data-alt-sources="${hash}"><svg class="icon"><use href="#i-radar"/></svg></button>`;
   const probe = isTorrent ? "" : `<button class="btn small icon-only" title="Verificar disponibilidad" data-tip="Verificar disponibilidad" data-probe="${hash}"><svg class="icon"><use href="#i-search"/></svg></button>`;
   const copy = isTorrent ? "" : `<button class="btn small icon-only" title="Copiar enlace eD2k" data-tip="Copiar enlace" data-copy-download="${hash}"><svg class="icon"><use href="#i-link"/></svg></button>`;
   const remove = `<button class="btn small icon-only" title="Quitar descarga" data-tip="Quitar" data-remove="${hash}"><svg class="icon"><use href="#i-trash"/></svg></button>`;
@@ -297,7 +299,7 @@ function downloadActionsHTML(d) {
   const pause = d.state === "paused"
     ? `<button class="btn small icon-only" title="Reanudar" data-tip="Reanudar" data-resume="${hash}"><svg class="icon"><use href="#i-play"/></svg></button>`
     : (d.state === "complete" || d.state === "error" ? "" : `<button class="btn small icon-only" title="Pausar" data-tip="Pausar" data-pause="${hash}"><svg class="icon"><use href="#i-pause"/></svg></button>`);
-  return `${pause}${retry}${seed}${probe}${copy}${remove}`;
+  return `${pause}${retry}${seed}${alt}${probe}${copy}${remove}`;
 }
 
 function networkTag(network) {
@@ -498,6 +500,98 @@ function pollPeerProbes(hash) {
       delete state.probeTimers[hash];
     }
   }, 1000);
+}
+
+function openAltSources(hash) {
+  const d = state.downloads.find((x) => x.hash === hash);
+  state.altSources = { hash, name: d ? d.name : "", loading: true, data: null, error: "" };
+  $("alt-sources-modal").classList.add("open");
+  renderAltSources();
+  api(`/api/downloads/${encodeURIComponent(hash)}/alternatives`, { method: "POST" })
+    .then((data) => {
+      if (!state.altSources || state.altSources.hash !== hash) return;
+      state.altSources.loading = false;
+      state.altSources.data = data;
+      renderAltSources();
+      refreshDownloads().catch(() => {});
+    })
+    .catch((err) => {
+      if (!state.altSources || state.altSources.hash !== hash) return;
+      state.altSources.loading = false;
+      state.altSources.error = err.message;
+      renderAltSources();
+    });
+}
+
+function closeAltSources() {
+  $("alt-sources-modal").classList.remove("open");
+  state.altSources = null;
+}
+
+function renderAltSources() {
+  const a = state.altSources;
+  if (!a) return;
+  $("alt-sources-file").textContent = a.name || a.hash;
+  const status = $("alt-sources-status");
+  const wrap = $("alt-sources-wrap");
+  const body = $("alt-sources-body");
+  if (a.loading) {
+    status.textContent = "Consultando servidores y Kad. Puede tardar unos segundos…";
+    wrap.hidden = true;
+    return;
+  }
+  if (a.error) {
+    status.textContent = a.error;
+    wrap.hidden = true;
+    return;
+  }
+  const r = a.data || {};
+  const sources = r.sources || 0;
+  const fresh = r.new_sources || 0;
+  let text = `${sources} fuente${sources === 1 ? "" : "s"} conocida${sources === 1 ? "" : "s"}`;
+  if (fresh) text += ` · ${fresh} nueva${fresh === 1 ? "" : "s"}`;
+  const errText = r.error === "not connected to a server" ? "sin servidor eD2k conectado" : r.error;
+  if (errText) text += ` · ${errText}`;
+  if (sources > 0) {
+    text += ". Pulsa «Verificar disponibilidad» para comprobar si responden.";
+  } else {
+    text += ". No hay fuentes para este hash; estas son otras copias encontradas en Kad.";
+  }
+  const alts = r.alternatives || [];
+  if (sources === 0 && !alts.length) {
+    text = "No hay fuentes para este hash ni otras copias con fuentes en Kad.";
+  }
+  status.textContent = text;
+  wrap.hidden = !alts.length;
+  body.innerHTML = alts.map((alt) => `
+    <tr>
+      <td><div class="file-name" title="${escapeHTML(alt.name)}">${escapeHTML(alt.name || "(sin nombre)")}</div><div class="file-sub mono">${escapeHTML(shortHash(alt.hash))}</div></td>
+      <td class="num">${formatBytes(alt.size)}</td>
+      <td class="num">${alt.sources > 0 ? formatInt(alt.sources) : "—"}</td>
+      <td>${networkTag(alt.network)}</td>
+      <td class="actions"><button class="btn small primary" data-alt-download="${escapeHTML(alt.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
+    </tr>`).join("");
+  body.querySelectorAll("[data-alt-download]").forEach((btn) => {
+    btn.addEventListener("click", () => addAltDownload(btn.dataset.altDownload));
+  });
+}
+
+async function addAltDownload(hash) {
+  const alt = ((state.altSources && state.altSources.data && state.altSources.data.alternatives) || []).find((x) => x.hash === hash);
+  if (!alt) return;
+  try {
+    await api("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({
+        hash: alt.hash, size: alt.size, name: alt.name,
+        client_id: alt.client_id, port: alt.port, network: alt.network || "Kad",
+        dir: state.settings ? state.settings.download_dir : "",
+      }),
+    });
+    toast("Copia añadida a descargas");
+    closeAltSources();
+    refreshDownloads().catch(() => {});
+  } catch (err) { toast(err.message); }
 }
 
 function openDownload(hash) {
@@ -723,6 +817,8 @@ function renderDownloadDetail() {
   const probe = state.probes[d.hash];
   const probeButton = $("detail-probe");
   probeButton.style.display = isTorrent ? "none" : "";
+  const altButton = $("detail-alt-sources");
+  if (altButton) altButton.style.display = isTorrent ? "none" : "";
   for (const id of ["detail-find-sources", "detail-add-peer", "detail-add-tracker"]) {
     const b = $(id); if (b) b.style.display = isTorrent ? "" : "none";
   }
@@ -799,6 +895,7 @@ function handleDownloadAction(btn) {
   if (btn.dataset.pause) return pauseDownload(btn.dataset.pause);
   if (btn.dataset.resume) return resumeDownload(btn.dataset.resume);
   if (btn.dataset.retry) return retryDownload(btn.dataset.retry);
+  if (btn.dataset.altSources) return openAltSources(btn.dataset.altSources);
   if (btn.dataset.probe) { openDownload(btn.dataset.probe); setDetailTab("sources"); return probeDownload(btn.dataset.probe); }
   if (btn.dataset.copyDownload) return copyDownloadLink(btn.dataset.copyDownload);
 }
@@ -2405,6 +2502,7 @@ $("shared-body").addEventListener("click", (e) => {
   if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");
 });
 $("detail-probe").addEventListener("click", () => { if (state.detailHash) probeDownload(state.detailHash); });
+$("detail-alt-sources").addEventListener("click", () => { if (state.detailHash) openAltSources(state.detailHash); });
 $("detail-find-sources").addEventListener("click", () => { if (state.detailHash) findTorrentSources(state.detailHash); });
 $("detail-add-peer").addEventListener("click", () => openTorrentSourceModal("peer"));
 $("detail-add-tracker").addEventListener("click", () => openTorrentSourceModal("tracker"));
@@ -2413,6 +2511,17 @@ $("torrent-source-cancel").addEventListener("click", closeTorrentSourceModal);
 $("torrent-source-ok").addEventListener("click", submitTorrentSource);
 $("torrent-source-modal").addEventListener("click", (e) => { if (e.target === $("torrent-source-modal")) closeTorrentSourceModal(); });
 $("torrent-source-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitTorrentSource(); });
+$("alt-sources-close").addEventListener("click", closeAltSources);
+$("alt-sources-cancel").addEventListener("click", closeAltSources);
+$("alt-sources-modal").addEventListener("click", (e) => { if (e.target === $("alt-sources-modal")) closeAltSources(); });
+$("alt-sources-probe").addEventListener("click", () => {
+  const hash = state.altSources && state.altSources.hash;
+  closeAltSources();
+  if (!hash) return;
+  openDownload(hash);
+  setDetailTab("sources");
+  probeDownload(hash);
+});
 $("detail-close").addEventListener("click", closeDownload);
 $("detail-close-2").addEventListener("click", closeDownload);
 document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));
