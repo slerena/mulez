@@ -156,6 +156,8 @@ type Engine struct {
 	serverProbeMu         sync.Mutex
 	serverProbeActive     bool
 	serverProbeAt         map[string]time.Time
+	serverListRefreshStop context.CancelFunc
+	serverListRefreshWG   sync.WaitGroup
 	listener              net.Listener
 	udpConn               *net.UDPConn
 	stateStore            *store.Store

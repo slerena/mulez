@@ -194,6 +194,7 @@ func main() {
 		e.SetShareExcluder(tm.IncompletePaths)
 	}
 	e.StartShares()
+	e.StartServerListRefresh()
 
 	dlnaServer := dlna.New(dlna.Config{
 		Enabled:      cfg.DLNAEnabled,

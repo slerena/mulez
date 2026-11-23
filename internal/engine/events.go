@@ -254,6 +254,7 @@ func noisyDebugEvent(msg string) bool {
 		strings.HasPrefix(msg, "Kad find-node response"),
 		strings.HasPrefix(msg, "Kad search response"),
 		strings.HasPrefix(msg, "Kad source request sent"),
+		strings.HasPrefix(msg, "Kad publish sent"),
 		strings.HasPrefix(msg, "Kad publish"),
 		strings.HasPrefix(msg, "Kad sources received"),
 		strings.HasPrefix(msg, "Kad search request sent"),

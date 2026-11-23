@@ -59,6 +59,7 @@ func (e *Engine) Start() (net.Addr, error) {
 // Close stops the listener and the server connection.
 func (e *Engine) Close() {
 	e.StopShares()
+	e.stopServerListRefresh()
 	e.stopKad()
 	e.mu.Lock()
 	ln := e.listener

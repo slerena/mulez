@@ -59,6 +59,54 @@ func (e *Engine) RequestServerList() {
 	e.log.Debug("server list requested", "addr", c.addr)
 }
 
+// StartServerListRefresh refreshes the server list after boot and then twice a
+// day, so new servers and names appear without pressing the button.
+func (e *Engine) StartServerListRefresh() {
+	e.serverListMu.Lock()
+	if e.serverListRefreshStop != nil {
+		e.serverListMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.serverListRefreshStop = cancel
+	e.serverListMu.Unlock()
+
+	e.serverListRefreshWG.Add(1)
+	go func() {
+		defer e.serverListRefreshWG.Done()
+		timer := time.NewTimer(30 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				runCtx, runCancel := context.WithTimeout(ctx, 40*time.Second)
+				update, err := e.UpdateServerList(runCtx)
+				runCancel()
+				if err != nil {
+					e.log.Debug("automatic server list refresh failed", "err", err)
+				} else {
+					e.log.Info("server list refreshed", "source", update.Source, "added", update.Added, "total", update.Total)
+					go e.EnrichUnknownServers()
+				}
+				timer.Reset(12 * time.Hour)
+			}
+		}
+	}()
+}
+
+func (e *Engine) stopServerListRefresh() {
+	e.serverListMu.Lock()
+	cancel := e.serverListRefreshStop
+	e.serverListRefreshStop = nil
+	e.serverListMu.Unlock()
+	if cancel != nil {
+		cancel()
+		e.serverListRefreshWG.Wait()
+	}
+}
+
 // UpdateServerList refreshes the known servers from the connected eD2k server
 // and from the public server.met mirrors. OP_SERVERLIST only carries bare
 // addresses, so the mirrors are always consulted to name them.
