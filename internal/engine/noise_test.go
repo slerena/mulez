@@ -134,3 +134,16 @@ func TestGetSourcesIsThrottled(t *testing.T) {
 		t.Fatalf("la segunda petición debería estar limitada, err=%v", err)
 	}
 }
+
+func TestDebugLogsAreNotRecordedAsEvents(t *testing.T) {
+	e := testServerEngine(t)
+	e.log.Debug("recv part chunk", "part", 1)
+	e.log.Debug("request parts", "part", 1)
+	if len(e.events) != 0 {
+		t.Fatalf("los logs debug no deben guardarse: %+v", e.events)
+	}
+	e.log.Warn("fallo de prueba")
+	if len(e.events) != 1 || e.events[0].Title != "fallo de prueba" {
+		t.Fatalf("el aviso sí debe guardarse: %+v", e.events)
+	}
+}

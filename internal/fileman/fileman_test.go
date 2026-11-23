@@ -85,3 +85,24 @@ func TestMoveIntoExistingDirectoryAndRename(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOverviewIncludesDiskUsage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file.bin"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := m.Overview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Used != 4 || o.Files != 1 {
+		t.Fatalf("overview = %+v", o)
+	}
+	if o.Disk.Total <= 0 || o.Disk.Available <= 0 || o.Disk.UsedPercent < 0 {
+		t.Fatalf("disk = %+v", o.Disk)
+	}
+}

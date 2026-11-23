@@ -265,7 +265,13 @@ func noisyDebugEvent(msg string) bool {
 		strings.HasPrefix(msg, "peer unreachable"),
 		strings.HasPrefix(msg, "server keepalive sent"),
 		strings.HasPrefix(msg, "incoming hello"),
-		strings.HasPrefix(msg, "cannot answer incoming hello"):
+		strings.HasPrefix(msg, "cannot answer incoming hello"),
+		strings.HasPrefix(msg, "recv part chunk"),
+		strings.HasPrefix(msg, "request parts"),
+		strings.HasPrefix(msg, "ignoring empty chunk"),
+		strings.HasPrefix(msg, "peer queue rank"),
+		strings.HasPrefix(msg, "incoming peer closed before hello"),
+		strings.HasPrefix(msg, "UDP reask sent"):
 		return true
 	}
 	return false
@@ -277,19 +283,15 @@ type eventHandler struct {
 }
 
 func (h *eventHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	if level < slog.LevelInfo {
-		return h.e.DebugEvents()
-	}
 	return h.next.Enabled(ctx, level)
 }
 
 func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Level < slog.LevelInfo {
-		if !h.e.DebugEvents() || noisyDebugEvent(r.Message) {
-			return nil
-		}
-		h.record(r)
-		return nil
+		// Debug goes to the daemon log when it is enabled, never to the
+		// persistent event history: per-packet/per-peer noise would make it
+		// grow without bound and bury real events.
+		return h.next.Handle(ctx, r)
 	}
 	err := h.next.Handle(ctx, r)
 	if err != nil || r.Level < slog.LevelWarn {
@@ -328,32 +330,6 @@ func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	h.e.RecordEvent(kind, severity, r.Message, detail)
 	return nil
-}
-
-func (h *eventHandler) record(r slog.Record) {
-	var attrs []string
-	r.Attrs(func(a slog.Attr) bool {
-		attrs = append(attrs, a.Key+"="+a.Value.String())
-		return true
-	})
-	kind := "protocol"
-	msg := strings.ToLower(r.Message)
-	if strings.Contains(msg, "kad") {
-		kind = "kad"
-	} else if strings.Contains(msg, "peer") || strings.Contains(msg, "server") || strings.Contains(msg, "connection") {
-		kind = "connection"
-	}
-	severity := "info"
-	if r.Level >= slog.LevelError {
-		severity = "error"
-	} else if r.Level >= slog.LevelWarn {
-		severity = "warn"
-	}
-	detail := strings.Join(attrs, "\n")
-	if len(detail) > 2000 {
-		detail = detail[:2000] + "…"
-	}
-	h.e.RecordEvent(kind, severity, r.Message, detail)
 }
 
 func (h *eventHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

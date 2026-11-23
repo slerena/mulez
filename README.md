@@ -95,7 +95,8 @@ Kad no distribuye listas de servidores: es una red sin servidores.
 
 ## Descargas
 
-Desde la tabla de descargas se puede pausar, reanudar, reintentar, copiar el
+Sobre la tabla hay una gráfica de **throughput de red** (bajada y subida,
+ventana de 2 minutos). Desde la tabla se puede pausar, reanudar, reintentar, copiar el
 enlace eD2k y quitar la descarga. El diálogo de borrado es propio de la web e
 incluye la opción de borrar también el archivo parcial o completado. Las
 descargas pausadas se conservan en `state.json` y siguen pausadas al reiniciar.
@@ -103,7 +104,10 @@ Borrar un archivo desde **Archivos** elimina también su entrada de **Descargas*
 y deja de compartirlo; al arrancar se limpian los completados cuyo archivo ya
 no existe. Los peers que fallan entran en cuarentena temporal y los reintentos
 de descargas sin fuentes usan espera creciente (30 s → 30 min) para no saturar
-la red ni el registro de eventos. El botón **Buscar alternativas** de cada
+la red ni el registro de eventos. El historial solo guarda avisos, errores e
+hitos del sistema; las trazas de paquetes van al log del daemon, nunca al
+historial. La sección **Archivos** muestra además el espacio libre y total del
+disco. El botón **Buscar alternativas** de cada
 descarga fuerza una consulta de fuentes para ese hash y, si no hay ninguna,
 busca en Kad otras copias con un nombre similar para añadirlas a descargas.
 

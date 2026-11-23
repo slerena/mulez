@@ -9,6 +9,8 @@ const state = {
   activity: [],
   speeds: new Map(),
   lastBytes: new Map(),
+  netHistory: [],
+  netTimer: null,
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
@@ -373,6 +375,48 @@ function updateDownloadRow(tr, d, speed) {
   tr.dataset.row = d.hash;
 }
 
+function networkTotals() {
+  let down = 0;
+  for (const d of state.downloads || []) down += downloadSpeed(d);
+  let up = (state.sharing && state.sharing.upload_speed) || 0;
+  for (const d of state.downloads || []) {
+    if (d.network === "Torrent") up += d.upload_speed || 0;
+  }
+  return { down, up };
+}
+
+function sampleNetwork() {
+  const now = networkTotals();
+  state.netHistory.push({ t: Date.now(), down: now.down, up: now.up });
+  if (state.netHistory.length > 120) state.netHistory.splice(0, state.netHistory.length - 120);
+  renderNetworkChart();
+}
+
+function renderNetworkChart() {
+  const el = $("net-chart");
+  if (!el) return;
+  const points = state.netHistory || [];
+  if (points.length < 2) {
+    el.innerHTML = `<div class="hint">Recopilando muestras…</div>`;
+    if ($("net-chart-label")) $("net-chart-label").textContent = "últimos 2 min";
+    return;
+  }
+  const w = 1000, h = 120, pad = 6;
+  const down = points.map((p) => p.down || 0);
+  const up = points.map((p) => p.up || 0);
+  const peak = Math.max(0, ...down, ...up);
+  const max = Math.max(1, peak);
+  const x = (i) => pad + (i * (w - 2 * pad) / Math.max(1, points.length - 1));
+  const y = (v) => h - pad - (v / max) * (h - 2 * pad);
+  const line = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const area = `${line(down)} L${x(down.length - 1).toFixed(1)},${h - pad} L${x(0).toFixed(1)},${h - pad} Z`;
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line class="grid-line" x1="${pad}" x2="${w - pad}" y1="${(h * f).toFixed(1)}" y2="${(h * f).toFixed(1)}"/>`).join("");
+  const last = points[points.length - 1] || { down: 0, up: 0 };
+  const speedText = (v) => (v >= 1 ? formatSpeed(v) : "0 B/s");
+  el.innerHTML = `<div class="legend"><span><i class="down"></i>Bajada ${speedText(last.down || 0)}</span><span><i class="up"></i>Subida ${speedText(last.up || 0)}</span><span>máx ${speedText(peak)}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${grid}<path class="down-area" d="${area}"/><path class="down-line" d="${line(down)}"/><path class="up-line" d="${line(up)}"/></svg>`;
+  if ($("net-chart-label")) $("net-chart-label").textContent = `${points.length} s · últimos 2 min`;
+}
+
 function renderDownloadsNow() {
   const all = state.downloads || [];
   const speeds = new Map();
@@ -707,7 +751,8 @@ function renderSpeedChart(d) {
   const w = 600, h = 100, pad = 5;
   const down = points.map((p) => Number(p.download) || 0);
   const up = points.map((p) => Number(p.upload) || 0);
-  const max = Math.max(1, ...down, ...up);
+  const peak = Math.max(0, ...down, ...up);
+  const max = Math.max(1, peak);
   const x = (i) => pad + (i * (w - 2 * pad) / Math.max(1, points.length - 1));
   const y = (v) => h - pad - (v / max) * (h - 2 * pad);
   const line = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
@@ -1451,7 +1496,6 @@ function renderSettings() {
   if ($("set-dlna-port")) $("set-dlna-port").value = s.dlna_port || 8200;
   renderDLNAStatus();
   $("set-language").value = s.language || "es";
-  $("set-debug-events").classList.toggle("on", !!s.debug_events);
   $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
   $("set-tls-cert").value = s.tls_cert || "";
   $("set-tls-key").value = s.tls_key || "";
@@ -1499,7 +1543,6 @@ function readSettingsForm() {
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
     tls_key: $("set-tls-key").value.trim(),
-    debug_events: $("set-debug-events").classList.contains("on"),
   };
 }
 
@@ -2026,6 +2069,13 @@ function renderFileHero() {
   if ($("files-summary")) $("files-summary").textContent = `· ${formatInt(o.files || 0)} archivos · ${formatInt(o.folders || 0)} carpetas`;
   if ($("files-used")) $("files-used").textContent = formatBytes(o.used || 0);
   if ($("files-used-sub")) $("files-used-sub").textContent = `ocupados · ${formatInt(o.files || 0)} archivos`;
+  const disk = o.disk || {};
+  if ($("files-disk-free")) $("files-disk-free").textContent = formatBytes(disk.available || disk.free || 0);
+  if ($("files-disk-sub")) {
+    $("files-disk-sub").textContent = disk.total
+      ? `de ${formatBytes(disk.total)} · ${Math.round(disk.used_percent || 0)}% usado`
+      : "espacio no disponible";
+  }
   const colors = ["video", "audio", "image", "doc", "other"];
   if ($("files-storage-bar")) {
     $("files-storage-bar").innerHTML = types.map((t, i) => {
@@ -2538,6 +2588,8 @@ try {
 } catch (_) {}
 setTheme(theme || "dark", false);
 setDensity(density || "comfortable");
+
+if (!state.netTimer) state.netTimer = setInterval(sampleNetwork, 1000);
 
 refreshAll().catch((err) => {
   toast(err.message);

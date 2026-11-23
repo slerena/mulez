@@ -24,6 +24,15 @@ type TreeNode struct {
 	Children []TreeNode `json:"children,omitempty"`
 }
 
+// DiskUsage is the free/total space of the filesystem that holds the library.
+type DiskUsage struct {
+	Total       int64   `json:"total"`
+	Free        int64   `json:"free"`
+	Available   int64   `json:"available"`
+	Used        int64   `json:"used"`
+	UsedPercent float64 `json:"used_percent"`
+}
+
 // Overview is the file-manager dashboard.
 type Overview struct {
 	Used    int64       `json:"used"`
@@ -31,6 +40,7 @@ type Overview struct {
 	Folders int         `json:"folders"`
 	Types   []TypeUsage `json:"types"`
 	Tree    []TreeNode  `json:"tree"`
+	Disk    DiskUsage   `json:"disk"`
 }
 
 var categories = []string{"Vídeo", "Audio", "Imágenes", "Documentos", "Otros"}
@@ -119,5 +129,6 @@ func (m *Manager) Overview() (Overview, error) {
 		return out, err
 	}
 	out.Tree = root.Children
+	out.Disk = diskUsage(m.Root)
 	return out, nil
 }

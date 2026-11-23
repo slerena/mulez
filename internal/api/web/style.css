@@ -846,3 +846,6 @@ body:not(.is-admin) .admin-action { display:none !important; }
 .detail-toolbar-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
 #alt-sources-modal .modal-card { max-width: 780px; }
 #alt-sources-modal .table-wrap { max-height: 45vh; overflow: auto; }
+.files-hero-side .disk-free { margin-top:10px; font-size:12px; font-weight:650; color:var(--text); }
+#net-chart svg { height: 120px; }
+.speed-chart .down-area { fill: var(--accent); opacity: .12; stroke: none; }
