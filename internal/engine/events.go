@@ -258,6 +258,7 @@ func noisyDebugEvent(msg string) bool {
 		strings.HasPrefix(msg, "Kad publish"),
 		strings.HasPrefix(msg, "Kad sources received"),
 		strings.HasPrefix(msg, "Kad search request sent"),
+		strings.HasPrefix(msg, "Kad hello response"),
 		strings.HasPrefix(msg, "sources received"),
 		strings.HasPrefix(msg, "requesting LowID callback"),
 		strings.HasPrefix(msg, "server probe failed"),
