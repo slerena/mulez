@@ -847,6 +847,7 @@ func (a *API) retryDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid hash")
 		return
 	}
+	a.e.ResetSourceCooldowns()
 	if err := a.e.RetryDownload(h); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return

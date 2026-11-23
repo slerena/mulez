@@ -9,10 +9,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"mulez/internal/ed2k"
@@ -99,18 +99,21 @@ type Download struct {
 	PeerUDPVersion uint8
 	QueueRank      uint16
 
-	claims         []bool
-	activeWorkers  int
-	finalizing     bool
-	cancelled      bool
-	paused         bool
-	retryScheduled bool
-	probing        bool
-	probeStarted   time.Time
-	probeFinished  time.Time
-	probes         map[string]PeerProbe
-	conns          map[net.Conn]struct{}
-	workerWG       sync.WaitGroup
+	claims            []bool
+	activeWorkers     int
+	finalizing        bool
+	cancelled         bool
+	paused            bool
+	retryScheduled    bool
+	noSourceScheduled bool
+	retryCount        int
+	lastNoSourceEvent time.Time
+	probing           bool
+	probeStarted      time.Time
+	probeFinished     time.Time
+	probes            map[string]PeerProbe
+	conns             map[net.Conn]struct{}
+	workerWG          sync.WaitGroup
 }
 
 func (d *Download) allDoneLocked() bool {
@@ -290,6 +293,7 @@ func (e *Engine) addDownload(ctx context.Context, h hash.Hash, size uint64, name
 		// The download stays queued so a later connection can ask again.
 		e.log.Warn("cannot ask for sources yet", "hash", h.String(), "err", err)
 	}
+	e.watchNoSources(h)
 	return d.snapshot(), nil
 }
 
@@ -317,6 +321,7 @@ func (e *Engine) resumeDownloads() {
 		if err := e.GetSources(h, size); err != nil {
 			e.log.Debug("cannot resume download yet", "hash", h.String(), "err", err)
 		}
+		e.watchNoSources(h)
 	}
 }
 
@@ -362,10 +367,11 @@ func (e *Engine) ResumeDownload(h hash.Hash) error {
 	d.State = DownloadQueued
 	d.Err = ""
 	d.nextSource = 0
+	d.retryCount = 0
 	d.mu.Unlock()
 	e.emitDownloads()
 	e.persist()
-	_ = e.GetSources(h, d.Size)
+	_ = e.getSources(h, d.Size, true)
 	e.startNextSource(d)
 	return nil
 }
@@ -384,6 +390,7 @@ func (e *Engine) RetryDownload(h hash.Hash) error {
 	}
 	d.paused = false
 	d.retryScheduled = false
+	d.retryCount = 0
 	d.State = DownloadQueued
 	d.Err = ""
 	// Drop the previous source list: older builds and stale server
@@ -393,7 +400,7 @@ func (e *Engine) RetryDownload(h hash.Hash) error {
 	d.mu.Unlock()
 	e.emitDownloads()
 	e.persist()
-	_ = e.GetSources(h, d.Size)
+	_ = e.getSources(h, d.Size, true)
 	e.startNextSource(d)
 	return nil
 }
@@ -522,6 +529,7 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 		return
 	}
 	invalidSources := 0
+	addrs := make([]string, 0, len(sources))
 	for _, src := range sources {
 		if ed2k.IsLowID(src.ClientID) {
 			// LowID sources cannot be dialled directly: ask the server to
@@ -534,9 +542,9 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 			invalidSources++
 			continue
 		}
-		addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(src.Port)))
-		e.startDownload(d, addr)
+		addrs = append(addrs, net.JoinHostPort(ip.String(), strconv.Itoa(int(src.Port))))
 	}
+	e.addSources(d, addrs)
 	if invalidSources > 0 {
 		e.RecordEvent("protocol", "warn", "Fuentes inválidas descartadas", fmt.Sprintf("Fuentes: %d\nDescarga: %s", invalidSources, h.String()))
 	}
@@ -544,33 +552,188 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 }
 
 func (e *Engine) startDownload(d *Download, peerAddr string) {
-	host, _, err := net.SplitHostPort(peerAddr)
-	if err != nil || !validPeerIP(net.ParseIP(host)) {
+	e.addSources(d, []string{peerAddr})
+}
+
+// addSources appends a batch of peers, dropping duplicates, cooling-down peers
+// and anything beyond the per-download cap. It persists and schedules workers
+// once per batch instead of once per peer.
+func (e *Engine) addSources(d *Download, addrs []string) {
+	if len(addrs) == 0 {
 		return
 	}
-	d.mu.Lock()
-	for _, existing := range d.Sources {
-		if existing == peerAddr {
-			d.mu.Unlock()
-			return
+	clean := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil || !validPeerIP(net.ParseIP(host)) || e.sourceCoolingDown(addr) {
+			continue
 		}
+		clean = append(clean, addr)
 	}
-	d.Sources = append(d.Sources, peerAddr)
-	// Prefer sources that have worked before, but only reorder the part of
-	// the list that has not been handed to a worker yet.
-	if d.nextSource < len(d.Sources) {
-		start := d.nextSource
-		sort.SliceStable(d.Sources[start:], func(i, j int) bool {
-			return e.scoreOf(d.Sources[start+i]) > e.scoreOf(d.Sources[start+j])
-		})
+	if len(clean) == 0 {
+		return
+	}
+	added := 0
+	d.mu.Lock()
+	seen := make(map[string]bool, len(d.Sources)+len(clean))
+	for _, addr := range d.Sources {
+		seen[addr] = true
+	}
+	for _, addr := range clean {
+		if len(d.Sources) >= maxSourcesPerDownload {
+			break
+		}
+		if seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		d.Sources = append(d.Sources, addr)
+		added++
 	}
 	d.mu.Unlock()
+	if added == 0 {
+		return
+	}
 	e.persist()
 	e.fillWorkers(d)
 }
 
 // startNextSource is kept as an alias for callers that only know about the
 // old single-source scheduler.
+const (
+	sourceDownNetwork     = 15 * time.Minute
+	sourceDownOther       = 5 * time.Minute
+	maxSourcesPerDownload = 120
+)
+
+func retryDelay(count int) time.Duration {
+	delays := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute}
+	if count < 0 {
+		count = 0
+	}
+	if count >= len(delays) {
+		return delays[len(delays)-1]
+	}
+	return delays[count]
+}
+
+func isNetworkError(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func (e *Engine) markSourceDown(addr string, err error) {
+	if addr == "" {
+		return
+	}
+	cooldown := sourceDownOther
+	if isNetworkError(err) {
+		cooldown = sourceDownNetwork
+	}
+	until := time.Now().Add(cooldown)
+	e.mu.Lock()
+	if e.sourceDown == nil {
+		e.sourceDown = make(map[string]time.Time)
+	}
+	if len(e.sourceDown) > 8192 {
+		for a, at := range e.sourceDown {
+			if time.Now().After(at) {
+				delete(e.sourceDown, a)
+			}
+		}
+	}
+	e.sourceDown[addr] = until
+	e.mu.Unlock()
+}
+
+func (e *Engine) sourceCoolingDown(addr string) bool {
+	e.mu.RLock()
+	until := e.sourceDown[addr]
+	e.mu.RUnlock()
+	if until.IsZero() {
+		return false
+	}
+	if time.Now().After(until) {
+		e.mu.Lock()
+		delete(e.sourceDown, addr)
+		e.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+func (e *Engine) clearSourceDown(addr string) {
+	if addr == "" {
+		return
+	}
+	e.mu.Lock()
+	delete(e.sourceDown, addr)
+	e.mu.Unlock()
+}
+
+func (e *Engine) clearAllSourceDown() {
+	e.mu.Lock()
+	e.sourceDown = make(map[string]time.Time)
+	e.lastSourceRequest = make(map[hash.Hash]time.Time)
+	e.mu.Unlock()
+}
+
+// ResetSourceCooldowns makes a manual retry try the known peers again even if
+// they failed recently. Automatic retries keep the cooldown.
+func (e *Engine) ResetSourceCooldowns() {
+	e.clearAllSourceDown()
+}
+
+func (e *Engine) watchNoSources(h hash.Hash) {
+	d := e.findDownload(h)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.noSourceScheduled {
+		d.mu.Unlock()
+		return
+	}
+	d.noSourceScheduled = true
+	d.mu.Unlock()
+	time.AfterFunc(2*time.Minute, func() {
+		d := e.findDownload(h)
+		if d == nil {
+			return
+		}
+		d.mu.Lock()
+		d.noSourceScheduled = false
+		if d.cancelled || d.paused || d.State == DownloadComplete || d.State == DownloadPaused ||
+			len(d.Sources) > 0 || d.started || d.activeWorkers > 0 {
+			d.mu.Unlock()
+			return
+		}
+		d.State = DownloadError
+		d.Err = "no sources found"
+		record := time.Since(d.lastNoSourceEvent) > 10*time.Minute
+		if record {
+			d.lastNoSourceEvent = time.Now()
+		}
+		schedule := !d.retryScheduled
+		d.retryScheduled = true
+		delay := retryDelay(d.retryCount)
+		d.retryCount++
+		d.mu.Unlock()
+		e.emitDownloads()
+		e.persist()
+		if record {
+			e.RecordEvent("download", "error", "Descarga sin fuentes disponibles", h.String())
+		}
+		if schedule {
+			time.AfterFunc(delay, func() { e.autoRetry(h) })
+		}
+	})
+}
+
 func (e *Engine) scoreOf(addr string) int {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -634,12 +797,20 @@ func (e *Engine) checkStalled(d *Download) {
 	stalled := !d.cancelled && !d.paused && d.activeWorkers == 0 && !d.finalizing && d.State != DownloadComplete &&
 		d.State != DownloadPaused && !d.allDoneLocked() && d.nextSource >= len(d.Sources) && d.started
 	schedule := false
+	delay := time.Duration(0)
+	record := false
 	if stalled {
 		d.State = DownloadError
 		d.Err = "no reachable sources"
 		if !d.retryScheduled {
 			d.retryScheduled = true
 			schedule = true
+			delay = retryDelay(d.retryCount)
+			d.retryCount++
+		}
+		if time.Since(d.lastNoSourceEvent) > 10*time.Minute {
+			d.lastNoSourceEvent = time.Now()
+			record = true
 		}
 	}
 	h := d.Hash
@@ -647,10 +818,12 @@ func (e *Engine) checkStalled(d *Download) {
 	if stalled {
 		e.emitDownloads()
 		e.persist()
-		e.RecordEvent("download", "error", "Descarga sin fuentes alcanzables", d.Hash.String())
+		if record {
+			e.RecordEvent("download", "error", "Descarga sin fuentes alcanzables", d.Hash.String())
+		}
 	}
 	if schedule {
-		time.AfterFunc(30*time.Second, func() { e.autoRetry(h) })
+		time.AfterFunc(delay, func() { e.autoRetry(h) })
 	}
 }
 
@@ -693,9 +866,15 @@ func (e *Engine) runWorker(d *Download, peerAddr string) {
 			return
 		}
 		e.scoreSource(peerAddr, -5)
-		e.log.Warn("peer worker failed", "hash", d.Hash.String(), "peer", peerAddr, "err", err)
+		e.markSourceDown(peerAddr, err)
+		if isNetworkError(err) {
+			e.log.Debug("peer unreachable", "hash", d.Hash.String(), "peer", peerAddr, "err", err)
+		} else {
+			e.log.Warn("peer worker failed", "hash", d.Hash.String(), "peer", peerAddr, "err", err)
+		}
 	} else {
 		e.scoreSource(peerAddr, 10)
+		e.clearSourceDown(peerAddr)
 	}
 	if all {
 		e.maybeFinalize(d)
@@ -710,6 +889,10 @@ func (e *Engine) runWorker(d *Download, peerAddr string) {
 
 func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
 	defer d.workerWG.Done()
+	if err := e.ensurePartFile(d); err != nil {
+		e.failDownload(d, err)
+		return
+	}
 	err := e.workerTransfer(d, "", conn)
 	d.mu.Lock()
 	d.activeWorkers--

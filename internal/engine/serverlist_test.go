@@ -121,3 +121,17 @@ func TestProbeServerIdentifiesFakeServer(t *testing.T) {
 		t.Fatalf("info = %+v", info)
 	}
 }
+
+func TestMergeServerMetNamesKnownServer(t *testing.T) {
+	e := testServerEngine(t)
+	e.mergeServerList([]ed2k.ServerAddr{{IP: net.ParseIP("3.3.3.3"), Port: 4661}})
+	entries := []ed2k.ServerMetEntry{{IP: net.ParseIP("3.3.3.3").To4(), Port: 4661, Name: "Nuevo Nombre"}}
+	added, total := e.mergeServerMet(entries)
+	if added != 0 || total != 1 {
+		t.Fatalf("added=%d total=%d", added, total)
+	}
+	servers := e.Servers()
+	if len(servers) != 1 || servers[0].Name != "Nuevo Nombre" {
+		t.Fatalf("servidores = %+v", servers)
+	}
+}

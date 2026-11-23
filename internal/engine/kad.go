@@ -992,7 +992,7 @@ func (k *kadNode) handleSearchRes(payload []byte, validKey bool) {
 	}
 	if len(sources) > 0 {
 		fileHash := kadWireHash(target)
-		k.e.log.Info("Kad sources received", "hash", fileHash.String(), "count", len(sources))
+		k.e.log.Debug("Kad sources received", "hash", fileHash.String(), "count", len(sources))
 		k.e.onFoundSources(fileHash, sources)
 	}
 	if len(files) > 0 {
@@ -1167,7 +1167,7 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 			k.mu.Unlock()
 			k.sendSearchRequest(c, target, kind, size)
 		}
-		k.e.log.Info("Kad search request sent", "target", target.String(), "nodes", len(contacts), "kind", kind)
+		k.e.log.Debug("Kad search request sent", "target", target.String(), "nodes", len(contacts), "kind", kind)
 	}()
 }
 

@@ -95,6 +95,9 @@ func (e *Engine) loadEvents() {
 		if entry.ID > maxID {
 			maxID = entry.ID
 		}
+		if noisyDebugEvent(entry.Title) {
+			continue
+		}
 		events = append(events, entry)
 		if len(events) > eventLogLimit {
 			events = events[len(events)-eventLogLimit:]
@@ -240,6 +243,27 @@ func (e *Engine) Events(q EventQuery) EventPage {
 
 // eventHandler forwards WARN and ERROR records into the UI event log while
 // preserving the normal slog output. It keeps low-level debug noise out.
+// noisyDebugEvent filters per-packet Kad and server debug records: they are
+// useful in the daemon log but would flood the event history.
+func noisyDebugEvent(msg string) bool {
+	switch {
+	case msg == "Kad packet",
+		msg == "Kad hello request",
+		msg == "found sources raw",
+		msg == "server packet",
+		strings.HasPrefix(msg, "Kad find-node response"),
+		strings.HasPrefix(msg, "Kad search response"),
+		strings.HasPrefix(msg, "Kad source request sent"),
+		strings.HasPrefix(msg, "Kad publish"),
+		strings.HasPrefix(msg, "Kad sources received"),
+		strings.HasPrefix(msg, "Kad search request sent"),
+		strings.HasPrefix(msg, "sources received"),
+		strings.HasPrefix(msg, "requesting LowID callback"):
+		return true
+	}
+	return false
+}
+
 type eventHandler struct {
 	next slog.Handler
 	e    *Engine
@@ -254,7 +278,7 @@ func (h *eventHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (h *eventHandler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Level < slog.LevelInfo {
-		if !h.e.DebugEvents() {
+		if !h.e.DebugEvents() || noisyDebugEvent(r.Message) {
 			return nil
 		}
 		h.record(r)

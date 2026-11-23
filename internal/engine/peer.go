@@ -560,6 +560,10 @@ func (e *Engine) takeCallback(id uint32) hash.Hash {
 
 func (e *Engine) requestCallback(h hash.Hash, src ed2k.Source) {
 	e.mu.Lock()
+	if existing, ok := e.callbacks[src.ClientID]; ok && existing == h {
+		e.mu.Unlock()
+		return
+	}
 	if len(e.callbacks) > 2048 {
 		e.callbacks = make(map[uint32]hash.Hash)
 	}
@@ -569,7 +573,7 @@ func (e *Engine) requestCallback(h hash.Hash, src ed2k.Source) {
 	if srv == nil {
 		return
 	}
-	e.log.Info("requesting LowID callback", "hash", h.String(), "target", fmt.Sprintf("0x%08X", src.ClientID))
+	e.log.Debug("requesting LowID callback", "hash", h.String(), "target", fmt.Sprintf("0x%08X", src.ClientID))
 	_ = srv.Send(ed2k.OpCallbackRequest, ed2k.CallbackRequest{ClientID: src.ClientID}.Marshal())
 }
 

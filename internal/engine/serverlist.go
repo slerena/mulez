@@ -35,6 +35,11 @@ type serverListResult struct {
 // connected server does not answer OP_GETSERVERLIST.
 var serverMetURLs = []string{
 	"https://upd.emule-security.org/server.met",
+	"https://edk.peerates.net/servers.met",
+}
+
+// Plain HTTP is only used when every HTTPS mirror failed.
+var serverMetFallbackURLs = []string{
 	"http://upd.emule-security.org/server.met",
 }
 
@@ -55,12 +60,15 @@ func (e *Engine) RequestServerList() {
 }
 
 // UpdateServerList refreshes the known servers from the connected eD2k server
-// and, if it does not answer, from the public server.met mirrors.
+// and from the public server.met mirrors. OP_SERVERLIST only carries bare
+// addresses, so the mirrors are always consulted to name them.
 func (e *Engine) UpdateServerList(ctx context.Context) (ServerListUpdate, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var lastErr error
+	update := ServerListUpdate{}
+	serverOK := false
 	if st := e.Status(); st.ClientID != 0 {
 		e.serverListMu.Lock()
 		unsupported := e.serverListUnsupported[st.ServerAddr]
@@ -68,27 +76,51 @@ func (e *Engine) UpdateServerList(ctx context.Context) (ServerListUpdate, error)
 		if time.Since(unsupported) > 30*time.Minute {
 			res, err := e.requestServerListFromServer(ctx)
 			if err == nil {
-				return ServerListUpdate{Source: "servidor", Servers: res.servers, Added: res.added, Total: res.total}, nil
+				serverOK = true
+				update.Servers += res.servers
+				update.Added += res.added
+			} else {
+				lastErr = err
 			}
-			lastErr = err
 		}
 	}
-	for _, url := range serverMetURLs {
-		entries, err := downloadServerMet(ctx, url)
-		if err != nil {
-			lastErr = err
-			continue
+	mirrorsOK := 0
+	fetch := func(urls []string) {
+		for _, url := range urls {
+			entries, err := downloadServerMet(ctx, url)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			added, total := e.mergeServerMet(entries)
+			update.Servers += len(entries)
+			update.Added += added
+			update.Total = total
+			mirrorsOK++
 		}
-		added, total := e.mergeServerMet(entries)
-		return ServerListUpdate{
-			Source: "server.met (" + serverMetHost(url) + ")", Servers: len(entries),
-			Added: added, Total: total,
-		}, nil
 	}
-	if lastErr == nil {
-		lastErr = errors.New("la red no ha devuelto servidores nuevos")
+	fetch(serverMetURLs)
+	if mirrorsOK == 0 {
+		fetch(serverMetFallbackURLs)
 	}
-	return ServerListUpdate{}, lastErr
+	if !serverOK && mirrorsOK == 0 {
+		if lastErr == nil {
+			lastErr = errors.New("la red no ha devuelto servidores")
+		}
+		return ServerListUpdate{}, lastErr
+	}
+	sources := make([]string, 0, 2)
+	if serverOK {
+		sources = append(sources, "servidor")
+	}
+	if mirrorsOK > 0 {
+		sources = append(sources, fmt.Sprintf("server.met (%d fuentes)", mirrorsOK))
+	}
+	update.Source = strings.Join(sources, " + ")
+	e.mu.RLock()
+	update.Total = len(e.knownServers)
+	e.mu.RUnlock()
+	return update, nil
 }
 
 func (e *Engine) requestServerListFromServer(ctx context.Context) (serverListResult, error) {
@@ -156,11 +188,8 @@ func (e *Engine) mergeServerMet(entries []ed2k.ServerMetEntry) (added, total int
 		addrs = append(addrs, ed2k.ServerAddr{IP: entry.IP, Port: entry.Port})
 	}
 	added, total = e.mergeServerList(addrs)
-	// server.met carries names, descriptions and user counts: enrich the new
-	// entries without touching existing pings or usage data.
-	if added == 0 {
-		return added, total
-	}
+	// server.met carries names and descriptions: enrich entries that are still
+	// unidentified without touching existing pings or usage data.
 	e.mu.Lock()
 	for _, entry := range entries {
 		addr := net.JoinHostPort(entry.IP.String(), fmt.Sprintf("%d", entry.Port))
@@ -261,16 +290,4 @@ func downloadServerMet(ctx context.Context, url string) ([]ed2k.ServerMetEntry, 
 		return nil, fmt.Errorf("%s: lista vacía", url)
 	}
 	return entries, nil
-}
-
-// serverMetHost is used in logs and reports to avoid leaking full URLs with
-// query strings.
-func serverMetHost(url string) string {
-	if i := strings.Index(url, "://"); i >= 0 {
-		url = url[i+3:]
-	}
-	if i := strings.IndexByte(url, '/'); i >= 0 {
-		url = url[:i]
-	}
-	return url
 }

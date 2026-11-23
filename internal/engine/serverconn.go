@@ -163,7 +163,7 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		if err != nil {
 			return err
 		}
-		s.e.log.Info("sources received", "hash", v.Hash.String(), "count", len(v.Sources))
+		s.e.log.Debug("sources received", "hash", v.Hash.String(), "count", len(v.Sources))
 		s.e.log.Debug("found sources raw", "bytes", len(p.Payload), "payload", hex.EncodeToString(p.Payload))
 		s.e.onFoundSources(v.Hash, v.Sources)
 		return nil

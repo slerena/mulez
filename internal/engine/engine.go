@@ -137,6 +137,8 @@ type Engine struct {
 	callbacks             map[uint32]hash.Hash
 	pendingReasks         map[string]hash.Hash
 	sourceScore           map[string]int
+	sourceDown            map[string]time.Time
+	lastSourceRequest     map[hash.Hash]time.Time
 	debugEvents           atomic.Bool
 	uploadMu              sync.Mutex
 	uploads               map[net.Conn]*uploadSession
@@ -243,6 +245,8 @@ func New(cfg Config) *Engine {
 		pendingReasks:         make(map[string]hash.Hash),
 		pingInflight:          make(map[string]bool),
 		sourceScore:           make(map[string]int),
+		sourceDown:            make(map[string]time.Time),
+		lastSourceRequest:     make(map[hash.Hash]time.Time),
 		serverListUnsupported: make(map[string]time.Time),
 		serverProbeAt:         make(map[string]time.Time),
 		status: Status{
@@ -831,10 +835,24 @@ func (e *Engine) ResultsFor(id string) []SearchResult {
 
 // GetSources asks the server for sources of a file.
 func (e *Engine) GetSources(h hash.Hash, size uint64) error {
-	e.SearchSources(h, size)
-	e.mu.RLock()
+	return e.getSources(h, size, false)
+}
+
+const minSourceRequestInterval = 2 * time.Minute
+
+func (e *Engine) getSources(h hash.Hash, size uint64, force bool) error {
+	e.mu.Lock()
+	if !force {
+		if last := e.lastSourceRequest[h]; !last.IsZero() && time.Since(last) < minSourceRequestInterval {
+			e.mu.Unlock()
+			return nil
+		}
+	}
+	e.lastSourceRequest[h] = time.Now()
 	c := e.server
-	e.mu.RUnlock()
+	e.mu.Unlock()
+
+	e.SearchSources(h, size)
 	if c == nil {
 		return errors.New("not connected to a server")
 	}

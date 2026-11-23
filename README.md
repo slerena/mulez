@@ -86,7 +86,8 @@ La lista de servidores se guarda en `state.json`. Al conectar, MuleZ pide al
 servidor su propia lista con `OP_GETSERVERLIST` y añade los que falten. En
 **Servidores → Buscar en la red** se puede forzar: primero pregunta al servidor
 conectado y, si no responde en 5 segundos, descarga `server.met` desde los
-mirrors públicos indicados en `internal/engine/serverlist.go`. Los servidores
+mirrors públicos de eMule Security y Peerates indicados en
+`internal/engine/serverlist.go`. Los servidores
 nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
 existían. `OP_SERVERLIST` solo trae IP y puerto, así que los servidores nuevos
 se identifican con un login corto para mostrar nombre, descripción y contadores;
@@ -101,7 +102,9 @@ incluye la opción de borrar también el archivo parcial o completado. Las
 descargas pausadas se conservan en `state.json` y siguen pausadas al reiniciar.
 Borrar un archivo desde **Archivos** elimina también su entrada de **Descargas**
 y deja de compartirlo; al arrancar se limpian los completados cuyo archivo ya
-no existe.
+no existe. Los peers que fallan entran en cuarentena temporal y los reintentos
+de descargas sin fuentes usan espera creciente (30 s → 30 min) para no saturar
+la red ni el registro de eventos.
 
 ## BitTorrent
 
