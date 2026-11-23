@@ -82,16 +82,15 @@ archivo aparece en `./data/downloads/`.
 
 ## Servidores eD2k
 
-La lista de servidores se guarda en `state.json`. Al conectar, MuleZ pide al
-servidor su propia lista con `OP_GETSERVERLIST` y añade los que falten. En
-**Servidores → Buscar en la red** se puede forzar: primero pregunta al servidor
-conectado y, si no responde en 5 segundos, descarga `server.met` desde los
-mirrors públicos de eMule Security y Peerates indicados en
-`internal/engine/serverlist.go`. Los servidores
+La lista de servidores se guarda en `state.json` y se refresca sola a los 30
+segundos del arranque y cada 12 horas. Al conectar, MuleZ pide al servidor su
+propia lista con `OP_GETSERVERLIST` y además descarga `server.met` desde siete
+mirrors públicos (eMule Security, Peerates, ShortyPower, Sharing-Devils, Gypes,
+Telemacore y Gruk) para poner nombre a las direcciones que solo llegan como
+IP:puerto. En **Servidores → Buscar en la red** se puede forzar. Acepta tanto
+el formato eMule (`0xE0`) como el antiguo eDonkey (`0x0E`). Los servidores
 nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
-existían. `OP_SERVERLIST` solo trae IP y puerto, así que los servidores nuevos
-se identifican con un login corto para mostrar nombre, descripción y contadores;
-los que no responden a esa identificación no se muestran en la lista.
+existían; los que no responden a la identificación no se muestran.
 Kad no distribuye listas de servidores: es una red sin servidores.
 
 ## Descargas

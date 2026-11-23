@@ -36,6 +36,11 @@ type serverListResult struct {
 var serverMetURLs = []string{
 	"https://upd.emule-security.org/server.met",
 	"https://edk.peerates.net/servers.met",
+	"https://shortypower.org/server.met",
+	"https://ed2k.sharing-devils.to/server.met",
+	"https://www.gypes.com/api/emule-lists/server.met",
+	"https://telemacore.github.io/ed2k-server-list/server.met",
+	"https://www.gruk.org/server.met",
 }
 
 // Plain HTTP is only used when every HTTPS mirror failed.

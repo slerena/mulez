@@ -19,7 +19,8 @@ type ServerMetEntry struct {
 
 // ParseServerMet reads the eD2k server.met format:
 //
-//	uint8 0xE0, uint32 count, then IP4, port2, tagcount4, tags.
+//	uint8 version (0xE0 for eMule, 0x0E for old eDonkey), uint32 count,
+//	then IP4, port2, tagcount4, tags.
 func ParseServerMet(r io.Reader) ([]ServerMetEntry, error) {
 	data, err := io.ReadAll(io.LimitReader(r, 32<<20))
 	if err != nil {
@@ -30,7 +31,7 @@ func ParseServerMet(r io.Reader) ([]ServerMetEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version != 0xE0 {
+	if version != 0xE0 && version != 0x0E {
 		return nil, fmt.Errorf("ed2k: invalid server.met version 0x%02X", version)
 	}
 	count, err := readU32(br)

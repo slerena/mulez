@@ -48,3 +48,20 @@ func TestServerMetTruncated(t *testing.T) {
 		}
 	}
 }
+
+func TestParseServerMetAcceptsLegacyVersion(t *testing.T) {
+	raw, err := MarshalServerMet([]ServerMetEntry{{
+		IP: net.ParseIP("1.2.3.4").To4(), Port: 4661, Name: "Legacy",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[0] = 0x0E
+	entries, err := ParseServerMet(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "Legacy" {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
