@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"testing"
@@ -67,8 +68,8 @@ func TestSourceExchangeAnswer(t *testing.T) {
 	if count := binary.LittleEndian.Uint16(body[16:18]); count != 1 {
 		t.Fatalf("count = %d", count)
 	}
-	if id := binary.LittleEndian.Uint32(body[18:22]); id != 0x01020304 {
-		t.Fatalf("source id = %#x", id)
+	if ip := body[18:22]; !bytes.Equal(ip, []byte{1, 2, 3, 4}) {
+		t.Fatalf("source ip bytes = %v", ip)
 	}
 	if port := binary.LittleEndian.Uint16(body[22:24]); port != 5000 {
 		t.Fatalf("source port = %d", port)

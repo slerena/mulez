@@ -115,19 +115,21 @@ var (
 // IsLowID reports whether an eD2k client ID is a LowID.
 func IsLowID(id uint32) bool { return id < HighestLowID }
 
-// HighIDFromIP builds the HighID value for an IPv4 address.
+// HighIDFromIP builds the eD2k HighID for an IPv4 address. eD2k stores the
+// address as a little-endian uint32 (the same value the server assigns in
+// OP_IDCHANGE), not in network byte order.
 func HighIDFromIP(ip net.IP) uint32 {
 	v4 := ip.To4()
 	if v4 == nil {
 		return 0
 	}
-	return binary.BigEndian.Uint32(v4)
+	return binary.LittleEndian.Uint32(v4)
 }
 
-// IPFromHighID returns the IPv4 address encoded in a HighID.
+// IPFromHighID returns the IPv4 address encoded in an eD2k HighID.
 func IPFromHighID(id uint32) net.IP {
 	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], id)
+	binary.LittleEndian.PutUint32(b[:], id)
 	return net.IP(b[:])
 }
 
@@ -417,10 +419,10 @@ func (f FoundSources) Marshal() []byte {
 	b.Write(f.Hash[:])
 	b.WriteByte(byte(len(f.Sources)))
 	for _, s := range f.Sources {
-		// Source IDs are transmitted as raw IPv4 bytes, not as a
-		// little-endian uint32. ClientID stores the network-order value.
+		// The wire carries the four IPv4 octets in network order; ClientID
+		// stores the little-endian eD2k value.
 		var ip [4]byte
-		binary.BigEndian.PutUint32(ip[:], s.ClientID)
+		binary.LittleEndian.PutUint32(ip[:], s.ClientID)
 		b.Write(ip[:])
 		writeU16(&b, s.Port)
 	}
@@ -447,7 +449,7 @@ func ParseFoundSources(payload []byte) (*FoundSources, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Sources = append(out.Sources, Source{ClientID: binary.BigEndian.Uint32(ip[:]), Port: port})
+		out.Sources = append(out.Sources, Source{ClientID: binary.LittleEndian.Uint32(ip[:]), Port: port})
 	}
 	return out, nil
 }
