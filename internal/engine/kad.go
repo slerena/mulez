@@ -1464,7 +1464,7 @@ func (k *kadNode) publishFile(h hash.Hash, name string, size uint64) {
 		}
 	}
 	k.e.log.Info("Kad publishing file", "hash", h.String(), "name", name, "keywords", len(seen))
-	k.e.RecordEvent("share", "ok", "Archivo publicado en Kad", fmt.Sprintf("Archivo: %s\nHash: %s\nKeywords: %d", name, h.String(), len(seen)))
+	k.e.log.Debug("Kad file published", "hash", h.String(), "name", name, "keywords", len(seen))
 }
 
 func kadKeywords(name string) []string {
