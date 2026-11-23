@@ -195,7 +195,10 @@ func (i IDChange) Marshal() []byte {
 	var b bytes.Buffer
 	writeU32(&b, i.ClientID)
 	writeU32(&b, i.TCPFlags)
-	if i.AuxPort != 0 {
+	// The optional fields form a fixed sequence: aux port, reported IP,
+	// obfuscation port. If a later field is present, the earlier ones must be
+	// written too, even when their value is zero.
+	if i.AuxPort != 0 || i.ReportedIP != nil {
 		writeU32(&b, i.AuxPort)
 	}
 	if i.ReportedIP != nil {

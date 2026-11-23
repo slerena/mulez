@@ -6,8 +6,14 @@
 
 ## 0. Convenciones
 
-- Todos los enteros van en **little-endian**, salvo las direcciones IPv4, que van
-  como 4 bytes en orden de red (big-endian).
+- Todos los enteros van en **little-endian**, pero las IPv4 no se codifican
+  igual en todas las capas:
+  - paquetes eD2k (fuentes, servidores, callback, `OP_SERVERLIST`): 4 bytes en
+    **orden de red**;
+  - Kad (contactos de 25/34 bytes, `nodes.dat` y tag `0xFE`): 4 bytes
+    **little-endian**, es decir, los octetos invertidos;
+  - `HighID`/`ClientID`: `uint32` little-endian. Ejemplo: `0xD5AF2053` es
+    `83.32.175.213`.
 - Los hashes eD2k son **MD4 de 16 bytes**. No son una medida de seguridad: son
   identificadores de contenido.
 - Las cadenas llevan normalmente un `uint16` con su longitud en bytes delante.
