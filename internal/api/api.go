@@ -67,6 +67,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	public.HandleFunc("GET /login.js", a.staticFile("login.js"))
 	public.HandleFunc("GET /style.css", a.staticFile("style.css"))
 	public.HandleFunc("GET /app.js", a.staticFile("app.js"))
+	public.HandleFunc("GET /i18n.js", a.staticFile("i18n.js"))
 	public.HandleFunc("GET /logo.svg", a.staticFile("logo.svg"))
 
 	protected := http.NewServeMux()

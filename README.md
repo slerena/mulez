@@ -93,6 +93,12 @@ nuevos se añaden sin sobrescribir el nombre, ping o contadores de los que ya
 existían; los que no responden a la identificación no se muestran.
 Kad no distribuye listas de servidores: es una red sin servidores.
 
+## Idiomas
+
+La interfaz está disponible en **español e inglés**. El cambio se aplica al
+instante (incluida la pantalla de acceso) y se guarda en `settings.json`; no
+requiere reiniciar el daemon.
+
 ## Descargas
 
 Sobre la tabla hay una gráfica de **throughput de red** (bajada y subida,

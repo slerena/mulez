@@ -91,7 +91,7 @@ function formatSpeed(bps) {
 }
 
 function formatInt(n) {
-  return Number(n || 0).toLocaleString("es-ES");
+  return Number(n || 0).toLocaleString(mzLocale());
 }
 
 function kadNodeCount(status) {
@@ -109,7 +109,7 @@ function shortHash(h) {
 }
 
 function clock(date = new Date()) {
-  return date.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(mzLocale(), { hour: "2-digit", minute: "2-digit" });
 }
 
 function addActivity(text, kind = "") {
@@ -126,7 +126,7 @@ function eventDate(ev, long = false) {
   if (!ev || !ev.time) return "—";
   const d = new Date(ev.time);
   if (Number.isNaN(d.getTime())) return String(ev.time);
-  return d.toLocaleString("es-ES", long
+  return d.toLocaleString(mzLocale(), long
     ? { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }
     : { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
@@ -795,7 +795,7 @@ function renderDownloadDetail() {
   $("detail-hash").textContent = d.hash;
   $("detail-dir").textContent = d.dir || "—";
   $("detail-path").textContent = d.path || "—";
-  $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString("es-ES") : "—";
+  $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString(mzLocale()) : "—";
   $("detail-actions").innerHTML = downloadActionsHTML(d);
   renderSpeedChart(d);
 
@@ -882,7 +882,7 @@ function renderDownloadDetail() {
     }).join("");
     const trackerRows = trackers.map((t) => {
       const cls = t.status === "ok" ? "ok" : t.status === "error" ? "bad" : "warn";
-      const when = t.last_response ? new Date(t.last_response).toLocaleTimeString("es-ES") : "—";
+      const when = t.last_response ? new Date(t.last_response).toLocaleTimeString(mzLocale()) : "—";
       const extra = t.error ? ` · ${escapeHTML(t.error)}` : "";
       const counts = (t.seeders || t.leechers) ? ` · ${t.seeders || 0} seeds / ${t.leechers || 0} leechers` : "";
       return `<div class="detail-source"><span class="mono" title="${escapeHTML(t.url)}">${escapeHTML(t.url)}</span><span class="status ${cls}"><span class="dot"></span>${escapeHTML(t.status || "unknown")}${extra}${counts}</span><span>${escapeHTML(when)}</span></div>`;
@@ -899,7 +899,7 @@ function renderDownloadDetail() {
     probeButton.innerHTML = `<svg class="icon"><use href="#i-search"/></svg>${probe.probing ? "Verificando…" : "Volver a verificar"}`;
     $("detail-probe-status").textContent = probe.probing
       ? "Sondeando fuentes: TCP, hello y disponibilidad del archivo…"
-      : (probe.finished_at ? `Último sondeo: ${new Date(probe.finished_at).toLocaleString("es-ES")}` : "");
+      : (probe.finished_at ? `Último sondeo: ${new Date(probe.finished_at).toLocaleString(mzLocale())}` : "");
     $("detail-source-list").innerHTML = results.length
       ? results.map((x) => {
           let status = "Sin conexión", cls = "bad";
@@ -1272,7 +1272,7 @@ function renderShared() {
     const current = scan.current ? ` · ${String(scan.current).split("/").pop()}` : "";
     $("shared-hint").textContent = `Analizando… ${scan.files || 0} archivos${current}`;
   } else {
-    const when = scan.last_scan ? new Date(scan.last_scan).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : "";
+    const when = scan.last_scan ? new Date(scan.last_scan).toLocaleTimeString(mzLocale(), { hour: "2-digit", minute: "2-digit" }) : "";
     const errors = scan.errors ? ` · ${scan.errors} errores` : "";
     $("shared-hint").textContent = `${files.length} archivo${files.length === 1 ? "" : "s"} · ${enabled ? "publicados" : "pausados"}${when ? ` · revisado ${when}` : ""}${errors}`;
   }
@@ -1359,7 +1359,7 @@ function renderKad() {
   }).join("");
   const last = kad.last_search_at ? new Date(kad.last_search_at) : null;
   $("kad-last-query").textContent = kad.last_search_query || "—";
-  $("kad-last-at").textContent = last && last.getFullYear() > 2000 ? last.toLocaleString("es-ES") : "—";
+  $("kad-last-at").textContent = last && last.getFullYear() > 2000 ? last.toLocaleString(mzLocale()) : "—";
   $("kad-diag-requests").textContent = formatInt(kad.requests || 0);
   $("kad-diag-responses").textContent = formatInt(kad.responses || 0);
   $("kad-diag-results").textContent = formatInt(kad.results || 0);
@@ -1376,7 +1376,7 @@ function renderKadNodes() {
   const nodes = (state.kadNodes || []).filter((n) => !q || `${n.id} ${n.ip} ${n.udp_port} ${n.bucket}`.toLowerCase().includes(q));
   $("kad-nodes-count").textContent = `${nodes.length} / ${state.kadNodes.length} nodos`;
   body.innerHTML = nodes.length ? nodes.slice(0, 500).map((n) => `
-    <tr><td><div class="file-name mono" title="${escapeHTML(n.id)}">${escapeHTML(shortHash(n.id))}</div></td><td class="mono">${escapeHTML(n.ip)}:${n.udp_port}</td><td class="num">${n.version}</td><td class="num">${n.bucket}</td><td><span class="status ${n.verified ? "ok" : "warn"}"><span class="dot"></span>${n.verified ? "Verificado" : "Pendiente"}</span></td><td class="num">${n.last_seen ? new Date(n.last_seen).toLocaleTimeString("es-ES") : "—"}</td></tr>`).join("") : `<tr class="empty"><td colspan="6">No hay nodos que coincidan.</td></tr>`;
+    <tr><td><div class="file-name mono" title="${escapeHTML(n.id)}">${escapeHTML(shortHash(n.id))}</div></td><td class="mono">${escapeHTML(n.ip)}:${n.udp_port}</td><td class="num">${n.version}</td><td class="num">${n.bucket}</td><td><span class="status ${n.verified ? "ok" : "warn"}"><span class="dot"></span>${n.verified ? "Verificado" : "Pendiente"}</span></td><td class="num">${n.last_seen ? new Date(n.last_seen).toLocaleTimeString(mzLocale()) : "—"}</td></tr>`).join("") : `<tr class="empty"><td colspan="6">No hay nodos que coincidan.</td></tr>`;
 }
 
 async function refreshKadNodes() {
@@ -1495,14 +1495,16 @@ function renderSettings() {
   if ($("set-dlna-name")) $("set-dlna-name").value = s.dlna_friendly_name || "MuleZ";
   if ($("set-dlna-port")) $("set-dlna-port").value = s.dlna_port || 8200;
   renderDLNAStatus();
-  $("set-language").value = s.language || "es";
-  $("settings-theme").value = s.theme === "light" ? "Claro" : s.theme === "auto" ? "Automático" : "Oscuro";
+  const language = ["es", "en"].includes(s.language) ? s.language : "es";
+  $("set-language").value = language;
+  setMulezLanguage(language);
+  $("settings-theme").value = ["dark", "light", "auto"].includes(s.theme) ? s.theme : "dark";
   $("set-tls-cert").value = s.tls_cert || "";
   $("set-tls-key").value = s.tls_key || "";
   $("service-api").textContent = s.api_addr || "—";
   $("account-user").textContent = state.me ? state.me.username : "—";
   setTheme(s.theme || "dark", false);
-  if (s.language) $("drawer-lang").value = s.language;
+  if (s.language) $("drawer-lang").value = ["es", "en"].includes(s.language) ? s.language : "es";
 }
 
 function readSettingsForm() {
@@ -1539,7 +1541,7 @@ function readSettingsForm() {
     dlna_enabled: $("set-dlna-enabled") ? $("set-dlna-enabled").classList.contains("on") : !!base.dlna_enabled,
     dlna_port: $("set-dlna-port") ? Number($("set-dlna-port").value) || 8200 : (base.dlna_port || 8200),
     dlna_friendly_name: $("set-dlna-name") ? $("set-dlna-name").value.trim() : (base.dlna_friendly_name || "MuleZ"),
-    theme: $("settings-theme").value === "Claro" ? "light" : $("settings-theme").value === "Automático" ? "auto" : "dark",
+    theme: $("settings-theme").value || "dark",
     language: $("set-language").value,
     tls_cert: $("set-tls-cert").value.trim(),
     tls_key: $("set-tls-key").value.trim(),
@@ -1571,7 +1573,7 @@ function setTheme(choice, save = true) {
   const quick = document.querySelector("#theme-quick use");
   if (quick) quick.setAttribute("href", resolved === "light" ? "#i-sun" : "#i-moon");
   const sel = $("settings-theme");
-  if (sel) sel.value = choice === "auto" ? "Automático" : resolved === "light" ? "Claro" : "Oscuro";
+  if (sel) sel.value = choice;
   try { localStorage.setItem("mulez-theme", choice); } catch (_) {}
   if (save && state.settings) {
     state.settings.theme = choice;
@@ -2134,7 +2136,7 @@ function renderFiles() {
         const path = escapeHTML(e.path);
         const kind = e.is_dir ? "Carpeta" : (e.part ? "Parcial" : "Archivo");
         const size = e.is_dir ? "—" : formatBytes(e.size);
-        const date = e.mod_time ? new Date(e.mod_time).toLocaleString("es-ES") : "—";
+        const date = e.mod_time ? new Date(e.mod_time).toLocaleString(mzLocale()) : "—";
         return `<tr class="${selected[e.path] ? "selected" : ""}" data-file-path="${path}" data-file-dir="${e.is_dir ? "1" : "0"}" draggable="true">
           <td><input class="file-select" type="checkbox" data-file-check="${path}" ${selected[e.path] ? "checked" : ""}></td>
           <td class="name-cell"><button class="file-link ${e.is_dir ? "dir" : ""}" data-file-open="${path}"><svg class="icon"><use href="#${e.is_dir ? "i-folder" : "i-download"}"/></svg><span>${escapeHTML(e.name)}</span>${e.part ? '<span class="file-part-badge">.part</span>' : ""}</button></td>
@@ -2410,6 +2412,7 @@ $("drawer-apply").addEventListener("click", async () => {
   if (state.settings) {
     state.settings.theme = theme;
     state.settings.language = $("drawer-lang").value;
+    setMulezLanguage(state.settings.language);
     try { await api("/api/settings", { method: "PUT", body: JSON.stringify(state.settings) }); } catch (_) {}
   }
   closeDrawer();
@@ -2419,7 +2422,21 @@ $("scrim").addEventListener("click", closeDrawer);
 document.querySelectorAll('[data-options="theme"] button').forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.value, false)));
 document.querySelectorAll('[data-options="density"] button').forEach((b) => b.addEventListener("click", () => setDensity(b.dataset.value)));
 document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("click", () => toast("Vista superior: pendiente en la versión final")));
-$("settings-theme").addEventListener("change", (e) => setTheme(e.target.value === "Claro" ? "light" : e.target.value === "Automático" ? "auto" : "dark", false));
+$("settings-theme").addEventListener("change", (e) => setTheme(e.target.value || "dark", false));
+$("set-language").addEventListener("change", (e) => {
+  setMulezLanguage(e.target.value);
+  persistLanguage(e.target.value);
+});
+$("drawer-lang").addEventListener("change", (e) => {
+  setMulezLanguage(e.target.value);
+  persistLanguage(e.target.value);
+});
+
+async function persistLanguage(lang) {
+  if (!state.settings) return;
+  state.settings.language = lang;
+  try { await api("/api/settings", { method: "PUT", body: JSON.stringify(state.settings) }); } catch (_) {}
+}
 $("settings-density").addEventListener("change", (e) => setDensity(e.target.value));
 $("settings-save").addEventListener("click", saveSettings);
 $("user-create-form")?.addEventListener("submit", createUser);
@@ -2577,6 +2594,8 @@ $("detail-close-2").addEventListener("click", closeDownload);
 document.querySelectorAll(".detail-tab").forEach((tab) => tab.addEventListener("click", () => setDetailTab(tab.dataset.detailTab)));
 $("servers-refresh").addEventListener("click", updateServerList);
 document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
+
+try { setMulezLanguage(localStorage.getItem("mulez-language") || "es"); } catch (_) { setMulezLanguage("es"); }
 
 const params = new URLSearchParams(location.search);
 const hashTheme = location.hash.replace("#", "");

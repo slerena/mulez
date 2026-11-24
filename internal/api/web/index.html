@@ -6,6 +6,7 @@
 <title>MuleZ</title>
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <link rel="stylesheet" href="/style.css">
+<script src="/i18n.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -174,9 +175,9 @@
                 <div class="input-icon"><svg class="icon"><use href="#i-search"/></svg><input id="q" value="" placeholder="Ej.: the show 1080p · &quot;frase exacta&quot; · -excluir"></div>
               </div>
               <div class="field"><label for="network">Red</label><select id="network"><option value="all">eD2k + Kad</option><option value="ed2k">Solo eD2k</option><option value="kad">Solo Kad</option></select></div>
-              <div class="field"><label for="type">Tipo</label><select id="type"><option>Todos</option><option>Vídeo</option><option>Audio</option><option>Documento</option><option>Programa</option><option>Imagen</option></select></div>
-              <div class="field"><label for="min">Tamaño mínimo</label><select id="min"><option>Cualquiera</option><option>10 MB</option><option>100 MB</option><option>1 GB</option></select></div>
-              <div class="field"><label for="src">Fuentes mínimas</label><select id="src"><option>Cualquiera</option><option>2</option><option>5</option><option>10</option></select></div>
+              <div class="field"><label for="type">Tipo</label><select id="type"><option value="Todos">Todos</option><option value="Vídeo">Vídeo</option><option value="Audio">Audio</option><option value="Documento">Documento</option><option value="Programa">Programa</option><option value="Imagen">Imagen</option></select></div>
+              <div class="field"><label for="min">Tamaño mínimo</label><select id="min"><option value="Cualquiera">Cualquiera</option><option value="10 MB">10 MB</option><option value="100 MB">100 MB</option><option value="1 GB">1 GB</option></select></div>
+              <div class="field"><label for="src">Fuentes mínimas</label><select id="src"><option value="Cualquiera">Cualquiera</option><option value="2">2</option><option value="5">5</option><option value="10">10</option></select></div>
               <div class="field" style="justify-content:flex-end"><button class="btn primary" type="submit"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></div>
             </form>
             <p class="hint" style="margin:8px 0 0">Varias palabras = todas deben aparecer · <strong>&quot;frase exacta&quot;</strong> · <strong>-palabra</strong> para excluir.</p>
@@ -472,8 +473,8 @@
             <div class="panel-head"><h2>Interfaz</h2></div>
             <div class="panel-body">
               <div class="form-grid">
-                <div class="field"><label>Tema</label><select id="settings-theme"><option>Oscuro</option><option>Claro</option><option>Automático</option></select></div>
-                <div class="field"><label>Idioma</label><select id="set-language"><option value="es">Español</option><option value="en">English</option><option value="fr">Français</option><option value="it">Italiano</option><option value="de">Deutsch</option><option value="ru">Русский</option></select></div>
+                <div class="field"><label>Tema</label><select id="settings-theme"><option value="dark">Oscuro</option><option value="light">Claro</option><option value="auto">Automático</option></select></div>
+                <div class="field"><label>Idioma</label><select id="set-language"><option value="es">Español</option><option value="en">English</option></select></div>
                 <div class="field"><label>Densidad</label><select id="settings-density"><option value="comfortable">Cómoda</option><option value="compact">Compacta</option></select></div>
                 <div class="field"><label>Zona horaria</label><select><option>Local</option><option>UTC</option></select></div>
               </div>
@@ -542,7 +543,7 @@
     </div>
     <div class="option-group">
       <label>Idioma</label>
-      <select id="drawer-lang"><option value="es">Español</option><option value="en">English</option><option value="fr">Français</option><option value="it">Italiano</option><option value="de">Deutsch</option><option value="ru">Русский</option></select>
+      <select id="drawer-lang"><option value="es">Español</option><option value="en">English</option></select>
     </div>
     <div class="toggle-row"><div class="txt"><strong>Mostrar actividad</strong><span>Panel de eventos en Resumen.</span></div><button class="switch on" aria-label="Mostrar actividad"></button></div>
     <div class="toggle-row"><div class="txt"><strong>Tablas compactas</strong><span>Más filas visibles sin scroll.</span></div><button class="switch" aria-label="Tablas compactas"></button></div>
