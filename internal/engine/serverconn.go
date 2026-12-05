@@ -45,7 +45,7 @@ func newServerConn(ctx context.Context, e *Engine, addr string) (*ServerConn, er
 }
 
 func (s *ServerConn) sendLogin() error {
-	flags := ed2k.CapZlib | ed2k.CapNewTags | ed2k.CapUnicode | ed2k.CapLargeFile
+	flags := ed2k.CapNewTags | ed2k.CapUnicode | ed2k.CapLargeFile
 	version := (uint32(ed2k.SoftwareAMule) << 24) | 0x00010000 // 1.0
 	lr := ed2k.LoginRequest{
 		UserHash: s.e.cfg.UserHash,

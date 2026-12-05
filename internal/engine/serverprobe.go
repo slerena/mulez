@@ -111,7 +111,7 @@ func (e *Engine) probeServer(addr string) (probedServer, error) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(serverProbeTimeout))
 
-	flags := ed2k.CapZlib | ed2k.CapNewTags | ed2k.CapUnicode | ed2k.CapLargeFile
+	flags := ed2k.CapNewTags | ed2k.CapUnicode | ed2k.CapLargeFile
 	version := (uint32(ed2k.SoftwareAMule) << 24) | 0x00010000
 	login := ed2k.LoginRequest{
 		UserHash: randomHash(),
