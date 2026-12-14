@@ -379,6 +379,12 @@ func (e *Engine) ResumeDownload(h hash.Hash) error {
 // RetryDownload requeues a failed transfer and asks the server for fresh
 // sources before trying the known ones again.
 func (e *Engine) RetryDownload(h hash.Hash) error {
+	return e.retryDownload(h, true)
+}
+
+// retryDownload requeues a failed transfer. Only a manual retry resets the
+// backoff counter; automatic retries must keep growing the delay.
+func (e *Engine) retryDownload(h hash.Hash, resetBackoff bool) error {
 	d := e.findDownload(h)
 	if d == nil {
 		return errors.New("download not found")
@@ -390,7 +396,9 @@ func (e *Engine) RetryDownload(h hash.Hash) error {
 	}
 	d.paused = false
 	d.retryScheduled = false
-	d.retryCount = 0
+	if resetBackoff {
+		d.retryCount = 0
+	}
 	d.State = DownloadQueued
 	d.Err = ""
 	// Drop the previous source list: older builds and stale server
@@ -546,7 +554,7 @@ func (e *Engine) onFoundSources(h hash.Hash, sources []ed2k.Source) {
 	}
 	e.addSources(d, addrs)
 	if invalidSources > 0 {
-		e.RecordEvent("protocol", "warn", "Fuentes inválidas descartadas", fmt.Sprintf("Fuentes: %d\nDescarga: %s", invalidSources, h.String()))
+		e.log.Debug("invalid sources discarded", "hash", h.String(), "count", invalidSources)
 	}
 	e.startNextSource(d)
 }
@@ -841,7 +849,7 @@ func (e *Engine) autoRetry(h hash.Hash) {
 	d.retryScheduled = false
 	d.mu.Unlock()
 	e.log.Info("retrying stalled download", "hash", h.String())
-	_ = e.RetryDownload(h)
+	_ = e.retryDownload(h, false)
 }
 
 func (e *Engine) runWorker(d *Download, peerAddr string) {

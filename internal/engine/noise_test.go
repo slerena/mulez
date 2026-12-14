@@ -147,3 +147,33 @@ func TestDebugLogsAreNotRecordedAsEvents(t *testing.T) {
 		t.Fatalf("el aviso sí debe guardarse: %+v", e.events)
 	}
 }
+
+func TestAutoRetryKeepsBackoffAndManualResets(t *testing.T) {
+	e := testServerEngine(t)
+	h := hash.Sum([]byte("backoff"))
+	d := &Download{Hash: h, Name: "backoff.bin", Size: 100, State: DownloadError, retryCount: 4, Parts: []bool{false}, Dir: e.cfg.DownloadDir, TempDir: e.cfg.TempDir}
+	e.mu.Lock()
+	e.downloads[h] = d
+	e.downloadOrder = append(e.downloadOrder, h)
+	e.mu.Unlock()
+
+	e.autoRetry(h)
+	d.mu.RLock()
+	count, state := d.retryCount, d.State
+	d.mu.RUnlock()
+	if count != 4 {
+		t.Fatalf("el reintento automático reinició el backoff: %d", count)
+	}
+	if state != DownloadQueued {
+		t.Fatalf("estado tras autoRetry = %s", state)
+	}
+	if err := e.RetryDownload(h); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.RLock()
+	count = d.retryCount
+	d.mu.RUnlock()
+	if count != 0 {
+		t.Fatalf("el reintento manual debe reiniciar el backoff: %d", count)
+	}
+}

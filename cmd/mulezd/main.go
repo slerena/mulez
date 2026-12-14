@@ -36,7 +36,12 @@ import (
 type eventLogWriter struct{ e *engine.Engine }
 
 func (w eventLogWriter) Write(p []byte) (int, error) {
-	w.e.RecordEvent("security", "warn", "Error TLS/HTTP del servidor web", strings.TrimSpace(string(p)))
+	msg := strings.TrimSpace(string(p))
+	// Self-signed certificate warnings from browsers are not server faults.
+	if strings.Contains(msg, "TLS handshake error") {
+		return len(p), nil
+	}
+	w.e.RecordEvent("security", "warn", "Error TLS/HTTP del servidor web", msg)
 	return len(p), nil
 }
 

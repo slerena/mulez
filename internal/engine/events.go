@@ -271,7 +271,8 @@ func noisyDebugEvent(msg string) bool {
 		strings.HasPrefix(msg, "ignoring empty chunk"),
 		strings.HasPrefix(msg, "peer queue rank"),
 		strings.HasPrefix(msg, "incoming peer closed before hello"),
-		strings.HasPrefix(msg, "UDP reask sent"):
+		strings.HasPrefix(msg, "UDP reask sent"),
+		strings.HasPrefix(msg, "Fuentes inválidas descartadas"):
 		return true
 	}
 	return false
