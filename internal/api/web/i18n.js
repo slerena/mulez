@@ -452,6 +452,40 @@ MZ_PATTERNS.push(
   [/\bContactos\b/g, "Contacts"]
 );
 
+Object.assign(MZ_DICT.en, {
+  "Subtítulos": "Subtitles",
+  "Buscar subtítulos para tus películas y series": "Find subtitles for your movies and series",
+  "Vídeo": "Video",
+  "Faltan": "Missing",
+  "Buscar faltantes": "Find missing",
+  "No hay vídeos en la carpeta de descargas.": "No videos in the downloads folder.",
+  "Buscar subtítulos automáticamente": "Find subtitles automatically",
+  "Al completar una descarga intenta descargar el mejor subtítulo para los idiomas preferidos.": "When a download completes, try to download the best subtitle for the preferred languages.",
+  "API key de OpenSubtitles": "OpenSubtitles API key",
+  "Idiomas preferidos": "Preferred languages",
+  "La API key se obtiene en opensubtitles.com. Los subtítulos se guardan junto al vídeo como": "Get the API key at opensubtitles.com. Subtitles are saved next to the video as",
+  "API configurada": "API configured",
+  "API no configurada": "API not configured",
+  "Búsqueda automática activada": "Automatic search enabled",
+  "Búsqueda manual": "Manual search",
+  "Idiomas a buscar": "Languages to search",
+  "Idioma": "Language",
+  "Coincidencia": "Match",
+  "Descargar": "Download",
+  "Sin resultados para estos idiomas.": "No results for these languages.",
+  "Buscando subtítulos…": "Searching subtitles…"
+});
+MZ_PATTERNS.push(
+  [/\bsubtítulos?\b/g, "subtitles"],
+  [/\bvídeos?\b/g, "videos"],
+  [/\bidiomas?\b/g, "languages"],
+  [/\bninguno\b/g, "none"],
+  [/\bBuscando\b/g, "Searching"],
+  [/\bDescargado\b/g, "Downloaded"],
+  [/\bExistentes\b/g, "Existing"],
+  [/\bFaltan\b/g, "Missing"]
+);
+
 let MZ_LANG = "es";
 const MZ_TEXT_ORIG = new WeakMap();
 const MZ_ATTR_ORIG = new WeakMap();

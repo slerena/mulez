@@ -99,6 +99,24 @@ La interfaz está disponible en **español e inglés**. El cambio se aplica al
 instante (incluida la pantalla de acceso) y se guarda en `settings.json`; no
 requiere reiniciar el daemon.
 
+## Subtítulos
+
+MuleZ puede buscar y descargar subtítulos para los vídeos de la carpeta de
+descargas usando la API oficial de **OpenSubtitles**. La API key se configura en
+**Ajustes → Subtítulos**; los idiomas preferidos por defecto son **ES** y
+**EN** y se pueden marcar varios. Cualquier usuario autenticado puede buscar y
+descargar subtítulos; la vista **Subtítulos** lista los vídeos, los idiomas que
+ya tienen y los que faltan.
+
+- Búsqueda por hash OpenSubtitles del vídeo y, como respaldo, por
+  título/año/temporada/episodio extraídos del nombre.
+- Se guardan junto al vídeo como `<vídeo>.<idioma>.srt` (UTF-8); no se
+  sobrescribe un subtítulo existente sin confirmación.
+- **Buscar faltantes** procesa los vídeos con idiomas pendientes.
+- La opción de búsqueda automática revisa la biblioteca cada 2 minutos y
+  descarga el mejor resultado para los idiomas preferidos (desactivada por
+  defecto).
+
 ## Descargas
 
 Sobre la tabla hay una gráfica de **throughput de red** (bajada y subida,
@@ -279,6 +297,9 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | PUT | `/api/torrents/{id}/files` | `{"selected":["archivo1","archivo2"]}` |
 | POST | `/api/torrents/{id}/seed` | `{"seed":true\|false}` |
 | GET | `/api/events` | SSE de estado/resultados/descargas |
+| GET | `/api/subtitles/library` | vídeos, subtítulos existentes y idiomas pendientes |
+| POST | `/api/subtitles/search` | `{"path":"…","languages":["es","en"]}` |
+| POST | `/api/subtitles/download` | `{"path":"…","provider":"opensubtitles","file_id":123,"language":"es"}` |
 | GET | `/api/shared` | archivos compartidos, subidas activas y estado del escaneo |
 | POST | `/api/shared/refresh` | reescanear carpetas y republicar archivos |
 | POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |

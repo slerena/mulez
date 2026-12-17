@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,10 @@ type Settings struct {
 	DLNAEnabled      bool   `json:"dlna_enabled"`
 	DLNAPort         int    `json:"dlna_port"`
 	DLNAFriendlyName string `json:"dlna_friendly_name"`
+
+	OpenSubtitlesAPIKey string   `json:"open_subtitles_api_key,omitempty"`
+	SubtitleLanguages   []string `json:"subtitle_languages"`
+	SubtitlesAuto       bool     `json:"subtitles_auto"`
 }
 
 func Defaults() Settings {
@@ -87,6 +92,7 @@ func Defaults() Settings {
 		TorrentMaxPeers:      50,
 		DLNAPort:             8200,
 		DLNAFriendlyName:     "MuleZ",
+		SubtitleLanguages:    []string{"es", "en"},
 	}
 }
 
@@ -267,6 +273,9 @@ func mergeDefaults(st *Settings, d Settings) {
 	if st.DLNAFriendlyName == "" {
 		st.DLNAFriendlyName = d.DLNAFriendlyName
 	}
+	if len(st.SubtitleLanguages) == 0 {
+		st.SubtitleLanguages = append([]string(nil), d.SubtitleLanguages...)
+	}
 }
 
 func Validate(st Settings) error {
@@ -353,8 +362,18 @@ func Validate(st Settings) error {
 	if st.Language == "" {
 		return errors.New("settings: language is required")
 	}
+	if len(st.SubtitleLanguages) == 0 {
+		return errors.New("settings: at least one subtitle language is required")
+	}
+	for _, lang := range st.SubtitleLanguages {
+		if !subtitleLanguageRe.MatchString(lang) {
+			return fmt.Errorf("settings: invalid subtitle language %q", lang)
+		}
+	}
 	return nil
 }
+
+var subtitleLanguageRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,4})?$`)
 
 func splitHostPort(addr string) (string, string, error) {
 	if strings.TrimSpace(addr) == "" {

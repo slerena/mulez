@@ -15,6 +15,7 @@
   <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
   <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></symbol>
+  <symbol id="i-subtitles" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h6M14 10h3M14 14h3"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 20h16"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M4 4h16"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6"/><path d="m8.2 13.2 7.6 3.6"/></symbol>
@@ -55,6 +56,7 @@
       <button class="nav-item" data-view="search"><svg class="icon"><use href="#i-search"/></svg><span class="label">Buscar</span></button>
       <button class="nav-item" data-view="downloads"><svg class="icon"><use href="#i-download"/></svg><span class="label">Descargas</span><span class="nav-badge" id="nav-downloads">0</span></button>
       <button class="nav-item" data-view="files"><svg class="icon"><use href="#i-folder"/></svg><span class="label">Archivos</span></button>
+      <button class="nav-item" data-view="subtitles"><svg class="icon"><use href="#i-subtitles"/></svg><span class="label">Subtítulos</span></button>
       <button class="nav-item" data-view="shared" data-admin-only><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
       <button class="nav-item" data-view="servers" data-admin-only><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
@@ -289,6 +291,28 @@
         </div>
       </section>
 
+      <!-- SUBTITULOS -->
+      <section class="screen" data-screen="subtitles">
+        <div class="panel">
+          <div class="panel-head"><h2>Subtítulos</h2><span class="hint" id="subs-hint">—</span></div>
+          <div class="panel-body">
+            <div class="toolbar">
+              <div class="toolbar-left"><span class="hint" id="subs-summary">—</span></div>
+              <div class="toolbar-right">
+                <button class="btn small ghost" id="subs-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Refrescar</button>
+                <button class="btn small primary" id="subs-find-all"><svg class="icon"><use href="#i-search"/></svg>Buscar faltantes</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Vídeo</th><th class="num">Tamaño</th><th>Subtítulos</th><th>Faltan</th><th></th></tr></thead>
+                <tbody id="subs-library-body"><tr class="empty"><td colspan="5">Cargando…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- COMPARTIDOS -->
       <section class="screen" data-screen="shared">
         <div class="panel">
@@ -467,6 +491,28 @@
               <div class="field"><label>Puerto DLNA</label><input id="set-dlna-port" inputmode="numeric"></div>
               <div class="field" style="grid-column:1/-1"><label>Estado</label><div class="form-row"><span class="mono" id="dlna-url">—</span><button class="btn small ghost" id="dlna-rescan"><svg class="icon"><use href="#i-refresh"/></svg>Reexplorar</button></div></div>
               <p class="help" style="grid-column:1/-1;color:var(--faint);font-size:10.5px;margin:0">Comparte la carpeta de descargas en la LAN sin autenticación. La TV debe estar en la misma red.</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Subtítulos</h2><span class="hint" id="subtitles-settings-state">—</span></div>
+            <div class="panel-body form-grid">
+              <div class="field" style="grid-column:1/-1"><label>API key de OpenSubtitles</label><input id="set-subtitles-key" type="password" autocomplete="off" placeholder="API key"></div>
+              <div class="field" style="grid-column:1/-1"><label>Idiomas preferidos</label>
+                <div class="subtitle-langs" id="set-subtitle-langs">
+                  <label><input type="checkbox" value="es"> Español</label>
+                  <label><input type="checkbox" value="en"> English</label>
+                  <label><input type="checkbox" value="fr"> Français</label>
+                  <label><input type="checkbox" value="it"> Italiano</label>
+                  <label><input type="checkbox" value="de"> Deutsch</label>
+                  <label><input type="checkbox" value="pt"> Português</label>
+                  <label><input type="checkbox" value="ru"> Русский</label>
+                  <label><input type="checkbox" value="ja"> 日本語</label>
+                  <label><input type="checkbox" value="zh"> 中文</label>
+                  <label><input type="checkbox" value="ar"> العربية</label>
+                </div>
+              </div>
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Buscar subtítulos automáticamente</strong><span>Al completar una descarga intenta descargar el mejor subtítulo para los idiomas preferidos.</span></div><button class="switch" id="set-subtitles-auto" aria-label="Buscar subtítulos automáticamente"></button></div>
+              <p class="help" style="grid-column:1/-1;color:var(--faint);font-size:10.5px;margin:0">La API key se obtiene en opensubtitles.com. Los subtítulos se guardan junto al vídeo como <code>pelicula.es.srt</code>.</p>
             </div>
           </div>
           <div class="panel">
@@ -737,6 +783,25 @@
       <p class="help" id="file-modal-help" style="color:var(--faint);font-size:10.5px;margin:0"></p>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="file-modal-cancel">Cancelar</button><button class="btn primary" id="file-modal-ok"><svg class="icon"><use href="#i-check"/></svg>Guardar</button></div>
+  </div>
+</div>
+
+<!-- Modal de subtítulos -->
+<div class="modal" id="subtitle-modal">
+  <div class="modal-card subtitle-modal-card">
+    <div class="drawer-head"><h2>Subtítulos</h2><button class="icon-btn" id="subtitle-modal-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body">
+      <div id="subtitle-modal-info" class="subtitle-info"></div>
+      <div class="field"><label>Idiomas a buscar</label><div class="subtitle-langs" id="subtitle-modal-langs"></div></div>
+      <div class="toolbar" style="margin-top:10px"><div class="toolbar-left"><button class="btn small primary" id="subtitle-search-btn"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></div><div class="toolbar-right"><span class="hint" id="subtitle-modal-status"></span></div></div>
+      <div class="table-wrap" id="subtitle-candidates-wrap" hidden>
+        <table>
+          <thead><tr><th>Idioma</th><th>Release</th><th class="num">Descargas</th><th>Coincidencia</th><th></th></tr></thead>
+          <tbody id="subtitle-candidates-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" id="subtitle-modal-cancel">Cerrar</button></div>
   </div>
 </div>
 

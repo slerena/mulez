@@ -44,6 +44,8 @@ const state = {
   filesExpanded: new Set([""]),
   filesDragging: [],
   filePending: null,
+  subtitlesLibrary: null,
+  subtitleModal: null,
   fileConfirm: null,
   kadNodes: [],
   events: [],
@@ -65,7 +67,13 @@ function api(path, opts = {}) {
       location.assign("/login?next=" + encodeURIComponent(next));
       throw new Error("sesión expirada");
     }
-    if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error((body && body.error) || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.code = body && body.code;
+      err.body = body;
+      throw err;
+    }
     return body;
   });
 }
@@ -1323,6 +1331,260 @@ async function toggleSharedFile(hash, paused) {
   } catch (err) { toast(err.message); }
 }
 
+
+const SUBTITLE_LANG_NAMES = {
+  es: "Español", en: "English", fr: "Français", it: "Italiano", de: "Deutsch",
+  pt: "Português", ru: "Русский", ja: "日本語", zh: "中文", ar: "العربية",
+};
+const SUBTITLE_LANGS = Object.keys(SUBTITLE_LANG_NAMES);
+
+function preferredSubtitleLangs() {
+  const lib = state.subtitlesLibrary;
+  if (lib && Array.isArray(lib.languages) && lib.languages.length) return lib.languages;
+  const list = state.settings && Array.isArray(state.settings.subtitle_languages) ? state.settings.subtitle_languages : [];
+  return list.length ? list : ["es", "en"];
+}
+
+function subtitleLangLabel(code) {
+  const c = String(code || "").toLowerCase();
+  if (c === "und") return "—";
+  const name = SUBTITLE_LANG_NAMES[c];
+  return name ? `${name} (${c.toUpperCase()})` : c.toUpperCase();
+}
+
+function subtitleBadge(code, cls) {
+  return `<span class="sub-lang ${cls || ""}">${escapeHTML(String(code || "").toUpperCase() || "—")}</span>`;
+}
+
+function subtitleLangMatches(candidate, requested) {
+  const c = String(candidate || "").toLowerCase();
+  const r = String(requested || "").toLowerCase();
+  return c === r || c.startsWith(r + "-") || r.startsWith(c + "-");
+}
+
+function subtitleLangCheckboxes(selected) {
+  const set = new Set((selected || []).map((x) => String(x).toLowerCase()));
+  const codes = Array.from(new Set([...SUBTITLE_LANGS, ...set]));
+  return codes.map((code) => `<label><input type="checkbox" value="${escapeHTML(code)}" ${set.has(code) ? "checked" : ""}> ${escapeHTML(subtitleLangLabel(code))}</label>`).join("");
+}
+
+async function refreshSubtitles() {
+  const body = $("subs-library-body");
+  if (body) body.innerHTML = `<tr class="empty"><td colspan="5">Cargando…</td></tr>`;
+  try {
+    state.subtitlesLibrary = await api("/api/subtitles/library");
+    renderSubtitlesLibrary();
+  } catch (err) {
+    if (body) body.innerHTML = `<tr class="empty"><td colspan="5">${escapeHTML(err.message)}</td></tr>`;
+    toast(err.message);
+  }
+}
+
+function renderSubtitlesLibrary() {
+  const lib = state.subtitlesLibrary;
+  if (!lib) return;
+  const videos = lib.videos || [];
+  const missingCount = lib.missing || 0;
+  if ($("subs-summary")) $("subs-summary").textContent = `${videos.length} vídeo${videos.length === 1 ? "" : "s"} · ${missingCount} con subtítulos pendientes`;
+  if ($("subs-hint")) {
+    $("subs-hint").textContent = !lib.api_key_configured
+      ? "API key no configurada"
+      : (lib.auto ? "Búsqueda automática activada" : "Búsqueda manual");
+  }
+  const findBtn = $("subs-find-all");
+  if (findBtn) findBtn.disabled = !lib.api_key_configured || missingCount === 0;
+  const body = $("subs-library-body");
+  if (!body) return;
+  if (!videos.length) {
+    body.innerHTML = `<tr class="empty"><td colspan="5">No hay vídeos en la carpeta de descargas.</td></tr>`;
+    return;
+  }
+  body.innerHTML = videos.map((v) => {
+    const existing = (v.existing_languages || []).map((l) => subtitleBadge(l, "ok")).join("") || `<span class="hint">—</span>`;
+    const missing = (v.missing_languages || []).map((l) => subtitleBadge(l, "missing")).join("") || `<span class="hint">—</span>`;
+    const meta = [];
+    if (v.title) meta.push(v.title);
+    if (v.season && v.episode) meta.push(`S${String(v.season).padStart(2, "0")}E${String(v.episode).padStart(2, "0")}`);
+    else if (v.year) meta.push(String(v.year));
+    return `<tr>
+      <td><div class="file-name" title="${escapeHTML(v.path)}">${escapeHTML(v.name)}</div><div class="file-sub">${escapeHTML(v.path)}${meta.length ? " · " + escapeHTML(meta.join(" · ")) : ""}</div></td>
+      <td class="num">${formatBytes(v.size)}</td>
+      <td><div class="sub-langs">${existing}</div></td>
+      <td><div class="sub-langs">${missing}</div></td>
+      <td class="actions"><button class="btn small ghost" data-subs-search="${escapeHTML(v.path)}"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></td>
+    </tr>`;
+  }).join("");
+}
+
+function subtitleVideoInfoHTML(v) {
+  const bits = [];
+  if (v.title) bits.push(`<strong>${escapeHTML(v.title)}</strong>`);
+  if (v.year) bits.push(`Año: ${v.year}`);
+  if (v.season && v.episode) bits.push(`Temporada ${v.season} · Episodio ${v.episode}`);
+  bits.push(`Fichero: ${escapeHTML(v.name)}`);
+  bits.push(`Existentes: ${(v.existing_languages || []).length ? (v.existing_languages || []).map((l) => escapeHTML(l.toUpperCase())).join(" ") : "ninguno"}`);
+  bits.push(`Faltan: ${(v.missing_languages || []).length ? (v.missing_languages || []).map((l) => escapeHTML(l.toUpperCase())).join(" ") : "ninguno"}`);
+  return bits.join(" · ");
+}
+
+function openSubtitleModal(path) {
+  const lib = state.subtitlesLibrary || {};
+  const video = (lib.videos || []).find((v) => v.path === path);
+  if (!video) return;
+  const preferred = preferredSubtitleLangs();
+  const missing = video.missing_languages || [];
+  const selected = missing.filter((l) => preferred.includes(l));
+  state.subtitleModal = { video, candidates: [], loading: false, searched: false, error: "", selected: selected.length ? selected : preferred };
+  $("subtitle-modal-info").innerHTML = subtitleVideoInfoHTML(video);
+  $("subtitle-modal-langs").innerHTML = subtitleLangCheckboxes(state.subtitleModal.selected);
+  $("subtitle-candidates-wrap").hidden = true;
+  $("subtitle-candidates-body").innerHTML = "";
+  $("subtitle-modal-status").textContent = "";
+  $("subtitle-modal").classList.add("open");
+  searchSubtitlesModal();
+}
+
+function closeSubtitleModal() {
+  $("subtitle-modal").classList.remove("open");
+  state.subtitleModal = null;
+}
+
+function renderSubtitleModal() {
+  const modal = state.subtitleModal;
+  if (!modal) return;
+  $("subtitle-modal-info").innerHTML = subtitleVideoInfoHTML(modal.video);
+  const status = $("subtitle-modal-status");
+  const wrap = $("subtitle-candidates-wrap");
+  const body = $("subtitle-candidates-body");
+  if (modal.loading) {
+    status.textContent = "Buscando subtítulos…";
+    wrap.hidden = true;
+    return;
+  }
+  if (modal.error) {
+    status.textContent = modal.error;
+    wrap.hidden = true;
+    return;
+  }
+  const candidates = modal.candidates || [];
+  if (!modal.searched) {
+    status.textContent = "";
+    wrap.hidden = true;
+    return;
+  }
+  if (!candidates.length) {
+    status.textContent = "Sin resultados para estos idiomas.";
+    wrap.hidden = true;
+    return;
+  }
+  status.textContent = `${candidates.length} resultado${candidates.length === 1 ? "" : "s"}`;
+  wrap.hidden = false;
+  body.innerHTML = candidates.map((c) => {
+    const flags = [];
+    if (c.hash_match) flags.push(subtitleBadge("HASH", "ok"));
+    if (c.hearing_impaired) flags.push(subtitleBadge("HI", ""));
+    if (c.ai_translated) flags.push(subtitleBadge("AI", ""));
+    return `<tr>
+      <td>${subtitleBadge(c.language, "ok")}</td>
+      <td><div class="file-name" title="${escapeHTML(c.release || c.file_name || "")}">${escapeHTML(c.release || c.file_name || "—")}</div><div class="file-sub mono">${escapeHTML(c.file_name || "")}</div></td>
+      <td class="num">${c.downloads ? formatInt(c.downloads) : "—"}</td>
+      <td><div class="sub-langs">${flags.join("") || '<span class="hint">—</span>'}</div></td>
+      <td class="actions"><button class="btn small primary" data-sub-download="${Number(c.file_id)}" data-sub-lang="${escapeHTML(c.language)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function searchSubtitlesModal() {
+  const modal = state.subtitleModal;
+  if (!modal) return;
+  const langs = Array.from(document.querySelectorAll("#subtitle-modal-langs input[type=checkbox]:checked")).map((cb) => cb.value);
+  if (!langs.length) { toast("Elige al menos un idioma."); return; }
+  modal.loading = true; modal.error = ""; modal.searched = false;
+  $("subtitle-search-btn").disabled = true;
+  renderSubtitleModal();
+  try {
+    const res = await api("/api/subtitles/search", { method: "POST", body: JSON.stringify({ path: modal.video.path, languages: langs }) });
+    if (!state.subtitleModal || state.subtitleModal !== modal) return;
+    modal.video = res.video || modal.video;
+    modal.candidates = res.candidates || [];
+    modal.loading = false; modal.searched = true;
+    renderSubtitleModal();
+    const lib = state.subtitlesLibrary;
+    if (lib) {
+      const idx = (lib.videos || []).findIndex((v) => v.path === modal.video.path);
+      if (idx >= 0) { lib.videos[idx] = { ...lib.videos[idx], ...modal.video }; renderSubtitlesLibrary(); }
+    }
+  } catch (err) {
+    if (!state.subtitleModal || state.subtitleModal !== modal) return;
+    modal.loading = false; modal.error = err.message;
+    renderSubtitleModal();
+    toast(err.message);
+  } finally {
+    $("subtitle-search-btn").disabled = false;
+  }
+}
+
+async function downloadSubtitleCandidate(fileId, language, overwrite = false) {
+  const modal = state.subtitleModal;
+  if (!modal) return;
+  try {
+    const saved = await api("/api/subtitles/download", {
+      method: "POST",
+      body: JSON.stringify({ path: modal.video.path, provider: "opensubtitles", file_id: Number(fileId), language, overwrite: !!overwrite }),
+    });
+    toast(`Subtítulo ${saved.language.toUpperCase()} descargado`);
+    await refreshSubtitles();
+    if (state.subtitleModal === modal) {
+      const fresh = ((state.subtitlesLibrary && state.subtitlesLibrary.videos) || []).find((v) => v.path === modal.video.path);
+      if (fresh) modal.video = { ...modal.video, ...fresh };
+      renderSubtitleModal();
+      $("subtitle-modal-status").textContent = `Descargado: ${saved.path}`;
+    }
+  } catch (err) {
+    if ((err.status === 409 || err.code === "exists") && !overwrite) {
+      const target = err.body && err.body.path ? err.body.path : "ese subtítulo";
+      if (window.confirm(`Ya existe ${target}.\n¿Sobrescribir?`)) return downloadSubtitleCandidate(fileId, language, true);
+      return;
+    }
+    toast(err.message);
+  }
+}
+
+async function findMissingSubtitles() {
+  const lib = state.subtitlesLibrary;
+  if (!lib) return;
+  if (!lib.api_key_configured) { toast("Configura la API key de OpenSubtitles en Ajustes."); return; }
+  const pending = (lib.videos || []).filter((v) => (v.missing_languages || []).length > 0);
+  if (!pending.length) { toast("No faltan subtítulos."); return; }
+  if (!window.confirm(`Se buscarán y descargarán los mejores subtítulos para ${pending.length} vídeo(s) con idiomas pendientes.\n¿Continuar?`)) return;
+  const btn = $("subs-find-all");
+  if (btn) btn.disabled = true;
+  let downloaded = 0, skipped = 0, failed = 0;
+  for (let i = 0; i < pending.length; i++) {
+    const v = pending[i];
+    if ($("subs-hint")) $("subs-hint").textContent = `Buscando ${i + 1}/${pending.length}: ${v.name}`;
+    const missing = v.missing_languages || [];
+    try {
+      const res = await api("/api/subtitles/search", { method: "POST", body: JSON.stringify({ path: v.path, languages: missing }) });
+      const candidates = res.candidates || [];
+      for (const lang of missing) {
+        const cand = candidates.find((c) => subtitleLangMatches(c.language, lang));
+        if (!cand) { skipped++; continue; }
+        try {
+          await api("/api/subtitles/download", { method: "POST", body: JSON.stringify({ path: v.path, provider: cand.provider, file_id: cand.file_id, language: lang, overwrite: false }) });
+          downloaded++;
+        } catch (err) {
+          if (err.status === 409) skipped++; else failed++;
+        }
+      }
+    } catch (err) {
+      failed++;
+    }
+  }
+  await refreshSubtitles();
+  toast(`Subtítulos: ${downloaded} descargados · ${skipped} sin resultado · ${failed} errores`);
+}
+
 function renderKad() {
   const kad = (state.status && state.status.kad) || {};
   const ok = !!kad.bootstrapped;
@@ -1505,6 +1767,11 @@ function renderSettings() {
   $("account-user").textContent = state.me ? state.me.username : "—";
   setTheme(s.theme || "dark", false);
   if (s.language) $("drawer-lang").value = ["es", "en"].includes(s.language) ? s.language : "es";
+  if ($("set-subtitles-key")) $("set-subtitles-key").value = s.open_subtitles_api_key || "";
+  const subLangs = new Set(Array.isArray(s.subtitle_languages) && s.subtitle_languages.length ? s.subtitle_languages : ["es", "en"]);
+  document.querySelectorAll("#set-subtitle-langs input[type=checkbox]").forEach((cb) => { cb.checked = subLangs.has(cb.value); });
+  if ($("set-subtitles-auto")) $("set-subtitles-auto").classList.toggle("on", !!s.subtitles_auto);
+  if ($("subtitles-settings-state")) $("subtitles-settings-state").textContent = s.open_subtitles_api_key ? "API configurada" : "API no configurada";
 }
 
 function readSettingsForm() {
@@ -1543,6 +1810,9 @@ function readSettingsForm() {
     dlna_friendly_name: $("set-dlna-name") ? $("set-dlna-name").value.trim() : (base.dlna_friendly_name || "MuleZ"),
     theme: $("settings-theme").value || "dark",
     language: $("set-language").value,
+    open_subtitles_api_key: $("set-subtitles-key") ? $("set-subtitles-key").value.trim() : (base.open_subtitles_api_key || ""),
+    subtitle_languages: Array.from(document.querySelectorAll("#set-subtitle-langs input[type=checkbox]:checked")).map((cb) => cb.value),
+    subtitles_auto: $("set-subtitles-auto") ? $("set-subtitles-auto").classList.contains("on") : !!base.subtitles_auto,
     tls_cert: $("set-tls-cert").value.trim(),
     tls_key: $("set-tls-key").value.trim(),
   };
@@ -2282,6 +2552,7 @@ function setView(view) {
     search: ["Buscar", "Busca archivos en eD2k y en la red Kad"],
     downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
     files: ["Archivos", "Clasifica, mueve y renombra los archivos descargados"],
+    subtitles: ["Subtítulos", "Busca subtítulos para tus películas y series"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
     events: ["Eventos", "Actividad completa del sistema"],
@@ -2294,6 +2565,7 @@ function setView(view) {
   $("page-sub").textContent = sub;
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
+  if (view === "subtitles") refreshSubtitles().catch((err) => toast(err.message));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2607,6 +2879,21 @@ try {
 } catch (_) {}
 setTheme(theme || "dark", false);
 setDensity(density || "comfortable");
+
+$("subs-refresh").addEventListener("click", () => refreshSubtitles().catch((err) => toast(err.message)));
+$("subs-find-all").addEventListener("click", () => findMissingSubtitles());
+$("subs-library-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-subs-search]");
+  if (btn) return openSubtitleModal(btn.dataset.subsSearch);
+});
+$("subtitle-modal-close").addEventListener("click", closeSubtitleModal);
+$("subtitle-modal-cancel").addEventListener("click", closeSubtitleModal);
+$("subtitle-modal").addEventListener("click", (e) => { if (e.target === $("subtitle-modal")) closeSubtitleModal(); });
+$("subtitle-search-btn").addEventListener("click", () => searchSubtitlesModal());
+$("subtitle-candidates-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-sub-download]");
+  if (btn) downloadSubtitleCandidate(btn.dataset.subDownload, btn.dataset.subLang, false);
+});
 
 if (!state.netTimer) state.netTimer = setInterval(sampleNetwork, 1000);
 

@@ -22,6 +22,7 @@ import (
 	"mulez/internal/fileman"
 	"mulez/internal/hash"
 	"mulez/internal/settings"
+	"mulez/internal/subtitles"
 	"mulez/internal/torrent"
 )
 
@@ -29,18 +30,19 @@ import (
 var webFS embed.FS
 
 type API struct {
-	e        *engine.Engine
-	log      *slog.Logger
-	auth     *auth.Store
-	sessions *auth.Manager
-	limiter  *auth.Limiter
-	secure   bool
-	settings *settings.Store
-	torrents *torrent.Manager
-	dlna     *dlna.Server
+	e         *engine.Engine
+	log       *slog.Logger
+	auth      *auth.Store
+	sessions  *auth.Manager
+	limiter   *auth.Limiter
+	secure    bool
+	settings  *settings.Store
+	torrents  *torrent.Manager
+	dlna      *dlna.Server
+	subtitles *subtitles.Service
 }
 
-func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -48,15 +50,16 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		panic("api: auth store and session manager are required")
 	}
 	a := &API{
-		e:        e,
-		log:      log,
-		auth:     authStore,
-		sessions: sessions,
-		limiter:  auth.NewLimiter(5, 10*time.Minute, 5*time.Minute),
-		secure:   secure,
-		settings: settingsStore,
-		torrents: torrents,
-		dlna:     dlnaServer,
+		e:         e,
+		log:       log,
+		auth:      authStore,
+		sessions:  sessions,
+		limiter:   auth.NewLimiter(5, 10*time.Minute, 5*time.Minute),
+		secure:    secure,
+		settings:  settingsStore,
+		torrents:  torrents,
+		dlna:      dlnaServer,
+		subtitles: subtitlesService,
 	}
 
 	public := http.NewServeMux()
@@ -127,6 +130,9 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/kad/bootstrap", a.adminOnly(a.kadBootstrap))
 	protected.HandleFunc("POST /api/kad/reload", a.adminOnly(a.kadReload))
 	protected.HandleFunc("POST /api/kad/sources", a.adminOnly(a.kadSources))
+	protected.HandleFunc("GET /api/subtitles/library", a.subtitlesLibrary)
+	protected.HandleFunc("POST /api/subtitles/search", a.searchSubtitles)
+	protected.HandleFunc("POST /api/subtitles/download", a.downloadSubtitle)
 	protected.HandleFunc("GET /api/settings", a.adminOnly(a.getSettings))
 	protected.HandleFunc("PUT /api/settings", a.adminOnly(a.putSettings))
 
