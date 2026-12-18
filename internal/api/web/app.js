@@ -46,6 +46,9 @@ const state = {
   filePending: null,
   subtitlesLibrary: null,
   subtitleModal: null,
+  player: null,
+  playerHls: null,
+  playLibrary: null,
   fileConfirm: null,
   kadNodes: [],
   events: [],
@@ -1094,6 +1097,8 @@ function ensureSearchTab(id) {
     results: [],
     filter: "",
     page: 1,
+    loading: false,
+    error: "",
   };
   state.searchTabs.push(tab);
   return tab;
@@ -1107,7 +1112,7 @@ function renderSearchTabs() {
   box.innerHTML = state.searchTabs.map((tab) => `
     <button class="search-tab ${tab.id === state.activeSearchID ? "active" : ""}" data-search-tab="${escapeHTML(tab.id)}" title="${escapeHTML(tab.query)}">
       <span class="tab-label">${escapeHTML(tab.query)}</span>
-      <span class="tab-count">${tab.results.length}</span>
+      <span class="tab-count">${tab.loading ? "…" : tab.results.length}</span>
       <span class="tab-close" role="button" aria-label="Cerrar búsqueda" data-close-search="${escapeHTML(tab.id)}">×</span>
     </button>`).join("");
 }
@@ -1218,7 +1223,9 @@ function renderResults() {
 
   const suffix = all.length !== (state.results || []).length ? ` de ${state.results.length}` : "";
   const byNet = (net) => all.filter((r) => (r.network || "eD2k") === net).length;
-  $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix} · eD2k ${byNet("eD2k")} · Kad ${byNet("Kad")}`;
+  const netParts = [`eD2k ${byNet("eD2k")}`, `Kad ${byNet("Kad")}`];
+  if (byNet("Torrent") || (tab && tab.network === "torrent")) netParts.push(`Torrent ${byNet("Torrent")}`);
+  $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix} · ${netParts.join(" · ")}`;
   $("search-page-info").textContent = results.length ? `${start + 1}–${Math.min(start + pageSize, results.length)} de ${results.length}` : "0–0 de 0";
   $("search-prev").disabled = state.searchPage <= 1;
   $("search-next").disabled = state.searchPage >= pages;
@@ -1230,17 +1237,35 @@ function renderResults() {
 
   const body = $("search-results");
   if (!body) return;
+  if (tab && tab.loading && !state.results.length) {
+    body.innerHTML = `<tr class="empty"><td colspan="7">Buscando en índices de torrents…</td></tr>`;
+    return;
+  }
+  if (tab && tab.error && !state.results.length) {
+    body.innerHTML = `<tr class="empty"><td colspan="7">${escapeHTML(tab.error)}</td></tr>`;
+    return;
+  }
   body.innerHTML = page.length
-    ? page.map((r) => `
+    ? page.map((r) => {
+      const isTorrent = r.network === "Torrent";
+      const src = isTorrent
+        ? `${r.seeders || r.sources || 0}<span class="hint"> / ${r.leechers || 0}</span>`
+        : (r.sources > 0 ? formatInt(r.sources) : "—");
+      const srcTitle = isTorrent ? `title="Seeders / leechers"` : "";
+      const subBits = [shortHash(r.hash)];
+      if (r.type) subBits.push(r.type);
+      if (r.provider) subBits.push(r.provider);
+      return `
       <tr>
-        <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(shortHash(r.hash))}${r.type ? " · " + escapeHTML(r.type) : ""}</div></td>
+        <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(subBits.join(" · "))}</div></td>
         <td class="num">${formatBytes(r.size)}</td>
-        <td class="num">${r.sources > 0 ? formatInt(r.sources) : "—"}</td>
+        <td class="num" ${srcTitle}>${src}</td>
         <td>${escapeHTML(r.type || "Otro")}</td>
         <td>${networkTag(r.network)}</td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
-        <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button></td>
-      </tr>`).join("")
+        <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#${isTorrent ? "i-plus" : "i-download"}"/></svg>${isTorrent ? "Añadir" : "Descargar"}</button></td>
+      </tr>`;
+    }).join("")
     : `<tr class="empty"><td colspan="7">${(state.results || []).length ? "No hay resultados con estos filtros." : "Busca un archivo para ver resultados."}</td></tr>`;
   body.querySelectorAll("[data-download]").forEach((btn) => {
     btn.addEventListener("click", () => addResultDownload(btn.dataset.download));
@@ -1411,7 +1436,7 @@ function renderSubtitlesLibrary() {
       <td class="num">${formatBytes(v.size)}</td>
       <td><div class="sub-langs">${existing}</div></td>
       <td><div class="sub-langs">${missing}</div></td>
-      <td class="actions"><button class="btn small ghost" data-subs-search="${escapeHTML(v.path)}"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></td>
+      <td class="actions"><button class="btn small primary" data-play-video="${escapeHTML(v.path)}"><svg class="icon"><use href="#i-play"/></svg>Reproducir</button><button class="btn small ghost" data-subs-search="${escapeHTML(v.path)}"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></td>
     </tr>`;
   }).join("");
 }
@@ -1425,6 +1450,265 @@ function subtitleVideoInfoHTML(v) {
   bits.push(`Existentes: ${(v.existing_languages || []).length ? (v.existing_languages || []).map((l) => escapeHTML(l.toUpperCase())).join(" ") : "ninguno"}`);
   bits.push(`Faltan: ${(v.missing_languages || []).length ? (v.missing_languages || []).map((l) => escapeHTML(l.toUpperCase())).join(" ") : "ninguno"}`);
   return bits.join(" · ");
+}
+
+
+const PLAYER_VIDEO_RE = /\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|mpg|mpeg|wmv|flv)$/i;
+
+function isVideoName(name) {
+  return PLAYER_VIDEO_RE.test(String(name || ""));
+}
+
+function subtitleOptionLabel(sub) {
+  return `${subtitleLangLabel(sub.language)}${sub.forced ? " · forzados" : ""}`;
+}
+
+async function refreshPlayLibrary() {
+  const body = $("play-library-body");
+  if (body) body.innerHTML = `<tr class="empty"><td colspan="4">Cargando…</td></tr>`;
+  try {
+    state.playLibrary = await api("/api/subtitles/library");
+    renderPlayLibrary();
+  } catch (err) {
+    if (body) body.innerHTML = `<tr class="empty"><td colspan="4">${escapeHTML(err.message)}</td></tr>`;
+    toast(err.message);
+  }
+}
+
+function renderPlayLibrary() {
+  const lib = state.playLibrary;
+  if (!lib) return;
+  const videos = lib.videos || [];
+  if ($("play-summary")) $("play-summary").textContent = `${videos.length} vídeo${videos.length === 1 ? "" : "s"} disponibles`;
+  if ($("play-hint")) {
+    $("play-hint").textContent = lib.api_key_configured
+      ? (lib.auto ? "Búsqueda automática activada" : "Subtítulos automáticos al reproducir")
+      : "API key no configurada";
+  }
+  const body = $("play-library-body");
+  if (!body) return;
+  if (!videos.length) {
+    body.innerHTML = `<tr class="empty"><td colspan="4">No hay vídeos en la carpeta de descargas.</td></tr>`;
+    return;
+  }
+  body.innerHTML = videos.map((v) => {
+    const existing = (v.existing_languages || []).map((l) => subtitleBadge(l, "ok")).join("") || `<span class="hint">—</span>`;
+    const missing = (v.missing_languages || []).map((l) => subtitleBadge(l, "missing")).join("");
+    const meta = [];
+    if (v.title) meta.push(v.title);
+    if (v.season && v.episode) meta.push(`S${String(v.season).padStart(2, "0")}E${String(v.episode).padStart(2, "0")}`);
+    else if (v.year) meta.push(String(v.year));
+    return `<tr>
+      <td><div class="file-name" title="${escapeHTML(v.path)}">${escapeHTML(v.name)}</div><div class="file-sub">${escapeHTML(v.path)}${meta.length ? " · " + escapeHTML(meta.join(" · ")) : ""}</div></td>
+      <td class="num">${formatBytes(v.size)}</td>
+      <td><div class="sub-langs">${existing}${missing}</div></td>
+      <td class="actions"><button class="btn small primary" data-play-video="${escapeHTML(v.path)}"><svg class="icon"><use href="#i-play"/></svg>Reproducir</button></td>
+    </tr>`;
+  }).join("");
+}
+
+function setPlayerOverlay(text, isError) {
+  const el = $("player-overlay");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("show", !!text);
+  el.classList.toggle("error", !!isError);
+}
+
+function applyPlayerSubtitleSelection(path) {
+  document.querySelectorAll("#player-video track").forEach((track) => {
+    const tt = track.track;
+    if (tt) tt.mode = (path && track.dataset.subPath === path) ? "showing" : "disabled";
+  });
+}
+
+function applyPlayerSubtitles(videoInfo, auto) {
+  const p = state.player;
+  if (!p) return;
+  const videoEl = $("player-video");
+  const select = $("player-sub-select");
+  if (!videoEl || !select) return;
+  const previous = select.value;
+  const subtitles = (videoInfo && videoInfo.subtitles) ? videoInfo.subtitles : [];
+  videoEl.querySelectorAll("track").forEach((t) => t.remove());
+  select.innerHTML = '<option value="">Desactivados</option>';
+  for (const sub of subtitles) {
+    const opt = document.createElement("option");
+    opt.value = sub.path;
+    opt.textContent = subtitleOptionLabel(sub);
+    select.appendChild(opt);
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.label = subtitleOptionLabel(sub);
+    track.srclang = sub.language || "und";
+    track.src = `/api/player/subtitle?path=${encodeURIComponent(sub.path)}`;
+    track.dataset.subPath = sub.path;
+    track.addEventListener("load", () => {
+      if (!state.player) return;
+      applyPlayerSubtitleSelection($("player-sub-select") ? $("player-sub-select").value : "");
+    });
+    videoEl.appendChild(track);
+  }
+  let chosen = "";
+  if (p.userPickedSubtitle) {
+    if (previous && subtitles.some((s) => s.path === previous)) chosen = previous;
+  } else {
+    const preferred = p.preferred || ["es", "en"];
+    for (const lang of preferred) {
+      const match = subtitles.find((s) => !s.forced && subtitleLangMatches(s.language, lang))
+        || subtitles.find((s) => subtitleLangMatches(s.language, lang));
+      if (match) { chosen = match.path; break; }
+    }
+  }
+  select.value = chosen;
+  applyPlayerSubtitleSelection(chosen);
+}
+
+async function setupPlayerHLS(hlsUrl, path, token) {
+  const videoEl = $("player-video");
+  const alive = () => state.player && state.player.token === token;
+  setPlayerOverlay("Preparando transcodificación…", false);
+  try {
+    const res = await fetch(hlsUrl);
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const body = JSON.parse(text); if (body && body.error) msg = body.error; } catch (_) {}
+      throw new Error(msg);
+    }
+  } catch (err) {
+    if (alive()) setPlayerOverlay(`No se pudo preparar el vídeo: ${err.message}`, true);
+    return;
+  }
+  if (!alive()) return;
+  setPlayerOverlay("Transcodificando en tiempo real…", false);
+  videoEl.onplaying = () => {
+    if (alive()) setPlayerOverlay("", false);
+  };
+  videoEl.onerror = () => {
+    if (alive()) setPlayerOverlay("No se pudo reproducir el vídeo", true);
+  };
+  const nativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl");
+  if (window.Hls && window.Hls.isSupported()) {
+    const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 90 });
+    state.playerHls = hls;
+    hls.on(window.Hls.Events.ERROR, (_evt, data) => {
+      if (!data || !data.fatal) return;
+      if (alive()) {
+        if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+          try { hls.recoverMediaError(); return; } catch (_) {}
+        }
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && data.details !== "manifestLoadError") {
+          try { hls.startLoad(); return; } catch (_) {}
+        }
+        setPlayerOverlay(`Error de reproducción: ${data.details || "HLS"}`, true);
+      }
+    });
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => { videoEl.play().catch(() => {}); });
+    hls.loadSource(hlsUrl);
+    hls.attachMedia(videoEl);
+  } else if (nativeHls) {
+    videoEl.src = hlsUrl;
+    videoEl.play().catch(() => {});
+  } else {
+    setPlayerOverlay("El navegador no soporta HLS", true);
+  }
+}
+
+async function openPlayer(path) {
+  const videoEl = $("player-video");
+  if (!videoEl) return;
+  if (state.playerHls) {
+    try { state.playerHls.destroy(); } catch (_) {}
+    state.playerHls = null;
+  }
+  const token = Date.now() + Math.random();
+  state.player = { path, token, video: null, playback: null, preferred: ["es", "en"], autoSubtitles: false, userPickedSubtitle: false };
+  $("player-title").textContent = String(path).split("/").pop();
+  $("player-file").textContent = path;
+  $("player-info").textContent = "Preparando reproducción…";
+  $("player-status").textContent = "";
+  $("player-sub-select").innerHTML = '<option value="">Desactivados</option>';
+  videoEl.onplaying = null;
+  videoEl.onerror = null;
+  videoEl.pause();
+  videoEl.removeAttribute("src");
+  videoEl.querySelectorAll("track").forEach((t) => t.remove());
+  videoEl.load();
+  setPlayerOverlay("Preparando reproducción…", false);
+  $("player-modal").classList.add("open");
+  let res;
+  try {
+    res = await api(`/api/player/open?path=${encodeURIComponent(path)}`);
+  } catch (err) {
+    if (state.player && state.player.token === token) setPlayerOverlay(err.message, true);
+    return;
+  }
+  if (!state.player || state.player.token !== token) return;
+  const p = state.player;
+  p.video = res.video || {};
+  p.playback = res.playback || {};
+  p.preferred = res.preferred_languages || ["es", "en"];
+  p.autoSubtitles = !!res.auto_subtitles;
+  const pb = p.playback;
+  const infoBits = [pb.mode === "hls" ? "HLS" : "Directo"];
+  if (pb.reason) infoBits.push(pb.reason);
+  if (pb.video_codec) infoBits.push(`${pb.video_codec}${pb.audio_codec ? " / " + pb.audio_codec : ""}`);
+  if (pb.width && pb.height) infoBits.push(`${pb.width}×${pb.height}`);
+  $("player-info").textContent = infoBits.join(" · ");
+  applyPlayerSubtitles(p.video, false);
+  if (pb.mode === "direct") {
+    videoEl.onplaying = () => { if (state.player && state.player.token === token) setPlayerOverlay("", false); };
+    videoEl.onerror = () => { if (state.player && state.player.token === token) setPlayerOverlay("No se pudo reproducir el vídeo", true); };
+    videoEl.src = pb.direct_url;
+    setPlayerOverlay("", false);
+    videoEl.play().catch(() => {});
+  } else if (pb.mode === "hls" && pb.hls_url) {
+    setupPlayerHLS(pb.hls_url, path, token);
+  } else {
+    setPlayerOverlay("El servidor no devolvió una fuente de reproducción", true);
+  }
+  const missing = p.video.missing_languages || [];
+  if (missing.length && p.autoSubtitles) {
+    $("player-status").textContent = `Buscando subtítulos ${missing.map((l) => String(l).toUpperCase()).join(", ")}…`;
+    api("/api/player/subtitles/ensure", { method: "POST", body: JSON.stringify({ path, languages: p.preferred }) })
+      .then((r) => {
+        if (!state.player || state.player.token !== token) return;
+        state.player.video = r.video || state.player.video;
+        applyPlayerSubtitles(state.player.video, true);
+        const added = (r.downloaded || []).map((d) => String(d.language || "").toUpperCase()).filter(Boolean);
+        if (added.length) $("player-status").textContent = `Subtítulos añadidos: ${added.join(", ")}`;
+        else if (r.error) $("player-status").textContent = `Subtítulos: ${r.error}`;
+        else $("player-status").textContent = "Sin subtítulos para los idiomas que faltan";
+      })
+      .catch((err) => {
+        if (state.player && state.player.token === token) $("player-status").textContent = `Subtítulos: ${err.message}`;
+      });
+  } else if (missing.length) {
+    $("player-status").textContent = `Faltan subtítulos: ${missing.map((l) => String(l).toUpperCase()).join(", ")} (API key no configurada)`;
+  }
+}
+
+function closePlayer() {
+  const videoEl = $("player-video");
+  if (state.playerHls) {
+    try { state.playerHls.destroy(); } catch (_) {}
+    state.playerHls = null;
+  }
+  if (videoEl) {
+    videoEl.onplaying = null;
+    videoEl.onerror = null;
+    videoEl.pause();
+    videoEl.removeAttribute("src");
+    videoEl.querySelectorAll("track").forEach((t) => t.remove());
+    videoEl.load();
+  }
+  state.player = null;
+  const modal = $("player-modal");
+  if (modal) modal.classList.remove("open");
+  setPlayerOverlay("", false);
+  $("player-sub-select").innerHTML = '<option value="">Desactivados</option>';
+  $("player-status").textContent = "";
 }
 
 function openSubtitleModal(path) {
@@ -1911,11 +2195,61 @@ async function disconnectServer() {
   } catch (err) { toast(err.message); }
 }
 
+async function searchTorrents(query, reuseTabId) {
+  let tab = reuseTabId ? findSearchTab(reuseTabId) : null;
+  if (!tab) {
+    const id = `torrent-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    tab = { id, query, network: "torrent", results: [], filter: "", page: 1, loading: false, error: "" };
+    state.searchTabs.push(tab);
+  }
+  tab.query = query;
+  tab.network = "torrent";
+  tab.results = [];
+  tab.loading = true;
+  tab.error = "";
+  state.activeSearchID = tab.id;
+  state.results = [];
+  state.searchFilter = "";
+  state.searchPage = 1;
+  if ($("search-filter")) $("search-filter").value = "";
+  renderSearchTabs();
+  renderResults();
+  toast("Buscando en índices de torrents…");
+  try {
+    const res = await api(`/api/torrents/search?q=${encodeURIComponent(query)}`);
+    tab.loading = false;
+    tab.results = res.results || [];
+    const failed = (res.providers || []).filter((p) => p.error);
+    if (state.activeSearchID === tab.id) {
+      state.results = tab.results;
+      renderResults();
+    }
+    renderSearchTabs();
+    if (failed.length) {
+      toast(`Torrents: ${tab.results.length} resultados · falló ${failed.map((p) => p.name).join(", ")}`);
+    } else if (!tab.results.length) {
+      toast("Sin resultados en los índices de torrents");
+    } else {
+      toast(`Torrents: ${tab.results.length} resultados`);
+    }
+  } catch (err) {
+    tab.loading = false;
+    tab.error = `No se pudo buscar en torrents: ${err.message}`;
+    if (state.activeSearchID === tab.id) {
+      state.results = [];
+      renderResults();
+    }
+    renderSearchTabs();
+    toast(tab.error);
+  }
+}
+
 async function search(event) {
   event.preventDefault();
   const query = $("q").value.trim();
   if (!query) { toast("Escribe algo que buscar."); return; }
   const network = $("network") ? $("network").value : "all";
+  if (network === "torrent") { return searchTorrents(query); }
   state.pendingSearch = { query, network };
   try {
     const res = await api("/api/search", { method: "POST", body: JSON.stringify({ query, network }) });
@@ -1937,6 +2271,21 @@ async function search(event) {
 async function addResultDownload(hash) {
   const r = state.results.find((x) => x.hash === hash);
   if (!r) return;
+  if (r.network === "Torrent" || r.magnet) {
+    if (!r.magnet) { toast("Resultado sin magnet"); return; }
+    try {
+      await api("/api/torrents", {
+        method: "POST",
+        body: JSON.stringify({
+          magnet: r.magnet,
+          dir: (state.settings && state.settings.torrent_download_dir) || "",
+        }),
+      });
+      toast("Torrent añadido");
+      refreshDownloads();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   try {
     await api("/api/downloads", {
       method: "POST",
@@ -2188,6 +2537,7 @@ async function refreshDownloads() {
 }
 async function refreshResults() {
   const tab = activeSearchTab();
+  if (tab && tab.network === "torrent") return;
   const id = tab && tab.id !== "current" ? `?search_id=${encodeURIComponent(tab.id)}` : "";
   const results = await api(`/api/results${id}`) || [];
   if (tab) tab.results = results;
@@ -2415,6 +2765,7 @@ function renderFiles() {
           <td>${escapeHTML(date)}</td>
           <td class="actions file-actions">
             <button class="btn small icon-only admin-action" title="Mover o renombrar" data-tip="Mover o renombrar" data-file-move="${path}"><svg class="icon"><use href="#i-move"/></svg></button>
+            ${e.is_dir ? "" : (isVideoName(e.name) ? `<button class="btn small icon-only primary" title="Reproducir" data-tip="Reproducir" data-file-play="${path}"><svg class="icon"><use href="#i-play"/></svg></button>` : "")}
             ${e.is_dir ? "" : `<button class="btn small icon-only" title="Descargar" data-tip="Descargar" data-file-download="${path}"><svg class="icon"><use href="#i-download"/></svg></button>`}
             <button class="btn small icon-only admin-action" title="Borrar" data-tip="Borrar" data-file-delete="${path}"><svg class="icon"><use href="#i-trash"/></svg></button>
           </td>
@@ -2549,10 +2900,11 @@ async function confirmFileAction() {
 function setView(view) {
   const titles = {
     overview: ["Resumen", "Estado de la conexión y actividad reciente"],
-    search: ["Buscar", "Busca archivos en eD2k y en la red Kad"],
+    search: ["Buscar", "Busca archivos en eD2k, Kad o índices de torrents"],
     downloads: ["Descargas", "Progreso, fuentes y cola de transferencia"],
     files: ["Archivos", "Clasifica, mueve y renombra los archivos descargados"],
     subtitles: ["Subtítulos", "Busca subtítulos para tus películas y series"],
+    play: ["Reproducir", "Reproduce los vídeos descargados con subtítulos automáticos"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
     events: ["Eventos", "Actividad completa del sistema"],
@@ -2566,6 +2918,7 @@ function setView(view) {
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
   if (view === "subtitles") refreshSubtitles().catch((err) => toast(err.message));
+  if (view === "play") refreshPlayLibrary().catch((err) => toast(err.message));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2580,9 +2933,10 @@ $("files-breadcrumb").addEventListener("click", (e) => {
   if (crumb) refreshFiles(crumb.dataset.fileCrumb).catch((err) => toast(err.message));
 });
 $("files-body").addEventListener("click", (e) => {
-  const action = e.target.closest("[data-file-move],[data-file-delete],[data-file-download]");
+  const action = e.target.closest("[data-file-move],[data-file-delete],[data-file-download],[data-file-play]");
   if (action) {
     e.stopPropagation();
+    if (action.dataset.filePlay !== undefined) return openPlayer(action.dataset.filePlay);
     if (action.dataset.fileMove !== undefined) return openFileModal("move", { path: action.dataset.fileMove });
     if (action.dataset.fileDownload !== undefined) return downloadFile(action.dataset.fileDownload);
     if (action.dataset.fileDelete !== undefined) return openDeleteConfirm([action.dataset.fileDelete]);
@@ -2738,7 +3092,11 @@ $("src").addEventListener("change", () => { state.searchPage = 1; renderResults(
 $("search-page-size").addEventListener("change", (e) => { state.searchPageSize = Number(e.target.value) || 50; state.searchPage = 1; renderResults(); });
 $("search-prev").addEventListener("click", () => { if (state.searchPage > 1) { state.searchPage--; renderResults(); } });
 $("search-next").addEventListener("click", () => { state.searchPage++; renderResults(); });
-$("search-refresh").addEventListener("click", () => { refreshResults().catch((err) => toast(err.message)); });
+$("search-refresh").addEventListener("click", () => {
+  const tab = activeSearchTab();
+  if (tab && tab.network === "torrent") { searchTorrents(tab.query, tab.id); return; }
+  refreshResults().catch((err) => toast(err.message));
+});
 $("search-filter").addEventListener("input", () => {
   state.searchFilter = $("search-filter").value;
   const tab = activeSearchTab();
@@ -2883,8 +3241,24 @@ setDensity(density || "comfortable");
 $("subs-refresh").addEventListener("click", () => refreshSubtitles().catch((err) => toast(err.message)));
 $("subs-find-all").addEventListener("click", () => findMissingSubtitles());
 $("subs-library-body").addEventListener("click", (e) => {
+  const play = e.target.closest("[data-play-video]");
+  if (play) return openPlayer(play.dataset.playVideo);
   const btn = e.target.closest("[data-subs-search]");
   if (btn) return openSubtitleModal(btn.dataset.subsSearch);
+});
+if ($("play-refresh")) $("play-refresh").addEventListener("click", () => refreshPlayLibrary().catch((err) => toast(err.message)));
+if ($("play-library-body")) $("play-library-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-play-video]");
+  if (btn) openPlayer(btn.dataset.playVideo);
+});
+if ($("player-close")) $("player-close").addEventListener("click", closePlayer);
+if ($("player-modal")) $("player-modal").addEventListener("click", (e) => { if (e.target === $("player-modal")) closePlayer(); });
+if ($("player-sub-select")) $("player-sub-select").addEventListener("change", () => {
+  if (state.player) state.player.userPickedSubtitle = true;
+  applyPlayerSubtitleSelection($("player-sub-select").value);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("player-modal") && $("player-modal").classList.contains("open")) closePlayer();
 });
 $("subtitle-modal-close").addEventListener("click", closeSubtitleModal);
 $("subtitle-modal-cancel").addEventListener("click", closeSubtitleModal);

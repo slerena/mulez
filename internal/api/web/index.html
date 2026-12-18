@@ -7,6 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <link rel="stylesheet" href="/style.css">
 <script src="/i18n.js" defer></script>
+<script src="/hls.min.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -57,6 +58,7 @@
       <button class="nav-item" data-view="downloads"><svg class="icon"><use href="#i-download"/></svg><span class="label">Descargas</span><span class="nav-badge" id="nav-downloads">0</span></button>
       <button class="nav-item" data-view="files"><svg class="icon"><use href="#i-folder"/></svg><span class="label">Archivos</span></button>
       <button class="nav-item" data-view="subtitles"><svg class="icon"><use href="#i-subtitles"/></svg><span class="label">Subtítulos</span></button>
+      <button class="nav-item" data-view="play"><svg class="icon"><use href="#i-play"/></svg><span class="label">Reproducir</span></button>
       <button class="nav-item" data-view="shared" data-admin-only><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
       <button class="nav-item" data-view="servers" data-admin-only><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
@@ -169,20 +171,20 @@
       <!-- BUSCAR -->
       <section class="screen" data-screen="search">
         <div class="panel">
-          <div class="panel-head"><h2>Buscar en eD2k + Kad</h2><span class="hint">servidor + DHT</span></div>
+          <div class="panel-head"><h2>Buscar archivos</h2><span class="hint">eD2k · Kad · Torrent</span></div>
           <div class="panel-body">
             <form class="form-grid" id="search-form">
               <div class="field" style="grid-column:1/-1">
                 <label for="q">Texto</label>
                 <div class="input-icon"><svg class="icon"><use href="#i-search"/></svg><input id="q" value="" placeholder="Ej.: the show 1080p · &quot;frase exacta&quot; · -excluir"></div>
               </div>
-              <div class="field"><label for="network">Red</label><select id="network"><option value="all">eD2k + Kad</option><option value="ed2k">Solo eD2k</option><option value="kad">Solo Kad</option></select></div>
+              <div class="field"><label for="network">Red</label><select id="network"><option value="all">eD2k + Kad</option><option value="ed2k">Solo eD2k</option><option value="kad">Solo Kad</option><option value="torrent">Torrent (índices públicos)</option></select></div>
               <div class="field"><label for="type">Tipo</label><select id="type"><option value="Todos">Todos</option><option value="Vídeo">Vídeo</option><option value="Audio">Audio</option><option value="Documento">Documento</option><option value="Programa">Programa</option><option value="Imagen">Imagen</option></select></div>
               <div class="field"><label for="min">Tamaño mínimo</label><select id="min"><option value="Cualquiera">Cualquiera</option><option value="10 MB">10 MB</option><option value="100 MB">100 MB</option><option value="1 GB">1 GB</option></select></div>
               <div class="field"><label for="src">Fuentes mínimas</label><select id="src"><option value="Cualquiera">Cualquiera</option><option value="2">2</option><option value="5">5</option><option value="10">10</option></select></div>
               <div class="field" style="justify-content:flex-end"><button class="btn primary" type="submit"><svg class="icon"><use href="#i-search"/></svg>Buscar</button></div>
             </form>
-            <p class="hint" style="margin:8px 0 0">Varias palabras = todas deben aparecer · <strong>&quot;frase exacta&quot;</strong> · <strong>-palabra</strong> para excluir.</p>
+            <p class="hint" style="margin:8px 0 0">Varias palabras = todas deben aparecer · <strong>&quot;frase exacta&quot;</strong> · <strong>-palabra</strong> para excluir. En <strong>Torrent</strong> busca en TPB, YTS y Nyaa; para EZTV escribe un IMDb (<strong>tt1234567</strong>).</p>
           </div>
         </div>
 
@@ -288,6 +290,26 @@
               </table>
             </div>
           </section>
+        </div>
+      </section>
+
+      <!-- REPRODUCIR -->
+      <section class="screen" data-screen="play">
+        <div class="panel">
+          <div class="panel-head"><h2>Reproducir</h2><span class="hint" id="play-hint">—</span></div>
+          <div class="panel-body">
+            <div class="toolbar">
+              <div class="toolbar-left"><span class="hint" id="play-summary">—</span></div>
+              <div class="toolbar-right"><button class="btn small ghost" id="play-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Refrescar</button></div>
+            </div>
+            <p class="hint" style="margin:0 0 10px">Los subtítulos preferidos se cargan automáticamente; si faltan y hay API key de OpenSubtitles, se descargan al abrir el vídeo.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Vídeo</th><th class="num">Tamaño</th><th>Subtítulos</th><th></th></tr></thead>
+                <tbody id="play-library-body"><tr class="empty"><td colspan="4">Cargando…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -783,6 +805,29 @@
       <p class="help" id="file-modal-help" style="color:var(--faint);font-size:10.5px;margin:0"></p>
     </div>
     <div class="modal-foot"><button class="btn ghost" id="file-modal-cancel">Cancelar</button><button class="btn primary" id="file-modal-ok"><svg class="icon"><use href="#i-check"/></svg>Guardar</button></div>
+  </div>
+</div>
+
+<!-- Modal reproductor -->
+<div class="modal" id="player-modal">
+  <div class="modal-card player-card">
+    <div class="drawer-head">
+      <div class="player-head"><h2 id="player-title">Reproducir</h2><span class="hint" id="player-file">—</span></div>
+      <button class="icon-btn" id="player-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="player-body">
+      <div class="player-stage">
+        <video id="player-video" controls playsinline preload="metadata"></video>
+        <div class="player-overlay" id="player-overlay"></div>
+      </div>
+      <div class="player-bar">
+        <div class="player-info" id="player-info">—</div>
+        <label class="player-sub-select">Subtítulos
+          <select id="player-sub-select"><option value="">Desactivados</option></select>
+        </label>
+        <span class="hint" id="player-status"></span>
+      </div>
+    </div>
   </div>
 </div>
 

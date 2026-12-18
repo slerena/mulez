@@ -486,6 +486,37 @@ MZ_PATTERNS.push(
   [/\bFaltan\b/g, "Missing"]
 );
 
+Object.assign(MZ_DICT.en, {
+  "Buscar archivos": "Search files",
+  "Torrent (índices públicos)": "Torrent (public indexes)",
+  "Buscando en índices de torrents…": "Searching torrent indexes…",
+  "Buscar archivos en eD2k, Kad o índices de torrents": "Search files on eD2k, Kad or torrent indexes",
+  "Torrent añadido": "Torrent added",
+  "Reproducir": "Play",
+  "Reproduce los vídeos descargados con subtítulos automáticos": "Play downloaded videos with automatic subtitles",
+  "Los subtítulos preferidos se cargan automáticamente; si faltan y hay API key de OpenSubtitles, se descargan al abrir el vídeo.": "Preferred subtitles load automatically; missing ones are downloaded when the video opens if an OpenSubtitles API key is configured.",
+  "Subtítulos automáticos al reproducir": "Automatic subtitles on play",
+  "Preparando reproducción…": "Preparing playback…",
+  "Preparando transcodificación…": "Preparing transcoding…",
+  "Transcodificando en tiempo real…": "Transcoding in real time…",
+  "No se pudo preparar el vídeo:": "Could not prepare video:",
+  "No se pudo reproducir el vídeo": "Could not play the video",
+  "El navegador no soporta HLS": "The browser does not support HLS",
+  "El servidor no devolvió una fuente de reproducción": "The server did not return a playback source",
+  "Subtítulos añadidos:": "Subtitles added:",
+  "Sin subtítulos para los idiomas que faltan": "No subtitles found for the missing languages",
+  "Desactivados": "Off",
+  "forzados": "forced",
+  "Directo": "Direct"
+});
+MZ_PATTERNS.push(
+  [/\bíndices de torrents\b/g, "torrent indexes"],
+  [/\bTorrents añadidos\b/g, "Torrents added"],
+  [/\btranscodificando\b/g, "transcoding"],
+  [/\bforzados\b/g, "forced"],
+  [/\bReproducir\b/g, "Play"]
+);
+
 let MZ_LANG = "es";
 const MZ_TEXT_ORIG = new WeakMap();
 const MZ_ATTR_ORIG = new WeakMap();

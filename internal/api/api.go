@@ -21,6 +21,7 @@ import (
 	"mulez/internal/engine"
 	"mulez/internal/fileman"
 	"mulez/internal/hash"
+	"mulez/internal/player"
 	"mulez/internal/settings"
 	"mulez/internal/subtitles"
 	"mulez/internal/torrent"
@@ -40,9 +41,10 @@ type API struct {
 	torrents  *torrent.Manager
 	dlna      *dlna.Server
 	subtitles *subtitles.Service
+	player    *player.Manager
 }
 
-func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service, playerManager *player.Manager) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -60,6 +62,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		torrents:  torrents,
 		dlna:      dlnaServer,
 		subtitles: subtitlesService,
+		player:    playerManager,
 	}
 
 	public := http.NewServeMux()
@@ -71,6 +74,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	public.HandleFunc("GET /style.css", a.staticFile("style.css"))
 	public.HandleFunc("GET /app.js", a.staticFile("app.js"))
 	public.HandleFunc("GET /i18n.js", a.staticFile("i18n.js"))
+	public.HandleFunc("GET /hls.min.js", a.staticFile("hls.min.js"))
 	public.HandleFunc("GET /logo.svg", a.staticFile("logo.svg"))
 
 	protected := http.NewServeMux()
@@ -96,6 +100,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/dlna", a.dlnaStatus)
 	protected.HandleFunc("POST /api/dlna/rescan", a.adminOnly(a.dlnaRescan))
 	protected.HandleFunc("GET /api/torrents", a.listTorrents)
+	protected.HandleFunc("GET /api/torrents/search", a.searchTorrents)
 	protected.HandleFunc("POST /api/torrents", a.addTorrent)
 	protected.HandleFunc("POST /api/torrents/file", a.addTorrentFile)
 	protected.HandleFunc("GET /api/torrents/{id}", a.getTorrent)
@@ -133,6 +138,10 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/subtitles/library", a.subtitlesLibrary)
 	protected.HandleFunc("POST /api/subtitles/search", a.searchSubtitles)
 	protected.HandleFunc("POST /api/subtitles/download", a.downloadSubtitle)
+	protected.HandleFunc("GET /api/player/open", a.openPlayer)
+	protected.HandleFunc("POST /api/player/subtitles/ensure", a.ensurePlayerSubtitles)
+	protected.HandleFunc("GET /api/player/subtitle", a.playerSubtitle)
+	protected.HandleFunc("GET /api/player/hls/{id}/{name}", a.playerHLS)
 	protected.HandleFunc("GET /api/settings", a.adminOnly(a.getSettings))
 	protected.HandleFunc("PUT /api/settings", a.adminOnly(a.putSettings))
 

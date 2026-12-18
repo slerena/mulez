@@ -27,6 +27,7 @@ import (
 	"mulez/internal/dlna"
 	"mulez/internal/ed2k"
 	"mulez/internal/engine"
+	"mulez/internal/player"
 	"mulez/internal/settings"
 	"mulez/internal/subtitles"
 	"mulez/internal/tlsutil"
@@ -206,6 +207,13 @@ func main() {
 	subsService.StartAuto(context.Background())
 	defer subsService.Close()
 
+	playerManager := player.New(player.Config{
+		Root:     cfg.DownloadDir,
+		CacheDir: filepath.Join(*dataDir, "player-cache"),
+		Logger:   log,
+	})
+	defer playerManager.Close()
+
 	dlnaServer := dlna.New(dlna.Config{
 		Enabled:      cfg.DLNAEnabled,
 		Root:         cfg.DownloadDir,
@@ -266,7 +274,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              apiListen,
 		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer, subsService),
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer, subsService, playerManager),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

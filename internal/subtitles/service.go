@@ -284,7 +284,7 @@ func subtitleLanguageFor(videoBase, subName string) (lang string, forced bool, o
 	return lang, forced, true
 }
 
-func (s *Service) resolveVideo(rel string) (abs, relClean string, info os.FileInfo, err error) {
+func (s *Service) resolveFile(rel string) (abs, relClean string, info os.FileInfo, err error) {
 	rel = strings.TrimSpace(filepath.FromSlash(rel))
 	if rel == "" || filepath.IsAbs(rel) {
 		return "", "", nil, ErrOutsideRoot
@@ -298,7 +298,7 @@ func (s *Service) resolveVideo(rel string) (abs, relClean string, info os.FileIn
 	real, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", "", nil, ErrVideoNotFound
+			return "", "", nil, ErrFileNotFound
 		}
 		return "", "", nil, err
 	}
@@ -308,12 +308,67 @@ func (s *Service) resolveVideo(rel string) (abs, relClean string, info os.FileIn
 	}
 	info, err = os.Stat(real)
 	if err != nil {
-		return "", "", nil, ErrVideoNotFound
-	}
-	if info.IsDir() || !isVideoFile(real) {
-		return "", "", nil, ErrNotVideo
+		return "", "", nil, ErrFileNotFound
 	}
 	return real, filepath.ToSlash(relToRoot), info, nil
+}
+
+func (s *Service) resolveVideo(rel string) (abs, relClean string, info os.FileInfo, err error) {
+	abs, relClean, info, err = s.resolveFile(rel)
+	if err != nil {
+		if errors.Is(err, ErrFileNotFound) {
+			return "", "", nil, ErrVideoNotFound
+		}
+		return "", "", nil, err
+	}
+	if info.IsDir() || !isVideoFile(abs) {
+		return "", "", nil, ErrNotVideo
+	}
+	return abs, relClean, info, nil
+}
+
+func (s *Service) videoDetails(rel string, languages []string) (Video, string, os.FileInfo, error) {
+	videoAbs, relClean, info, err := s.resolveVideo(rel)
+	if err != nil {
+		return Video{}, "", nil, err
+	}
+	st := s.settings()
+	langs := languages
+	if len(langs) == 0 {
+		langs = preferredLanguages(st)
+	}
+	norm, err := NormalizeLanguages(langs)
+	if err != nil || len(norm) == 0 {
+		norm = preferredLanguages(st)
+	}
+	subs := subtitlesForVideo(s.rootReal(), videoAbs, readDirFiles(filepath.Dir(videoAbs)))
+	existingSet := map[string]bool{}
+	existing := make([]string, 0, len(subs))
+	for _, sub := range subs {
+		if sub.Language != "" && sub.Language != "und" && !existingSet[sub.Language] {
+			existingSet[sub.Language] = true
+			existing = append(existing, sub.Language)
+		}
+	}
+	sort.Strings(existing)
+	missing := make([]string, 0, len(norm))
+	for _, lang := range norm {
+		if !languageSetHas(existing, lang) {
+			missing = append(missing, lang)
+		}
+	}
+	video := Video{
+		Path: relClean, Name: filepath.Base(videoAbs), Size: info.Size(),
+		MediaInfo: ParseMediaName(filepath.Base(videoAbs)), Subtitles: subs,
+		Existing: existing, Missing: missing,
+	}
+	return video, videoAbs, info, nil
+}
+
+// Video returns the library entry for one video, including its subtitles.
+func (s *Service) Video(rel string) (Video, error) {
+	video, _, _, err := s.videoDetails(rel, nil)
+	return video, err
 }
 
 // Search queries the configured provider for one video.

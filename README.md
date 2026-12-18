@@ -117,6 +117,23 @@ ya tienen y los que faltan.
   descarga el mejor resultado para los idiomas preferidos (desactivada por
   defecto).
 
+## Reproducir
+
+La vista **Reproducir** (y el botón ▶ de **Archivos** y **Subtítulos**) abre un
+reproductor HTML5 dentro de la web. Los vídeos compatibles con el navegador
+(MP4 H.264/AAC, WebM) se sirven directamente con `Range`; los contenedores o
+códecs no compatibles (MKV, AVI, AC3, HEVC…) se transcodifican bajo demanda a
+**HLS** con `ffmpeg` en `server`, con caché en `<data>/player-cache`.
+El reproductor usa `hls.js` (incluido en la web, sin CDN) para HLS en Chrome y
+la reproducción nativa en Safari.
+
+Al abrir un vídeo se cargan automáticamente los subtítulos existentes (SRT/ASS
+convertidos a WebVTT), se elige el primer idioma preferido disponible y, si
+faltan idiomas y hay API key de OpenSubtitles, se buscan y descargan en segundo
+plano sin bloquear la reproducción. El selector del reproductor permite cambiar
+de idioma o desactivarlos. Para el transcoding hace falta `ffmpeg` y `ffprobe`
+en el `PATH` del daemon.
+
 ## Descargas
 
 Sobre la tabla hay una gráfica de **throughput de red** (bajada y subida,
@@ -151,6 +168,10 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
 - historial gráfico de velocidad de bajada y subida,
 - botón **Buscar más fuentes**: reannounce, scrape, DHT, caché cross-swarm y peers manuales,
 - búsquedas con pestañas independientes y resultados eD2k + Kad unificados,
+- búsqueda de torrents por texto en índices públicos (**Red → Torrent**):
+  The Pirate Bay (apibay), YTS y Nyaa en paralelo; EZTV responde a búsquedas
+  por IMDb (`tt1234567`). Los resultados se deduplican por infohash, muestran
+  seeders/leechers y se añaden a descargas con un clic,
 - varias palabras en una búsqueda: todas deben aparecer; `"frase exacta"` y `-palabra` para excluir,
 - servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV.
 
@@ -285,6 +306,7 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/dlna` | estado del servidor DLNA |
 | POST | `/api/dlna/rescan` | reindexar la biblioteca DLNA |
 | GET | `/api/torrents` | lista de torrents |
+| GET | `/api/torrents/search?q=...` | buscar torrents en índices públicos (TPB, YTS, Nyaa, EZTV por IMDb) |
 | POST | `/api/torrents` | `{"magnet":"...","dir":"..."}` |
 | POST | `/api/torrents/file` | subida multipart de un `.torrent` |
 | GET | `/api/torrents/{id}` | detalle de un torrent |
@@ -300,6 +322,10 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | GET | `/api/subtitles/library` | vídeos, subtítulos existentes y idiomas pendientes |
 | POST | `/api/subtitles/search` | `{"path":"…","languages":["es","en"]}` |
 | POST | `/api/subtitles/download` | `{"path":"…","provider":"opensubtitles","file_id":123,"language":"es"}` |
+| GET | `/api/player/open?path=...` | plan de reproducción (directo o HLS) y subtítulos existentes |
+| POST | `/api/player/subtitles/ensure` | `{"path":"…","languages":["es","en"]}`; busca/descarga subtítulos que faltan |
+| GET | `/api/player/subtitle?path=...` | subtítulo convertido a WebVTT |
+| GET | `/api/player/hls/{id}/{name}` | playlist y segmentos HLS de la sesión de transcoding |
 | GET | `/api/shared` | archivos compartidos, subidas activas y estado del escaneo |
 | POST | `/api/shared/refresh` | reescanear carpetas y republicar archivos |
 | POST | `/api/sharing` | `{"enabled":false}` pausa/reanuda compartición |
@@ -341,9 +367,11 @@ internal/ed2k/         paquetes de servidor y peer
 internal/fakeserver/   servidor y peer falsos
 internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks, UDP
 internal/store/        persistencia atómica del estado
-internal/torrent/      manager BitTorrent (anacrolix/torrent)
+internal/torrent/      manager BitTorrent (anacrolix/torrent) y buscadores públicos
+internal/player/       sondeo ffprobe y transcoding HLS con ffmpeg
+internal/subtitles/    biblioteca y descarga de subtítulos (OpenSubtitles)
 internal/dlna/         servidor DLNA/UPnP + SSDP + HTTP Range
-internal/api/          HTTP API + web embebida
+internal/api/          HTTP API + web embebida (reproductor y hls.js incluidos)
 ```
 
 ## Referencias

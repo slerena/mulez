@@ -16,6 +16,8 @@ var (
 	ErrNotVideo      = errors.New("file is not a supported video")
 	ErrOutsideRoot   = errors.New("path is outside the downloads folder")
 	ErrNoProvider    = errors.New("subtitle provider is not available")
+	ErrFileNotFound  = errors.New("file not found")
+	ErrNotSubtitle   = errors.New("file is not a supported subtitle")
 )
 
 // ProviderError is an HTTP/API error from a subtitle provider.
@@ -110,6 +112,13 @@ type SavedSubtitle struct {
 	Format   string `json:"format"`
 	Bytes    int    `json:"bytes"`
 	Provider string `json:"provider"`
+}
+
+// PlaybackSubtitleResult is returned when preparing subtitles for the player.
+type PlaybackSubtitleResult struct {
+	Video      Video           `json:"video"`
+	Downloaded []SavedSubtitle `json:"downloaded"`
+	Error      string          `json:"error,omitempty"`
 }
 
 // Query is the metadata sent to a subtitle provider.

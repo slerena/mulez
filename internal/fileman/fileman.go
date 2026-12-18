@@ -154,6 +154,16 @@ func (m *Manager) Delete(rel string) error {
 	return os.Remove(full)
 }
 
+// Resolve returns the absolute path and the clean slash-relative path for rel,
+// rejecting escapes and symlinks outside the download root.
+func (m *Manager) Resolve(rel string) (string, string, error) {
+	full, clean, err := m.resolve(rel)
+	if err != nil {
+		return "", "", err
+	}
+	return full, clean, nil
+}
+
 // OpenFile resolves a file for authenticated download.
 func (m *Manager) OpenFile(rel string) (*os.File, os.FileInfo, string, error) {
 	full, _, err := m.resolve(rel)
