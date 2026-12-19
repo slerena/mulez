@@ -27,6 +27,7 @@ import (
 	"mulez/internal/dlna"
 	"mulez/internal/ed2k"
 	"mulez/internal/engine"
+	"mulez/internal/hostmetrics"
 	"mulez/internal/player"
 	"mulez/internal/settings"
 	"mulez/internal/subtitles"
@@ -203,6 +204,10 @@ func main() {
 	e.StartShares()
 	e.StartServerListRefresh()
 
+	hostStats := hostmetrics.New(cfg.DownloadDir, 5*time.Second, time.Hour, log)
+	hostStats.Start(context.Background())
+	defer hostStats.Close()
+
 	subsService := subtitles.New(cfg.DownloadDir, st, log)
 	subsService.StartAuto(context.Background())
 	defer subsService.Close()
@@ -279,7 +284,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              apiListen,
 		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer, subsService, playerManager),
+		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer, subsService, playerManager, hostStats),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

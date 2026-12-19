@@ -11,6 +11,8 @@ const state = {
   lastBytes: new Map(),
   netHistory: [],
   netTimer: null,
+  hostMetrics: null,
+  hostMetricsTimer: null,
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
@@ -99,6 +101,23 @@ function formatBytes(n) {
 function formatSpeed(bps) {
   if (!bps || bps < 1) return "—";
   return `${formatBytes(bps)}/s`;
+}
+
+function fmtDec(value, digits = 1) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "0";
+  return n.toFixed(digits).replace(".", ",");
+}
+
+function speedParts(bps) {
+  if (!bps || bps < 1) return { value: "0", unit: "B/s" };
+  const [value, unit] = formatBytes(bps).split(" ");
+  return { value, unit: `${unit}/s` };
+}
+
+function speedStat(bps) {
+  if (!bps || bps < 1) return "0 B/s";
+  return formatSpeed(bps);
 }
 
 function formatInt(n) {
@@ -321,6 +340,19 @@ function networkTag(network) {
   return `<span class="net-tag ${cls}">${escapeHTML(label)}</span>`;
 }
 
+function overviewDownloadRowHTML(d, speed) {
+  const pct = progressPct(d);
+  const sub = d.network === "Torrent"
+    ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds`
+    : `${formatBytes(d.size)} · ${d.sources || 0} fuentes`;
+  return `
+    <div class="dl-row">
+      <div><div class="dl-name" title="${escapeHTML(d.name || d.hash)}">${escapeHTML(d.name || d.hash)}</div><div class="dl-sub">${escapeHTML(sub)}</div></div>
+      <div><div class="bar"><span style="width:${pct}%"></span></div><div class="dl-sub" style="margin-top:4px">${formatBytes(d.done)} · ${pct}%</div></div>
+      <div class="speed-current">${speed ? escapeHTML(formatSpeed(speed)) : "—"}</div>
+    </div>`;
+}
+
 function downloadRow(d, compact, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
@@ -401,6 +433,7 @@ function sampleNetwork() {
   state.netHistory.push({ t: Date.now(), down: now.down, up: now.up });
   if (state.netHistory.length > 120) state.netHistory.splice(0, state.netHistory.length - 120);
   renderNetworkChart();
+  renderDownloadSpeedChart();
 }
 
 function renderNetworkChart() {
@@ -426,6 +459,300 @@ function renderNetworkChart() {
   const speedText = (v) => (v >= 1 ? formatSpeed(v) : "0 B/s");
   el.innerHTML = `<div class="legend"><span><i class="down"></i>Bajada ${speedText(last.down || 0)}</span><span><i class="up"></i>Subida ${speedText(last.up || 0)}</span><span>máx ${speedText(peak)}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${grid}<path class="down-area" d="${area}"/><path class="down-line" d="${line(down)}"/><path class="up-line" d="${line(up)}"/></svg>`;
   if ($("net-chart-label")) $("net-chart-label").textContent = `${points.length} s · últimos 2 min`;
+}
+
+function cssColor(name, fallback) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function chartPalette() {
+  return {
+    blue: cssColor("--accent", "#4C8DFF"),
+    green: cssColor("--green", "#00C83C"),
+    amber: cssColor("--amber", "#F5A623"),
+    violet: cssColor("--violet", "#A78BFA"),
+    cyan: cssColor("--cyan", "#38BDF8"),
+    faint: cssColor("--faint", "#7C8796"),
+  };
+}
+
+function withAlpha(hex, alphaHex) {
+  return /^#[0-9a-f]{6}$/i.test(hex) ? hex + alphaHex : hex;
+}
+
+function drawAreaChart(canvas, seriesList, opts = {}) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = rect.width, h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+  const lists = (seriesList || []).filter((s) => s && Array.isArray(s.values) && s.values.length);
+  if (!lists.length) return;
+  const pad = opts.pad || { l: 2, r: 4, t: 10, b: 2 };
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  const all = lists.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
+  if (!all.length) return;
+  let yMin = opts.yMin != null ? opts.yMin : Math.min(...all) * 0.92;
+  let yMax = opts.yMax != null ? opts.yMax : Math.max(...all) * 1.08;
+  if (!Number.isFinite(yMin)) yMin = 0;
+  if (!Number.isFinite(yMax)) yMax = yMin + 1;
+  if (yMax <= yMin) yMax = yMin + 1;
+  const xOf = (i, len) => pad.l + (i / Math.max(1, len - 1)) * pw;
+  const yOf = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+  if (opts.grid) {
+    ctx.strokeStyle = withAlpha(opts.gridColor || cssColor("--faint", "#7C8796"), "26");
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= opts.grid; g++) {
+      const y = pad.t + (ph / opts.grid) * g;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y + 0.5);
+      ctx.lineTo(pad.l + pw, y + 0.5);
+      ctx.stroke();
+    }
+  }
+  lists.forEach((s, idx) => {
+    const primary = s.primary != null ? s.primary : idx === 0;
+    const len = s.values.length;
+    const pts = s.values.map((v, i) => [xOf(i, len), yOf(v)]);
+    const color = s.color || opts.color || "#4C8DFF";
+    if (opts.fill !== false && primary && pts.length > 1) {
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      grad.addColorStop(0, withAlpha(color, "52"));
+      grad.addColorStop(1, withAlpha(color, "00"));
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pad.t + ph);
+      ctx.lineTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const prev = pts[i - 1], cur = pts[i], cx = (prev[0] + cur[0]) / 2;
+        ctx.bezierCurveTo(cx, prev[1], cx, cur[1], cur[0], cur[1]);
+      }
+      ctx.lineTo(pts[pts.length - 1][0], pad.t + ph);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    pts.forEach((pt, i) => {
+      if (i === 0) ctx.moveTo(pt[0], pt[1]);
+      else {
+        const prev = pts[i - 1], cx = (prev[0] + pt[0]) / 2;
+        ctx.bezierCurveTo(cx, prev[1], cx, pt[1], pt[0], pt[1]);
+      }
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = primary ? (opts.lineWidth || 1.9) : (opts.subLineWidth || 1.2);
+    ctx.globalAlpha = primary ? 1 : 0.55;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (primary && opts.endDot !== false) {
+      const last = pts[pts.length - 1];
+      ctx.beginPath();
+      ctx.arc(last[0], last[1], 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(last[0], last[1], 6, 0, Math.PI * 2);
+      ctx.fillStyle = withAlpha(color, "22");
+      ctx.fill();
+    }
+  });
+}
+
+function summaryOf(values) {
+  const arr = (values || []).filter((v) => Number.isFinite(v));
+  if (!arr.length) return { empty: true, min: 0, avg: 0, max: 0, last: 0, prev: 0 };
+  let min = Infinity, max = -Infinity, sum = 0;
+  for (const v of arr) { if (v < min) min = v; if (v > max) max = v; sum += v; }
+  return {
+    empty: false, min, max, avg: sum / arr.length,
+    last: arr[arr.length - 1], prev: arr.length > 1 ? arr[arr.length - 2] : arr[arr.length - 1],
+  };
+}
+
+function chartCeiling(values, floor) {
+  const max = (values || []).reduce((m, v) => Math.max(m, Number(v) || 0), 0);
+  return Math.max(floor, max * 1.2 || floor);
+}
+
+function setMetricCard(key, opts) {
+  const card = document.querySelector(`.metric-card[data-metric="${key}"]`);
+  if (!card) return;
+  const st = summaryOf(opts.statsValues || []);
+  const valEl = card.querySelector("[data-val]");
+  const subEl = card.querySelector("[data-sub]");
+  const trendEl = card.querySelector("[data-trend]");
+  if (valEl) valEl.textContent = st.empty ? "—" : opts.value(st);
+  if (subEl) subEl.textContent = opts.sub || "";
+  if (trendEl) {
+    if (st.empty) {
+      trendEl.textContent = "—";
+      trendEl.className = "metric-trend";
+    } else {
+      const delta = st.last - st.prev;
+      trendEl.textContent = `${delta >= 0 ? "▲" : "▼"} ${opts.trend(Math.abs(delta))}`;
+      trendEl.className = `metric-trend${delta < 0 ? " down" : ""}`;
+    }
+  }
+  const minEl = card.querySelector("[data-min]");
+  const avgEl = card.querySelector("[data-avg]");
+  const maxEl = card.querySelector("[data-max]");
+  if (minEl) minEl.textContent = st.empty ? "—" : opts.fmtStat(st.min);
+  if (avgEl) avgEl.textContent = st.empty ? "—" : opts.fmtStat(st.avg);
+  if (maxEl) maxEl.textContent = st.empty ? "—" : opts.fmtStat(st.max);
+  drawAreaChart(card.querySelector("canvas[data-chart]"), opts.series, {
+    grid: 3,
+    pad: { l: 2, r: 4, t: 10, b: 2 },
+    lineWidth: 2.1,
+    yMin: opts.yMin,
+    yMax: opts.yMax,
+  });
+}
+
+async function refreshHostMetrics() {
+  try {
+    const data = await api("/api/host-metrics");
+    if (data && typeof data === "object") state.hostMetrics = data;
+    renderHostMetrics();
+  } catch (_) {}
+}
+
+function renderHostMetrics() {
+  const snap = state.hostMetrics;
+  if (!snap) return;
+  const hist = Array.isArray(snap.history) ? snap.history : [];
+  const cur = hist[hist.length - 1] || snap.current || {};
+  if ($("hm-hostname")) $("hm-hostname").textContent = snap.hostname || "servidor";
+  if ($("hm-cpus")) $("hm-cpus").textContent = `${snap.cpu_count || 0} vCPU`;
+  if ($("hm-ram")) $("hm-ram").textContent = cur.ram_total_bytes ? `${formatBytes(cur.ram_total_bytes)} RAM` : "RAM";
+  if ($("hm-updated")) {
+    const updated = snap.updated_at ? new Date(snap.updated_at) : null;
+    if (updated && updated.getFullYear() > 2000) {
+      const sec = Math.max(0, Math.round((Date.now() - updated.getTime()) / 1000));
+      $("hm-updated").textContent = sec < 60 ? `hace ${sec} s` : `hace ${Math.floor(sec / 60)} min`;
+    } else {
+      $("hm-updated").textContent = "—";
+    }
+  }
+  const cpu = hist.map((h) => Number(h.cpu) || 0);
+  const load1 = hist.map((h) => Number(h.load1) || 0);
+  const load5 = hist.map((h) => Number(h.load5) || 0);
+  const load15 = hist.map((h) => Number(h.load15) || 0);
+  const ioRead = hist.map((h) => Number(h.io_read_mb_s) || 0);
+  const ioWrite = hist.map((h) => Number(h.io_write_mb_s) || 0);
+  const ioTotal = hist.map((_, i) => ioRead[i] + ioWrite[i]);
+  const disk = hist.map((h) => Number(h.disk_used_pct) || 0);
+  const ram = hist.map((h) => Number(h.ram_used_pct) || 0);
+  const pal = chartPalette();
+  const lastCur = cur || {};
+
+  let diskMin = 0, diskMax = 100;
+  if (disk.length) {
+    const mn = Math.min(...disk), mx = Math.max(...disk);
+    diskMin = Math.max(0, mn - 2);
+    diskMax = Math.min(100, mx + 2);
+    if (diskMax - diskMin < 2) {
+      diskMin = Math.max(0, diskMin - 1);
+      diskMax = Math.min(100, diskMax + 1);
+    }
+  }
+
+  setMetricCard("cpu", {
+    series: [{ values: cpu, color: pal.blue, primary: true }],
+    statsValues: cpu,
+    yMin: 0, yMax: 100,
+    value: (st) => `${fmtDec(st.last, 1)}%`,
+    sub: `${snap.cpu_count || 0} vCPU`,
+    trend: (d) => `${fmtDec(d, 1)}%`,
+    fmtStat: (v) => `${fmtDec(v, 1)}%`,
+  });
+  setMetricCard("load", {
+    series: [
+      { values: load1, color: pal.amber, primary: true },
+      { values: load5, color: pal.amber, primary: false },
+      { values: load15, color: pal.amber, primary: false },
+    ],
+    statsValues: load1,
+    yMin: 0, yMax: chartCeiling(load1, 4),
+    value: (st) => fmtDec(st.last, 2),
+    sub: `1m · 5m ${fmtDec(lastCur.load5, 2)} · 15m ${fmtDec(lastCur.load15, 2)}`,
+    trend: (d) => fmtDec(d, 2),
+    fmtStat: (v) => fmtDec(v, 2),
+  });
+  setMetricCard("io", {
+    series: [
+      { values: ioRead, color: pal.green, primary: true },
+      { values: ioWrite, color: pal.cyan, primary: false },
+    ],
+    statsValues: ioTotal,
+    yMin: 0, yMax: chartCeiling(ioTotal, 1),
+    value: (st) => `${fmtDec(st.last, 1)} MB/s`,
+    sub: `R ${fmtDec(lastCur.io_read_mb_s, 1)} · W ${fmtDec(lastCur.io_write_mb_s, 1)} MB/s`,
+    trend: (d) => `${fmtDec(d, 1)} MB/s`,
+    fmtStat: (v) => `${fmtDec(v, 1)} MB/s`,
+  });
+  setMetricCard("disk", {
+    series: [{ values: disk, color: pal.amber, primary: true }],
+    statsValues: disk,
+    yMin: diskMin, yMax: diskMax,
+    value: (st) => `${fmtDec(st.last, 1)}%`,
+    sub: lastCur.disk_free_bytes ? `${formatBytes(lastCur.disk_free_bytes)} libres` : "",
+    trend: (d) => `${fmtDec(d, 1)}%`,
+    fmtStat: (v) => `${fmtDec(v, 1)}%`,
+  });
+  setMetricCard("ram", {
+    series: [{ values: ram, color: pal.violet, primary: true }],
+    statsValues: ram,
+    yMin: 0, yMax: 100,
+    value: () => lastCur.ram_total_bytes
+      ? `${formatBytes(lastCur.ram_used_bytes)} / ${formatBytes(lastCur.ram_total_bytes)}`
+      : "—",
+    sub: `${fmtDec(lastCur.ram_used_pct, 1)}% usada`,
+    trend: (d) => `${fmtDec(d, 1)}%`,
+    fmtStat: (v) => `${fmtDec(v, 1)}%`,
+  });
+}
+
+function renderDownloadSpeedChart() {
+  const canvas = $("dl-chart");
+  if (!canvas) return;
+  const points = state.netHistory || [];
+  const values = points.map((p) => Number(p.down) || 0);
+  if (values.length < 2) {
+    drawAreaChart(canvas, []);
+    const overlay = $("dl-chart-overlay");
+    if (overlay) overlay.innerHTML = '—<span>KB/s</span>';
+    if ($("dl-chart-stats")) $("dl-chart-stats").textContent = "min — · avg — · max —";
+    return;
+  }
+  const last = values[values.length - 1];
+  const st = summaryOf(values);
+  const pal = chartPalette();
+  drawAreaChart(canvas, [{ values, color: pal.blue, primary: true }], {
+    grid: 4,
+    pad: { l: 4, r: 4, t: 10, b: 4 },
+    lineWidth: 2.1,
+    yMin: 0,
+    yMax: Math.max(st.max * 1.2, 1024),
+  });
+  const overlay = $("dl-chart-overlay");
+  if (overlay) {
+    const parts = speedParts(last);
+    overlay.innerHTML = `${escapeHTML(parts.value)}<span>${escapeHTML(parts.unit)}</span>`;
+  }
+  if ($("dl-chart-stats")) {
+    $("dl-chart-stats").textContent = st.max < 1
+      ? "min — · avg — · max —"
+      : `min ${speedStat(st.min)} · avg ${speedStat(st.avg)} · max ${speedStat(st.max)}`;
+  }
 }
 
 function renderDownloadsNow() {
@@ -472,8 +799,8 @@ function renderDownloadsNow() {
   if (overview) {
     const rows = active.slice(0, 5);
     overview.innerHTML = rows.length
-      ? rows.map((d) => downloadRow(d, true, speeds.get(d.hash))).join("")
-      : `<tr class="empty"><td colspan="4">Sin descargas en curso.</td></tr>`;
+      ? rows.map((d) => overviewDownloadRowHTML(d, speeds.get(d.hash))).join("")
+      : `<div class="empty">Sin descargas en curso.</div>`;
   }
 
   const table = $("downloads-body");
@@ -1001,9 +1328,11 @@ function renderStatus() {
   const low = !!s.low_id;
 
   $("hero-title").textContent = connected ? `Conectado a ${name}` : "Sin conexión";
-  $("hero-sub").textContent = connected
-    ? `${s.server_addr || ""}${s.client_id_hex ? " · " + s.client_id_hex : ""}${s.error ? " · " + s.error : ""}`
-    : (s.error || "Conecta a un servidor eD2k para empezar.");
+  if ($("hero-sub")) {
+    const subText = connected ? (s.error || "") : (s.error || "Conecta a un servidor eD2k para empezar.");
+    $("hero-sub").textContent = subText;
+    $("hero-sub").style.display = subText ? "" : "none";
+  }
 
   $("conn-kind").textContent = connected ? (low ? "LowID" : "HighID") : "—";
   $("conn-server").textContent = connected ? name : "sin conexión";
@@ -1045,7 +1374,7 @@ function renderStatus() {
   const ed2kState = $("ed2k-net-state");
   ed2kState.className = `status ${connected ? "ok" : ""}`;
   ed2kState.innerHTML = `<span class="dot ${connected ? "green" : ""}"></span>${connected ? "Conectado" : "Sin conexión"}`;
-  $("ed2k-net-sub").textContent = connected ? name : "Sin servidor eD2k";
+  if ($("ed2k-net-sub")) $("ed2k-net-sub").textContent = connected ? name : "Sin servidor eD2k";
   $("ed2k-net-server").textContent = connected ? (s.server_addr || "—") : "—";
   $("ed2k-net-client").textContent = connected ? (s.client_id_hex || "—") : "—";
   $("ed2k-net-ping").textContent = connected && s.ping_ms ? `${s.ping_ms} ms` : "—";
@@ -2125,6 +2454,8 @@ function setTheme(choice, save = true) {
     resolved = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
   root.dataset.theme = resolved;
+  if (typeof renderHostMetrics === "function") renderHostMetrics();
+  if (typeof renderDownloadSpeedChart === "function") renderDownloadSpeedChart();
   document.querySelectorAll('[data-options="theme"] button').forEach((b) => b.classList.toggle("active", b.dataset.value === choice));
   const quick = document.querySelector("#theme-quick use");
   if (quick) quick.setAttribute("href", resolved === "light" ? "#i-sun" : "#i-moon");
@@ -2580,7 +2911,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA()];
+  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics()];
   if (isAdmin()) tasks.push(refreshSettings(), refreshUsers());
   await Promise.all(tasks);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
@@ -2634,6 +2965,7 @@ function startPolling() {
       await refreshServers();
       await refreshShared();
       await refreshKadNodes();
+      await refreshHostMetrics();
     } catch (_) {}
   }, 4000);
 }
@@ -2921,6 +3253,7 @@ function setView(view) {
   const [title, sub] = titles[view] || titles.overview;
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
+  if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); }
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
   if (view === "subtitles") refreshSubtitles().catch((err) => toast(err.message));
@@ -3288,6 +3621,13 @@ $("subtitle-candidates-body").addEventListener("click", (e) => {
 });
 
 if (!state.netTimer) state.netTimer = setInterval(sampleNetwork, 1000);
+if (!state.hostMetricsTimer) {
+  state.hostMetricsTimer = setInterval(() => {
+    const overview = document.querySelector('[data-screen="overview"]');
+    if (!overview || overview.classList.contains("active")) refreshHostMetrics();
+  }, 5000);
+}
+window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); });
 
 refreshAll().catch((err) => {
   toast(err.message);

@@ -94,50 +94,98 @@
     <main class="content">
       <!-- RESUMEN -->
       <section class="screen active" data-screen="overview">
-        <div class="hero">
-          <div>
-            <div class="eyebrow">Conexión eD2k</div>
-            <h2 id="hero-title">Sin conexión</h2>
-            <p class="sub" id="hero-sub">Conecta a un servidor eD2k para empezar.</p>
-            <div class="chips">
-              <span class="chip" id="chip-id"><span class="dot"></span>—</span>
-              <span class="chip">TCP <strong id="chip-tcp">—</strong></span>
-              <span class="chip">UDP <strong id="chip-udp">—</strong></span>
-              <span class="chip"><strong id="chip-users">—</strong> usuarios</span>
-              <span class="chip"><strong id="chip-files">—</strong> archivos</span>
+        <section class="panel telemetry-panel">
+          <div class="panel-head">
+            <div class="telemetry-head-left">
+              <h2>Servidor · <span id="hm-hostname">—</span></h2>
+              <span class="telemetry-host"><span class="live-dot"></span>En directo</span>
+            </div>
+            <div class="telemetry-meta">
+              <span class="tag" id="hm-cpus">— vCPU</span>
+              <span class="tag" id="hm-ram">— RAM</span>
+              <span>última hora</span>
+              <span class="mono" id="hm-updated">—</span>
             </div>
           </div>
-          <div class="speed-block" aria-label="Velocidades">
-            <div class="speed">
-              <div class="label">Descarga</div>
-              <div class="value" id="speed-down">—<span class="unit">MB/s</span></div>
+          <div class="telemetry-grid">
+            <div class="metric-card" data-metric="cpu" style="--mc:#4C8DFF">
+              <div class="metric-top"><div class="metric-name"><span class="metric-dot"></span>CPU</div><span class="metric-trend" data-trend>—</span></div>
+              <div class="metric-value" data-val>—</div><div class="metric-sub" data-sub>—</div>
+              <div class="metric-chart-wrap"><canvas class="metric-chart" data-chart="cpu"></canvas></div>
+              <div class="metric-foot"><span>min <b data-min>—</b></span><span>avg <b data-avg>—</b></span><span>max <b data-max>—</b></span></div>
             </div>
-            <div class="speed upload">
-              <div class="label">Subida</div>
-              <div class="value" id="speed-up">—<span class="unit">KB/s</span></div>
+            <div class="metric-card" data-metric="load" style="--mc:#F5A623">
+              <div class="metric-top"><div class="metric-name"><span class="metric-dot"></span>AvgLoad</div><span class="metric-trend" data-trend>—</span></div>
+              <div class="metric-value" data-val>—</div><div class="metric-sub" data-sub>—</div>
+              <div class="metric-chart-wrap"><canvas class="metric-chart" data-chart="load"></canvas></div>
+              <div class="metric-foot"><span>min <b data-min>—</b></span><span>avg <b data-avg>—</b></span><span>max <b data-max>—</b></span></div>
+            </div>
+            <div class="metric-card" data-metric="io" style="--mc:#00C83C">
+              <div class="metric-top"><div class="metric-name"><span class="metric-dot"></span>IO</div><span class="metric-trend" data-trend>—</span></div>
+              <div class="metric-value" data-val>—</div><div class="metric-sub" data-sub>—</div>
+              <div class="metric-chart-wrap"><canvas class="metric-chart" data-chart="io"></canvas></div>
+              <div class="metric-foot"><span>min <b data-min>—</b></span><span>avg <b data-avg>—</b></span><span>max <b data-max>—</b></span></div>
+            </div>
+            <div class="metric-card" data-metric="disk" style="--mc:#F5A623">
+              <div class="metric-top"><div class="metric-name"><span class="metric-dot"></span>Disco</div><span class="metric-trend" data-trend>—</span></div>
+              <div class="metric-value" data-val>—</div><div class="metric-sub" data-sub>—</div>
+              <div class="metric-chart-wrap"><canvas class="metric-chart" data-chart="disk"></canvas></div>
+              <div class="metric-foot"><span>min <b data-min>—</b></span><span>avg <b data-avg>—</b></span><span>max <b data-max>—</b></span></div>
+            </div>
+            <div class="metric-card" data-metric="ram" style="--mc:#A78BFA">
+              <div class="metric-top"><div class="metric-name"><span class="metric-dot"></span>RAM</div><span class="metric-trend" data-trend>—</span></div>
+              <div class="metric-value" data-val>—</div><div class="metric-sub" data-sub>—</div>
+              <div class="metric-chart-wrap"><canvas class="metric-chart" data-chart="ram"></canvas></div>
+              <div class="metric-foot"><span>min <b data-min>—</b></span><span>avg <b data-avg>—</b></span><span>max <b data-max>—</b></span></div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="grid cols-2 network-grid section-gap">
-          <div class="panel net-card">
-            <div class="net-head"><h2>eD2k</h2><span class="status" id="ed2k-net-state"><span class="dot"></span>—</span></div>
-            <div class="net-sub" id="ed2k-net-sub">Sin conexión</div>
-            <div class="net-rows">
-              <div class="net-row"><span>Servidor</span><span id="ed2k-net-server">—</span></div>
-              <div class="net-row"><span>Client ID</span><span class="mono" id="ed2k-net-client">—</span></div>
-              <div class="net-row"><span>Ping</span><span id="ed2k-net-ping">—</span></div>
+        <div class="grid d2k-grid section-gap">
+          <section class="panel ed2k-panel">
+            <div class="panel-head"><h2>eD2k</h2><span class="status" id="ed2k-net-state"><span class="dot"></span>—</span></div>
+            <div class="panel-body">
+              <div class="ed2k-top">
+                <div style="min-width:0">
+                  <div class="ed2k-connected" id="hero-title">Sin conexión</div>
+                  <div class="hint ed2k-sub" id="hero-sub">Conecta a un servidor eD2k para empezar.</div>
+                  <div class="chips">
+                    <span class="chip" id="chip-id"><span class="dot"></span>—</span>
+                    <span class="chip">TCP <strong id="chip-tcp">—</strong></span>
+                    <span class="chip">UDP <strong id="chip-udp">—</strong></span>
+                    <span class="chip"><strong id="chip-users">—</strong> usuarios</span>
+                    <span class="chip"><strong id="chip-files">—</strong> archivos</span>
+                  </div>
+                </div>
+                <div class="speed-block" aria-label="Velocidades">
+                  <div class="speed">
+                    <div class="label">Descarga</div>
+                    <div class="value" id="speed-down">—<span class="unit">MB/s</span></div>
+                  </div>
+                  <div class="speed upload">
+                    <div class="label">Subida</div>
+                    <div class="value" id="speed-up">—<span class="unit">KB/s</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="ed2k-meta">
+                <div class="kv"><span>Servidor</span><span id="ed2k-net-server">—</span></div>
+                <div class="kv"><span>Client ID</span><span class="mono" id="ed2k-net-client">—</span></div>
+                <div class="kv"><span>Ping</span><span id="ed2k-net-ping">—</span></div>
+              </div>
             </div>
-          </div>
-          <div class="panel net-card kad-card">
-            <div class="net-head"><h2>Kad · DHT</h2><span class="status" id="kad-net-state"><span class="dot"></span>—</span></div>
-            <div class="net-sub" id="kad-net-sub">Kad no iniciado</div>
-            <div class="net-rows">
-              <div class="net-row"><span>Contactos</span><span id="kad-net-contacts">—</span></div>
-              <div class="net-row"><span>Nodo</span><span class="mono" id="kad-net-id">—</span></div>
-              <div class="net-row"><span>Búsquedas</span><span id="kad-net-searches">—</span></div>
+          </section>
+          <section class="panel kad-card">
+            <div class="panel-head"><h2>Kad · DHT</h2><span class="status" id="kad-net-state"><span class="dot"></span>—</span></div>
+            <div class="panel-body">
+              <div class="hint kad-sub" id="kad-net-sub">Kad no iniciado</div>
+              <div class="net-rows">
+                <div class="net-row"><span>Contactos</span><span id="kad-net-contacts">—</span></div>
+                <div class="net-row"><span>Nodo</span><span class="mono" id="kad-net-id">—</span></div>
+                <div class="net-row"><span>Búsquedas</span><span id="kad-net-searches">—</span></div>
+              </div>
             </div>
-          </div>
+          </section>
         </div>
 
         <div class="grid kpis section-gap">
@@ -147,24 +195,29 @@
           <div class="panel kpi"><div class="top"><span>Completados hoy</span><svg class="icon"><use href="#i-check"/></svg></div><div class="value" id="kpi-completed">0</div><div class="note" id="kpi-completed-note">0 B en total</div></div>
         </div>
 
-        <div class="grid cols-2 section-gap">
-          <div class="panel">
+        <div class="overview-bottom section-gap">
+          <section class="panel dl-panel">
             <div class="panel-head"><h2>Descargas en curso</h2><span class="hint" id="downloads-hint">0 activas</span></div>
-            <div class="panel-body flush" style="margin-top:10px">
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Archivo</th><th class="num">Progreso</th><th class="num">Velocidad</th><th>Estado</th></tr></thead>
-                  <tbody id="overview-downloads"><tr class="empty"><td colspan="4">Sin descargas todavía.</td></tr></tbody>
-                </table>
+            <div class="panel-body">
+              <div class="dl-overview-rows" id="overview-downloads"><div class="empty">Sin descargas todavía.</div></div>
+              <div class="dl-chart-section">
+                <div class="dl-chart-head">
+                  <span class="dl-chart-title">Velocidad de bajada · últimos 2 min</span>
+                  <span class="dl-chart-stats" id="dl-chart-stats">min — · avg — · max —</span>
+                </div>
+                <div class="dl-chart-wrap">
+                  <div class="dl-chart-value" id="dl-chart-overlay">—<span>KB/s</span></div>
+                  <canvas id="dl-chart"></canvas>
+                </div>
+                <div class="dl-chart-axis"><span>hace 2 min</span><span>hace 1 min</span><span>ahora</span></div>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="panel">
+          <section class="panel activity-panel">
             <div class="panel-head"><h2>Actividad reciente</h2><div class="toolbar-right"><span class="hint" id="activity-hint">últimos eventos</span><button class="btn small ghost" id="activity-all">Ver todos</button></div></div>
-            <div class="activity" id="activity" style="margin-top:6px"><div class="empty"><strong>Sin actividad reciente.</strong>Conecta a un servidor para empezar.</div>
-            </div>
-          </div>
+            <div class="activity" id="activity"><div class="empty"><strong>Sin actividad reciente.</strong>Conecta a un servidor para empezar.</div></div>
+          </section>
         </div>
       </section>
 

@@ -21,6 +21,7 @@ import (
 	"mulez/internal/engine"
 	"mulez/internal/fileman"
 	"mulez/internal/hash"
+	"mulez/internal/hostmetrics"
 	"mulez/internal/player"
 	"mulez/internal/settings"
 	"mulez/internal/subtitles"
@@ -42,9 +43,10 @@ type API struct {
 	dlna      *dlna.Server
 	subtitles *subtitles.Service
 	player    *player.Manager
+	hostStats *hostmetrics.Service
 }
 
-func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service, playerManager *player.Manager) http.Handler {
+func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service, playerManager *player.Manager, hostStats *hostmetrics.Service) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -63,6 +65,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		dlna:      dlnaServer,
 		subtitles: subtitlesService,
 		player:    playerManager,
+		hostStats: hostStats,
 	}
 
 	public := http.NewServeMux()
@@ -84,6 +87,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/logout", a.logout)
 	protected.HandleFunc("POST /api/auth/password", a.changePassword)
 	protected.HandleFunc("GET /api/status", a.status)
+	protected.HandleFunc("GET /api/host-metrics", a.hostMetrics)
 	protected.HandleFunc("GET /api/servers", a.servers)
 	protected.HandleFunc("POST /api/servers/update", a.adminOnly(a.updateServers))
 	protected.HandleFunc("POST /api/connect", a.adminOnly(a.connect))
@@ -225,6 +229,14 @@ func (a *API) updateServers(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.e.Status())
+}
+
+func (a *API) hostMetrics(w http.ResponseWriter, r *http.Request) {
+	if a.hostStats == nil {
+		writeJSON(w, http.StatusOK, hostmetrics.Snapshot{})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.hostStats.Snapshot())
 }
 
 type connectRequest struct {
