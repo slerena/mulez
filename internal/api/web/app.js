@@ -1693,6 +1693,11 @@ function ensureSearchTab(id) {
     id,
     query: pending.query || (id === "current" ? "Resultados actuales" : "Búsqueda"),
     network: pending.network || "all",
+    includeTorrents: !!pending.includeTorrents,
+    engineResults: [],
+    torrentResults: [],
+    torrentLoading: false,
+    torrentError: "",
     results: [],
     filter: "",
     page: 1,
@@ -1711,7 +1716,7 @@ function renderSearchTabs() {
   box.innerHTML = state.searchTabs.map((tab) => `
     <button class="search-tab ${tab.id === state.activeSearchID ? "active" : ""}" data-search-tab="${escapeHTML(tab.id)}" title="${escapeHTML(tab.query)}">
       <span class="tab-label">${escapeHTML(tab.query)}</span>
-      <span class="tab-count">${tab.loading ? "…" : tab.results.length}</span>
+      <span class="tab-count">${(tab.loading || tab.torrentLoading) ? "…" : tab.results.length}</span>
       <span class="tab-close" role="button" aria-label="Cerrar búsqueda" data-close-search="${escapeHTML(tab.id)}">×</span>
     </button>`).join("");
 }
@@ -1771,6 +1776,7 @@ function searchFilterTokens(value) {
 function filteredResults() {
   const type = ($("type") && $("type").value) || "Todos";
   const minSize = sizeFromOption(($("min") && $("min").value) || "Cualquiera");
+  const maxSize = sizeFromOption(($("max") && $("max").value) || "Cualquiera");
   const minSources = Number(($("src") && $("src").value) || 0) || 0;
   const filterInput = $("search-filter");
   const rawFilter = filterInput ? filterInput.value : state.searchFilter;
@@ -1788,9 +1794,31 @@ function filteredResults() {
     }
     if (type !== "Todos" && (r.type || "Otro") !== type) return false;
     if (minSize && (r.size || 0) < minSize) return false;
+    if (maxSize && (r.size || 0) > maxSize) return false;
     if (minSources && (r.sources || 0) < minSources) return false;
     return true;
   });
+}
+
+function mergeSearchResults(engineResults, torrentResults) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(engineResults || []), ...(torrentResults || [])]) {
+    const key = `${item.network || ""}:${item.hash || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+function syncTabResults(tab) {
+  if (!tab) return;
+  if (tab.network === "torrent") {
+    tab.results = (tab.torrentResults || []).slice();
+    return;
+  }
+  tab.results = mergeSearchResults(tab.engineResults || [], tab.torrentResults || []);
 }
 
 function sortedResults(list) {
@@ -1823,7 +1851,7 @@ function renderResults() {
   const suffix = all.length !== (state.results || []).length ? ` de ${state.results.length}` : "";
   const byNet = (net) => all.filter((r) => (r.network || "eD2k") === net).length;
   const netParts = [`eD2k ${byNet("eD2k")}`, `Kad ${byNet("Kad")}`];
-  if (byNet("Torrent") || (tab && tab.network === "torrent")) netParts.push(`Torrent ${byNet("Torrent")}`);
+  if (byNet("Torrent") || (tab && (tab.network === "torrent" || tab.includeTorrents))) netParts.push(`Torrent ${byNet("Torrent")}`);
   $("search-count").textContent = `${all.length} resultado${all.length === 1 ? "" : "s"}${suffix} · ${netParts.join(" · ")}`;
   $("search-page-info").textContent = results.length ? `${start + 1}–${Math.min(start + pageSize, results.length)} de ${results.length}` : "0–0 de 0";
   $("search-prev").disabled = state.searchPage <= 1;
@@ -1836,8 +1864,9 @@ function renderResults() {
 
   const body = $("search-results");
   if (!body) return;
-  if (tab && tab.loading && !state.results.length) {
-    body.innerHTML = `<tr class="empty"><td colspan="7">Buscando en índices de torrents…</td></tr>`;
+  if (tab && (tab.loading || tab.torrentLoading) && !state.results.length) {
+    const label = tab.includeTorrents && tab.network !== "torrent" ? "Buscando en eD2k, Kad y torrents…" : "Buscando en índices de torrents…";
+    body.innerHTML = `<tr class="empty"><td colspan="7">${label}</td></tr>`;
     return;
   }
   if (tab && tab.error && !state.results.length) {
@@ -2885,15 +2914,57 @@ async function disconnectServer() {
   } catch (err) { toast(err.message); }
 }
 
+async function loadTorrentResults(tab, query, notify = true) {
+  if (!tab) return;
+  tab.torrentLoading = true;
+  tab.torrentError = "";
+  renderSearchTabs();
+  if (state.activeSearchID === tab.id) renderResults();
+  try {
+    const res = await api(`/api/torrents/search?q=${encodeURIComponent(query)}`);
+    tab.torrentLoading = false;
+    tab.torrentResults = res.results || [];
+    syncTabResults(tab);
+    const failed = (res.providers || []).filter((p) => p.error);
+    if (state.activeSearchID === tab.id) {
+      state.results = tab.results;
+      renderResults();
+    }
+    renderSearchTabs();
+    if (notify) {
+      if (failed.length) {
+        toast(`Torrents: ${tab.torrentResults.length} resultados · falló ${failed.map((p) => p.name).join(", ")}`);
+      } else if (!tab.torrentResults.length) {
+        toast("Sin resultados en los índices de torrents");
+      } else {
+        toast(`Torrents: ${tab.torrentResults.length} resultados`);
+      }
+    }
+  } catch (err) {
+    tab.torrentLoading = false;
+    tab.torrentError = err.message;
+    tab.loading = false;
+    if (state.activeSearchID === tab.id) {
+      state.results = tab.results;
+      renderResults();
+    }
+    renderSearchTabs();
+    if (notify) toast(`No se pudo buscar en torrents: ${err.message}`);
+  }
+}
+
 async function searchTorrents(query, reuseTabId) {
   let tab = reuseTabId ? findSearchTab(reuseTabId) : null;
   if (!tab) {
     const id = `torrent-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    tab = { id, query, network: "torrent", results: [], filter: "", page: 1, loading: false, error: "" };
+    tab = { id, query, network: "torrent", includeTorrents: true, engineResults: [], torrentResults: [], torrentLoading: false, torrentError: "", results: [], filter: "", page: 1, loading: false, error: "" };
     state.searchTabs.push(tab);
   }
   tab.query = query;
   tab.network = "torrent";
+  tab.includeTorrents = true;
+  tab.engineResults = [];
+  tab.torrentResults = [];
   tab.results = [];
   tab.loading = true;
   tab.error = "";
@@ -2908,7 +2979,8 @@ async function searchTorrents(query, reuseTabId) {
   try {
     const res = await api(`/api/torrents/search?q=${encodeURIComponent(query)}`);
     tab.loading = false;
-    tab.results = res.results || [];
+    tab.torrentResults = res.results || [];
+    syncTabResults(tab);
     const failed = (res.providers || []).filter((p) => p.error);
     if (state.activeSearchID === tab.id) {
       state.results = tab.results;
@@ -2916,11 +2988,11 @@ async function searchTorrents(query, reuseTabId) {
     }
     renderSearchTabs();
     if (failed.length) {
-      toast(`Torrents: ${tab.results.length} resultados · falló ${failed.map((p) => p.name).join(", ")}`);
-    } else if (!tab.results.length) {
+      toast(`Torrents: ${tab.torrentResults.length} resultados · falló ${failed.map((p) => p.name).join(", ")}`);
+    } else if (!tab.torrentResults.length) {
       toast("Sin resultados en los índices de torrents");
     } else {
-      toast(`Torrents: ${tab.results.length} resultados`);
+      toast(`Torrents: ${tab.torrentResults.length} resultados`);
     }
   } catch (err) {
     tab.loading = false;
@@ -2938,20 +3010,29 @@ async function search(event) {
   event.preventDefault();
   const query = $("q").value.trim();
   if (!query) { toast("Escribe algo que buscar."); return; }
-  const network = $("network") ? $("network").value : "all";
-  if (network === "torrent") { return searchTorrents(query); }
-  state.pendingSearch = { query, network };
+  const selectedNetwork = $("network") ? $("network").value : "all";
+  if (selectedNetwork === "torrent") { return searchTorrents(query); }
+  const network = selectedNetwork === "ed2k_kad" ? "all" : selectedNetwork;
+  const includeTorrents = selectedNetwork === "all";
+  state.pendingSearch = { query, network, includeTorrents };
   try {
     const res = await api("/api/search", { method: "POST", body: JSON.stringify({ query, network }) });
     const id = res.search_id || `search-local-${Date.now()}`;
     const tab = ensureSearchTab(id);
+    const existingEngine = tab.engineResults || [];
     tab.query = query;
     tab.network = network;
+    tab.includeTorrents = includeTorrents;
+    tab.engineResults = existingEngine;
+    tab.torrentResults = tab.torrentResults || [];
     tab.page = 1;
+    tab.loading = !existingEngine.length;
+    syncTabResults(tab);
     state.searchTabs = state.searchTabs.filter((t) => t.id === id || t.id !== "current");
     state.pendingSearch = null;
     activateSearchTab(id);
-    toast("Búsqueda iniciada");
+    if (includeTorrents) loadTorrentResults(tab, query, false);
+    toast(includeTorrents ? "Buscando en eD2k, Kad y torrents…" : "Búsqueda iniciada");
   } catch (err) {
     state.pendingSearch = null;
     toast(err.message);
@@ -3244,8 +3325,14 @@ async function refreshResults() {
   if (tab && tab.network === "torrent") return;
   const id = tab && tab.id !== "current" ? `?search_id=${encodeURIComponent(tab.id)}` : "";
   const results = await api(`/api/results${id}`) || [];
-  if (tab) tab.results = results;
-  state.results = results;
+  if (tab) {
+    tab.engineResults = results;
+    tab.loading = false;
+    syncTabResults(tab);
+    state.results = tab.results;
+  } else {
+    state.results = results;
+  }
   renderSearchTabs();
   renderResults();
 }
@@ -3299,7 +3386,9 @@ function subscribeEvents() {
       }
       const id = ev.search_id || state.activeSearchID || "current";
       const tab = ensureSearchTab(id);
-      tab.results = ev.results || [];
+      tab.engineResults = ev.results || [];
+      tab.loading = false;
+      syncTabResults(tab);
       if (!tab.query || tab.query === "Búsqueda") tab.query = (state.pendingSearch && state.pendingSearch.query) || tab.query;
       if (!state.activeSearchID || state.activeSearchID === id) {
         state.activeSearchID = id;
@@ -3831,6 +3920,7 @@ $("mobile-menu").addEventListener("click", () => toast("Usa la navegación later
 $("search-form").addEventListener("submit", search);
 $("type").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
 $("min").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
+$("max").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
 $("src").addEventListener("change", () => { state.searchPage = 1; renderResults(); });
 $("search-page-size").addEventListener("change", (e) => { state.searchPageSize = Number(e.target.value) || 50; state.searchPage = 1; renderResults(); });
 $("search-prev").addEventListener("click", () => { if (state.searchPage > 1) { state.searchPage--; renderResults(); } });
@@ -3838,6 +3928,7 @@ $("search-next").addEventListener("click", () => { state.searchPage++; renderRes
 $("search-refresh").addEventListener("click", () => {
   const tab = activeSearchTab();
   if (tab && tab.network === "torrent") { searchTorrents(tab.query, tab.id); return; }
+  if (tab && tab.includeTorrents) loadTorrentResults(tab, tab.query, false);
   refreshResults().catch((err) => toast(err.message));
 });
 $("search-filter").addEventListener("input", () => {
