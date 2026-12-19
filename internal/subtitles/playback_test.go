@@ -2,8 +2,11 @@ package subtitles
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"mulez/internal/settings"
@@ -55,5 +58,29 @@ func TestVideoDetails(t *testing.T) {
 	}
 	if v.Path != "Show.S01E02.1080p.WEB-DL.mkv" || len(v.Existing) != 1 || len(v.Missing) != 1 {
 		t.Fatalf("video = %+v", v)
+	}
+}
+
+func TestPlaybackSubtitlePrefersConfiguredLanguage(t *testing.T) {
+	svc, _, _ := testService(t)
+	path, lang, err := svc.PlaybackSubtitle(context.Background(), "Show.S01E02.1080p.WEB-DL.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lang != "es" || !strings.HasSuffix(path, "Show.S01E02.1080p.WEB-DL.es.srt") {
+		t.Fatalf("path=%q lang=%q", path, lang)
+	}
+}
+
+func TestPlaybackSubtitleNoneWhenNoSubtitles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "movie.mkv"), make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := settings.Settings{SubtitleLanguages: []string{"es"}}
+	svc := NewWithProvider(root, func() settings.Settings { return st }, func(settings.Settings) (Provider, error) { return nil, ErrNoAPIKey }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	path, lang, err := svc.PlaybackSubtitle(context.Background(), "movie.mkv")
+	if err != nil || path != "" || lang != "" {
+		t.Fatalf("path=%q lang=%q err=%v", path, lang, err)
 	}
 }
