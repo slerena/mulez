@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/ipv4"
+
+	"mulez/internal/subtitles"
 )
 
 const (
@@ -28,12 +31,17 @@ const (
 
 // Config configures the built-in DLNA server.
 type Config struct {
-	Enabled      bool
-	Root         string
-	Port         int
-	FriendlyName string
-	Logger       *slog.Logger
-	DisableSSDP  bool // used by tests
+	Enabled         bool
+	Root            string
+	Port            int
+	FriendlyName    string
+	Logger          *slog.Logger
+	DisableSSDP     bool // used by tests
+	TranscodeVideos bool // serve videos as H.264/AAC MPEG-TS with burned subtitles
+	FFmpeg          string
+	TranscodeDir    string
+	MaxTranscodes   int
+	Subtitles       *subtitles.Service
 }
 
 // Status is the public state of the DLNA server.
@@ -68,6 +76,11 @@ type Server struct {
 	packet *ipv4.PacketConn
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	transcodeMu       sync.Mutex
+	transcodeProcs    map[*os.Process]struct{}
+	transcodeSem      chan struct{}
+	hasSubtitleFilter bool
 }
 
 // New creates a DLNA server. Start must be called before use.
@@ -84,7 +97,35 @@ func New(cfg Config) *Server {
 	if cfg.Root == "" {
 		cfg.Root = "./downloads"
 	}
-	return &Server{cfg: cfg, log: cfg.Logger}
+	if cfg.FFmpeg == "" {
+		cfg.FFmpeg = "ffmpeg"
+	}
+	if cfg.TranscodeDir == "" {
+		cfg.TranscodeDir = filepath.Join(os.TempDir(), "mulez-dlna")
+	}
+	if cfg.MaxTranscodes <= 0 {
+		cfg.MaxTranscodes = 2
+	}
+	if cfg.TranscodeVideos {
+		if resolved, err := exec.LookPath(cfg.FFmpeg); err != nil {
+			cfg.Logger.Warn("ffmpeg not found; DLNA transcoding disabled, serving original files", "ffmpeg", cfg.FFmpeg, "err", err)
+			cfg.TranscodeVideos = false
+		} else {
+			cfg.FFmpeg = resolved
+		}
+	}
+	s := &Server{
+		cfg: cfg, log: cfg.Logger,
+		transcodeProcs: make(map[*os.Process]struct{}),
+		transcodeSem:   make(chan struct{}, cfg.MaxTranscodes),
+	}
+	if cfg.TranscodeVideos {
+		s.hasSubtitleFilter = ffmpegSupportsSubtitles(cfg.FFmpeg)
+		if !s.hasSubtitleFilter {
+			cfg.Logger.Warn("ffmpeg has no subtitles filter; DLNA videos will be transcoded without burned-in subtitles", "ffmpeg", cfg.FFmpeg)
+		}
+	}
+	return s
 }
 
 // Start binds the HTTP server and SSDP socket, performs the first scan and
@@ -194,6 +235,7 @@ func (s *Server) Close() error {
 	if cancel != nil {
 		cancel()
 	}
+	s.killTranscodes()
 	if s.http != nil {
 		ctx, cancelHTTP := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = s.http.Shutdown(ctx)
@@ -309,6 +351,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/ctl/ContentDir", s.handleContentDir)
 	mux.HandleFunc("/ctl/ConnectionMgr", s.handleConnectionMgr)
 	mux.HandleFunc("/MediaItems/", s.handleMedia)
+	mux.HandleFunc("/Transcode/", s.handleTranscode)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	})

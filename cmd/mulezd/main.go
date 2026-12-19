@@ -215,11 +215,16 @@ func main() {
 	defer playerManager.Close()
 
 	dlnaServer := dlna.New(dlna.Config{
-		Enabled:      cfg.DLNAEnabled,
-		Root:         cfg.DownloadDir,
-		Port:         cfg.DLNAPort,
-		FriendlyName: cfg.DLNAFriendlyName,
-		Logger:       log,
+		Enabled:         cfg.DLNAEnabled,
+		Root:            cfg.DownloadDir,
+		Port:            cfg.DLNAPort,
+		FriendlyName:    cfg.DLNAFriendlyName,
+		Logger:          log,
+		TranscodeVideos: true,
+		FFmpeg:          "ffmpeg",
+		TranscodeDir:    filepath.Join(*dataDir, "dlna-transcode"),
+		MaxTranscodes:   2,
+		Subtitles:       subsService,
 	})
 	if err := dlnaServer.Start(context.Background()); err != nil {
 		log.Error("cannot start DLNA server", "err", err)

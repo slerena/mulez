@@ -138,7 +138,7 @@ func (s *Server) browse(objectID, flag string, start, count int) (browseResult, 
 	res := browseResult{updateID: 1}
 	switch flag {
 	case "BrowseMetadata":
-		res.didl = buildDIDL(nil, n, s.mediaURL)
+		res.didl = buildDIDL(nil, n, s.resourceFor)
 		res.returned = 1
 		res.total = 1
 	default:
@@ -159,12 +159,33 @@ func (s *Server) browse(objectID, flag string, start, count int) (browseResult, 
 		}
 		page := children[start:end]
 		res.returned = len(page)
-		res.didl = buildDIDL(page, nil, s.mediaURL)
+		res.didl = buildDIDL(page, nil, s.resourceFor)
 	}
 	return res, true
 }
 
-func buildDIDL(children []*mediaNode, self *mediaNode, mediaURL func(*mediaNode) string) string {
+type didlResource struct {
+	URL          string
+	ProtocolInfo string
+	Size         int64
+}
+
+func (s *Server) resourceFor(n *mediaNode) didlResource {
+	base, _ := s.base()
+	if s.cfg.TranscodeVideos && strings.HasPrefix(n.mime, "video/") {
+		return didlResource{
+			URL:          base + "/Transcode/" + n.id + "/" + urlPathEscape(n.name) + ".ts",
+			ProtocolInfo: "http-get:*:video/mp2t:*",
+		}
+	}
+	return didlResource{
+		URL:          base + "/MediaItems/" + n.id + "/" + urlPathEscape(n.name),
+		ProtocolInfo: "http-get:*:" + n.mime + ":*",
+		Size:         n.size,
+	}
+}
+
+func buildDIDL(children []*mediaNode, self *mediaNode, resource func(*mediaNode) didlResource) string {
 	var b strings.Builder
 	b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/">`)
 	add := func(n *mediaNode) {
@@ -173,9 +194,16 @@ func buildDIDL(children []*mediaNode, self *mediaNode, mediaURL func(*mediaNode)
 				xmlEscape(n.id), xmlEscape(n.parentID), len(n.children), xmlEscape(n.name), xmlEscape(n.class))
 			return
 		}
-		fmt.Fprintf(&b, `<item id="%s" parentID="%s" restricted="1"><dc:title>%s</dc:title><upnp:class>%s</upnp:class><res protocolInfo="%s" size="%d">%s</res></item>`,
-			xmlEscape(n.id), xmlEscape(n.parentID), xmlEscape(n.name), xmlEscape(n.class),
-			xmlEscape("http-get:*:"+n.mime+":*"), n.size, xmlEscape(mediaURL(n)))
+		res := resource(n)
+		if res.Size > 0 {
+			fmt.Fprintf(&b, `<item id="%s" parentID="%s" restricted="1"><dc:title>%s</dc:title><upnp:class>%s</upnp:class><res protocolInfo="%s" size="%d">%s</res></item>`,
+				xmlEscape(n.id), xmlEscape(n.parentID), xmlEscape(n.name), xmlEscape(n.class),
+				xmlEscape(res.ProtocolInfo), res.Size, xmlEscape(res.URL))
+		} else {
+			fmt.Fprintf(&b, `<item id="%s" parentID="%s" restricted="1"><dc:title>%s</dc:title><upnp:class>%s</upnp:class><res protocolInfo="%s">%s</res></item>`,
+				xmlEscape(n.id), xmlEscape(n.parentID), xmlEscape(n.name), xmlEscape(n.class),
+				xmlEscape(res.ProtocolInfo), xmlEscape(res.URL))
+		}
 	}
 	if self != nil {
 		add(self)

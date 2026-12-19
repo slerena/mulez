@@ -173,7 +173,7 @@ BitTorrent** y requiere reiniciar el daemon. El motor usa
   por IMDb (`tt1234567`). Los resultados se deduplican por infohash, muestran
   seeders/leechers y se añaden a descargas con un clic,
 - varias palabras en una búsqueda: todas deben aparecer; `"frase exacta"` y `-palabra` para excluir,
-- servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV.
+- servidor DLNA/UPnP integrado para ver las descargas desde una Smart TV, con transcodificación al vuelo a H.264/AAC (MPEG-TS) y subtítulos preferidos incrustados con ffmpeg.
 
 Los torrents se guardan aparte en `<data>/torrents.json`; el metainfo se
 conserva en `<data>/torrents/<infohash>.torrent` para poder restaurarlos sin

@@ -10,6 +10,15 @@ una Smart TV sin depender de `minidlna`.
 - `ContentDirectory` SOAP con `Browse` y paginación.
 - `ConnectionManager` con `GetProtocolInfo`.
 - HTTP de medios con `Range`, necesario para reproducir y hacer seek.
+- **Transcodificación al vuelo** de los vídeos a H.264/AAC en MPEG-TS
+  (`video/mp2t`) con `ffmpeg`, para que la TV reproduzca contenedores/códecs que
+  no soporta (MKV, AVI, HEVC, AC3, DTS…).
+- **Subtítulos incrustados**: antes de transcodificar se elige el subtítulo
+  preferido del vídeo (ES/EN según Ajustes); si falta y hay API key de
+  OpenSubtitles se intenta descargar. Se quema en la imagen con el filtro
+  `subtitles` de ffmpeg, así que la TV lo muestra sin soporte de SRT externo.
+- Límite de transcodes simultáneos (2 por defecto) y corte de `ffmpeg` al
+  cerrar la TV o el daemon.
 - Indexación recursiva de la carpeta de descargas.
 - Reindexado automático cada 30 segundos y manual desde la API.
 
@@ -64,5 +73,13 @@ carpetas, y el último escaneo.
 
 - DLNA no tiene autenticación: cualquier equipo de la LAN puede leer la carpeta.
 - Los archivos `.part`, ocultos y enlaces simbólicos no se indexan.
-- El televisor decide qué códecs puede reproducir; si un MKV/AVI no arranca,
-  hay que remuxear o transcodecarlo.
+- Los vídeos se exponen mediante la URL virtual `/Transcode/<id>/<archivo>.ts`.
+  La ruta directa `/MediaItems/<id>/<archivo>` se conserva para depuración.
+- Con un stream transcodificado en vivo no hay `Range` real: la TV puede no
+  permitir seek fino hasta que ffmpeg haya generado el tramo, y no se conoce el
+  tamaño final del MPEG-TS.
+- Si `ffmpeg` no está disponible en el `PATH`, MuleZ desactiva el transcode y
+  sirve los archivos originales. Para el filtro de subtítulos hace falta que
+  ffmpeg tenga libass (`subtitles` / `ass`).
+- El tiempo de arranque incluye hasta ~6 s de búsqueda/descarga automática de
+  subtítulos si faltan; luego arranca la transcodificación.
