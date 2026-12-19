@@ -4,3 +4,8 @@
 *.out
 .DS_Store
 /downloads/
+/data/
+.env
+.env.*
+*.pem
+*.key

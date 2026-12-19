@@ -4,8 +4,8 @@
 
 Entorno:
 
-- `server` (Fedora 44, x86_64): `amule-nogui` 3.2.0 + `amuled` + `amulecmd`.
-- Mac: `mulezd` (MuleZ) en el puerto 12002.
+- Servidor Linux de pruebas (Fedora 44, x86_64): `amule-nogui` 3.2.0 + `amuled` + `amulecmd`.
+- Cliente macOS: `mulezd` (MuleZ) en el puerto 12002.
 - aMule en `192.0.2.10:12005`, EC en `127.0.0.1:4713`.
 
 ### MuleZ descarga de aMule — **OK**
@@ -48,7 +48,7 @@ no borres el directorio de datos entre pruebas.
 [eMule]
 Port=12005
 UDPPort=12008
-IncomingDir=/home/mulez/amule-share
+IncomingDir=/path/to/amule-share
 Autoconnect=0
 ConnectToED2K=1
 ConnectToKad=0

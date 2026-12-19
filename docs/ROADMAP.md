@@ -42,7 +42,7 @@ servirlo a otro nodo; login LowID y descarga desde un peer LowID vía callback.
 
 Hecho:
 
-- Login contra un servidor eD2k real desde `server`.
+- Login contra un servidor eD2k real desde un servidor Linux.
 - **HighID verificado** con TCP 12000 redirigido y firewall abierto.
 - Búsqueda TCP real y petición de fuentes; búsqueda global UDP.
 - Varias fuentes por archivo con reintento y hasta 4 conexiones simultáneas.

@@ -1,5 +1,9 @@
 # Avisos de terceros
 
+MuleZ se distribuye bajo la licencia MIT (ver [`LICENSE`](LICENSE)).
+Los textos completos de las licencias de las dependencias se recopilan en
+[`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/).
+
 MuleZ incorpora las siguientes dependencias de terceros.
 
 ## anacrolix/torrent

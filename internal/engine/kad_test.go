@@ -122,7 +122,7 @@ func TestKadBucketCap(t *testing.T) {
 func TestKadSourceIPEndian(t *testing.T) {
 	// TAG_SOURCEIP for 192.0.2.10: network-order value as carried in a
 	// little-endian Kad tag.
-	tag := wire.NewTagUint32(0, 0x0A01A8C0)
+	tag := wire.NewTagUint32(0, 0x0A0200C0)
 	got := ipFromKadTag(tag)
 	want := net.ParseIP("192.0.2.10")
 	if !got.Equal(want) {
@@ -175,7 +175,7 @@ func TestKadSourceResponseParser(t *testing.T) {
 	srcIP := net.ParseIP("192.0.2.10")
 	tags := []wire.Tag{
 		wire.NewTagUint8(0xFF, 1),
-		wire.NewTagUint32(0xFE, 0x0A01A8C0), // network-order IP, as Kad sends it
+		wire.NewTagUint32(0xFE, 0x0A0200C0), // network-order IP, as Kad sends it
 		wire.NewTagUint16(0xFD, 4662),
 		wire.NewTagUint16(0xFC, 4672),
 	}

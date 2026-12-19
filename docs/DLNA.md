@@ -32,12 +32,8 @@ DLNAPort          8200
 DLNAFriendlyName  MuleZ
 ```
 
-La carpeta servida es la misma que `download_dir` de MuleZ. En la configuración
-de `server` es:
-
-```text
-/home/mulez/mulez/data/downloads
-```
+La carpeta servida es la misma que `download_dir` de MuleZ (por ejemplo,
+`<data>/downloads`).
 
 Puertos:
 
