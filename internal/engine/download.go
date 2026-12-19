@@ -71,6 +71,7 @@ type DownloadSnapshot struct {
 	Peers        int          `json:"peers,omitempty"`
 	Seeds        int          `json:"seeds,omitempty"`
 	Files        int          `json:"files,omitempty"`
+	Priority     string       `json:"priority,omitempty"`
 }
 
 // Download is one file being downloaded.
@@ -100,6 +101,7 @@ type Download struct {
 	PeerUDPPort    uint16
 	PeerUDPVersion uint8
 	QueueRank      uint16
+	Priority       string
 
 	claims            []bool
 	activeWorkers     int
@@ -214,6 +216,7 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 		SourceAddrs: append([]string(nil), d.Sources...),
 		SharePaused: d.SharePaused,
 		Uploaded:    d.Uploaded,
+		Priority:    normalizePriority(d.Priority),
 	}
 }
 
@@ -251,6 +254,55 @@ func normalizeNetwork(network string) string {
 	}
 }
 
+func normalizePriority(p string) string {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "high", "alta", "alto":
+		return "high"
+	case "low", "baja", "bajo":
+		return "low"
+	default:
+		return "normal"
+	}
+}
+
+// SetDownloadPriority changes the scheduling priority of an eD2k download.
+func (e *Engine) SetDownloadPriority(h hash.Hash, priority string) (DownloadSnapshot, error) {
+	d := e.findDownload(h)
+	if d == nil {
+		return DownloadSnapshot{}, errors.New("download not found")
+	}
+	p := normalizePriority(priority)
+	d.mu.Lock()
+	d.Priority = p
+	d.mu.Unlock()
+	e.emitDownloads()
+	e.persist()
+	if p == "high" {
+		e.fillWorkers(d)
+	}
+	return d.snapshot(), nil
+}
+
+func (e *Engine) maxWorkersFor(d *Download) int {
+	max := e.cfg.MaxPeersPerFile
+	if max <= 0 {
+		max = 4
+	}
+	switch normalizePriority(d.Priority) {
+	case "high":
+		max *= 2
+		if max > 16 {
+			max = 16
+		}
+	case "low":
+		max /= 2
+		if max < 1 {
+			max = 1
+		}
+	}
+	return max
+}
+
 func (e *Engine) addDownload(ctx context.Context, h hash.Hash, size uint64, name, dir, network string) (DownloadSnapshot, error) {
 	if size == 0 {
 		return DownloadSnapshot{}, errors.New("file size is required")
@@ -274,16 +326,17 @@ func (e *Engine) addDownload(ctx context.Context, h hash.Hash, size uint64, name
 	}
 	parts := int((size + hash.PartSize - 1) / hash.PartSize)
 	d := &Download{
-		Hash:    h,
-		Network: normalizeNetwork(network),
-		Name:    name,
-		Size:    size,
-		Dir:     dir,
-		TempDir: e.cfg.TempDir,
-		State:   DownloadQueued,
-		Parts:   make([]bool, parts),
-		claims:  make([]bool, parts),
-		AddedAt: time.Now(),
+		Hash:     h,
+		Network:  normalizeNetwork(network),
+		Name:     name,
+		Size:     size,
+		Dir:      dir,
+		TempDir:  e.cfg.TempDir,
+		State:    DownloadQueued,
+		Priority: "normal",
+		Parts:    make([]bool, parts),
+		claims:   make([]bool, parts),
+		AddedAt:  time.Now(),
 	}
 	e.downloads[h] = d
 	e.downloadOrder = append(e.downloadOrder, h)
@@ -776,10 +829,7 @@ func (e *Engine) fillWorkers(d *Download) {
 		e.failDownload(d, err)
 		return
 	}
-	max := e.cfg.MaxPeersPerFile
-	if max <= 0 {
-		max = 4
-	}
+	max := e.maxWorkersFor(d)
 	for {
 		d.mu.Lock()
 		if d.State == DownloadComplete || d.State == DownloadPaused || d.finalizing || d.paused {
@@ -955,6 +1005,7 @@ func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn)
 		d.mu.Lock()
 		delete(d.conns, conn)
 		d.mu.Unlock()
+		e.endSUI(conn)
 	}()
 
 	partPath := d.partPath()
@@ -1114,12 +1165,17 @@ func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error 
 	peerAddr := conn.RemoteAddr().String()
 	var peerUDP uint16
 	var peerVer uint8
+	var peerUser hash.Hash
+	var peerSupport byte
 	if ha, err := ed2k.ParseHelloAnswer(helloPacket.Payload); err == nil {
 		peerUDP = peerUDPPort(ha.Tags)
 		peerVer = peerUDPVersion(ha.Tags)
+		peerUser = ha.UserHash
+		peerSupport = secureIdentVersionFromTags(ha.Tags)
 		e.rememberPeerHash(peerAddr, ha.UserHash)
 	}
 	_ = e.sendEmuleInfo(conn)
+	e.beginSUI(conn, peerUser, peerSupport)
 	return e.downloadFile(conn, d, f, peerAddr, peerUDP, peerVer)
 }
 
@@ -1266,6 +1322,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 				return fmt.Errorf("%w: %v", errDiskWrite, err)
 			}
 			e.log.Debug("recv part chunk", "part", partIndex, "start", sp.Start, "end", sp.End, "bytes", len(sp.Data))
+			e.recordDownloadTransfer(conn, int64(len(sp.Data)))
 			want[idx] = sp.End + 1
 			if want[idx] > req.Ends[idx] {
 				done[idx] = true
@@ -1306,6 +1363,9 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 				continue
 			}
 			return err
+		}
+		if e.handleSUIPacket(conn, p) {
+			continue
 		}
 		switch p.Opcode {
 		case ed2k.OpAcceptUploadReq:
@@ -1355,6 +1415,9 @@ func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.Sending
 		p, err := readPacket(conn)
 		if err != nil {
 			return nil, err
+		}
+		if e.handleSUIPacket(conn, p) {
+			continue
 		}
 		switch p.Opcode {
 		case ed2k.OpSendingPart:
@@ -1433,6 +1496,9 @@ func (e *Engine) readUntilPeer(conn net.Conn, opcode byte) (*wire.Packet, error)
 		p, err := readPacket(conn)
 		if err != nil {
 			return nil, err
+		}
+		if e.handleSUIPacket(conn, p) {
+			continue
 		}
 		if p.Opcode == opcode {
 			return p, nil

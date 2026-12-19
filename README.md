@@ -152,6 +152,27 @@ disco. El botón **Buscar alternativas** de cada
 descarga fuerza una consulta de fuentes para ese hash y, si no hay ninguna,
 busca en Kad otras copias con un nombre similar para añadirlas a descargas.
 
+### Prioridad, créditos e identificación segura
+
+Cada descarga eD2k tiene una **prioridad** (`Alta`, `Normal`, `Baja`) que se
+elige al añadirla o en el detalle de la descarga. Los archivos de prioridad alta
+abren más workers simultáneos; los de prioridad baja, menos.
+
+MuleZ implementa **Secure User Identification (SUI)** de eMule:
+
+- genera y guarda una clave RSA compatible (384 bits) en
+  `<data>/secureident.key` (permisos `0600`),
+- la anuncia en el hello y la usa en el handshake `OP_SECIDENTSTATE` /
+  `OP_PUBLICKEY` / `OP_SIGNATURE`,
+- guarda los créditos por peer (subido/descargado y clave pública) en
+  `state.json`; los peers que más nos han subido respecto a lo que les hemos
+  subido ganan prioridad en la cola de subida, y una identidad verificada desde
+  otra IP no puede heredar créditos ajenos.
+
+La lista de archivos compartidos se vuelve a ofrecer al servidor eD2k cada
+15 minutos además de al conectar y al cambiar la lista. Los bytes subidos de los
+archivos compartidos escaneados del disco también se persisten en `state.json`.
+
 ## BitTorrent
 
 BitTorrent está **desactivado por defecto**. Se activa en **Ajustes →
@@ -300,6 +321,7 @@ Detalles en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 | POST | `/api/downloads/{hash}/pause` | pausar una descarga |
 | POST | `/api/downloads/{hash}/resume` | reanudar una descarga |
 | POST | `/api/downloads/{hash}/retry` | reintentar una descarga fallida |
+| POST | `/api/downloads/{hash}/priority` | `{"priority":"high\|normal\|low"}` |
 | POST | `/api/downloads/{hash}/probe` | sondear TCP/hello/fichero de todas las fuentes |
 | GET | `/api/downloads/{hash}/peers` | resultado del sondeo de fuentes |
 | DELETE | `/api/downloads/{hash}?delete_files=0\|1` | quitar de la lista, opcionalmente borrando el archivo |
@@ -368,6 +390,7 @@ internal/fakeserver/   servidor y peer falsos
 internal/engine/       estado, conexión, búsqueda, descarga, subida, callbacks, UDP
 internal/store/        persistencia atómica del estado
 internal/torrent/      manager BitTorrent (anacrolix/torrent) y buscadores públicos
+internal/identity/     Secure User Identification (RSA) y créditos por peer
 internal/player/       sondeo ffprobe y transcoding HLS con ffmpeg
 internal/subtitles/    biblioteca y descarga de subtítulos (OpenSubtitles)
 internal/dlna/         servidor DLNA/UPnP + SSDP + HTTP Range

@@ -144,6 +144,7 @@ func (e *Engine) acceptLoop(ln net.Listener) {
 
 func (e *Engine) handleIncoming(c net.Conn) {
 	defer c.Close()
+	defer e.endSUI(c)
 	c.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	p, err := readPacket(c)
 	if err != nil {
@@ -161,9 +162,11 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		return
 	}
 	e.rememberPeerHash(c.RemoteAddr().String(), hello.UserHash)
+	peerSupport := secureIdentVersionFromTags(hello.Tags)
 	if h := e.takeCallback(hello.ClientID); !h.IsZero() {
 		d := e.findDownload(h)
 		if d != nil {
+			e.beginSUI(c, hello.UserHash, 0)
 			d.mu.Lock()
 			d.started = true
 			d.activeWorkers++
@@ -180,7 +183,8 @@ func (e *Engine) handleIncoming(c net.Conn) {
 		return
 	}
 	_ = e.sendEmuleInfo(c)
-	e.serveLoop(c)
+	e.beginSUI(c, hello.UserHash, peerSupport)
+	e.serveLoop(c, hello.UserHash)
 }
 
 func (e *Engine) handleCallbackUpload(ip net.IP, port uint16) {
@@ -191,15 +195,24 @@ func (e *Engine) handleCallbackUpload(ip net.IP, port uint16) {
 		return
 	}
 	defer conn.Close()
+	defer e.endSUI(conn)
 	if err := e.sendHello(conn); err != nil {
 		return
 	}
-	if _, err := readUntil(conn, ed2k.OpHelloAnswer); err != nil {
+	p, err := readUntil(conn, ed2k.OpHelloAnswer)
+	if err != nil {
 		e.log.Debug("callback hello answer failed", "addr", addr, "err", err)
 		return
 	}
 	_ = e.sendEmuleInfo(conn)
-	e.serveLoop(conn)
+	var user hash.Hash
+	var support byte
+	if ha, err := ed2k.ParseHelloAnswer(p.Payload); err == nil {
+		user = ha.UserHash
+		support = secureIdentVersionFromTags(ha.Tags)
+	}
+	e.beginSUI(conn, user, support)
+	e.serveLoop(conn, user)
 }
 
 func (e *Engine) sendHello(c net.Conn) error {
@@ -273,7 +286,7 @@ func (e *Engine) helloTags() []wire.Tag {
 		wire.NewTagString(ed2k.TagClientName, e.cfg.ClientName),
 		wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
 		wire.NewTagUint32(ed2k.TagClientUDPPorts, uint32(e.cfg.UDPPort)),
-		wire.NewTagUint32(ed2k.TagClientMisc1, 0),
+		wire.NewTagUint32(ed2k.TagClientMisc1, e.helloMiscOptions1()),
 		wire.NewTagUint32(ed2k.TagClientMisc2, 0),
 		wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareAMule)<<24)|0x00010000),
 	}
@@ -293,9 +306,14 @@ func (e *Engine) serverEndpoint() (net.IP, uint16) {
 }
 
 // serveLoop handles a peer that wants to download one of our completed files.
-func (e *Engine) serveLoop(c net.Conn) {
+func (e *Engine) serveLoop(c net.Conn, peerUser hash.Hash) {
 	e.ensureUpload(c)
-	defer e.removeUpload(c)
+	e.setUploadUser(c, peerUser)
+	defer func() {
+		if e.removeUpload(c) > 0 {
+			e.persist()
+		}
+	}()
 	var current *Download
 	var ticket *uploadTicket
 	defer func() {
@@ -307,6 +325,9 @@ func (e *Engine) serveLoop(c net.Conn) {
 		p, err := readPacket(c)
 		if err != nil {
 			return
+		}
+		if e.handleSUIPacket(c, p) {
+			continue
 		}
 		switch p.Opcode {
 		case ed2k.OpHello:
@@ -398,7 +419,7 @@ func (e *Engine) serveLoop(c net.Conn) {
 				e.releaseUploadTicket(ticket)
 				ticket = nil
 			}
-			ticket, rank, immediate := e.acquireUploadTicket(c, current.Hash)
+			ticket, rank, immediate := e.acquireUploadTicket(c, current.Hash, peerUser)
 			if !immediate {
 				var rankBuf [2]byte
 				binary.LittleEndian.PutUint16(rankBuf[:], rank)
@@ -512,6 +533,7 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 			return err
 		}
 		e.addUploadBytes(c, n)
+		e.recordUploadTransfer(c, int64(n))
 		d.mu.Lock()
 		d.Uploaded += uint64(n)
 		d.mu.Unlock()

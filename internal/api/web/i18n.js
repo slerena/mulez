@@ -508,7 +508,8 @@ Object.assign(MZ_DICT.en, {
   "Desactivados": "Off",
   "forzados": "forced",
   "Directo": "Direct",
-  "La tele verá las descargas como servidor multimedia. Los vídeos se transcodifican a H.264/AAC con los subtítulos preferidos incrustados. Requiere reinicio.": "The TV will see downloads as a media server. Videos are transcoded to H.264/AAC with the preferred subtitles burned in. Requires restart."
+  "La tele verá las descargas como servidor multimedia. Los vídeos se transcodifican a H.264/AAC con los subtítulos preferidos incrustados. Requiere reinicio.": "The TV will see downloads as a media server. Videos are transcoded to H.264/AAC with the preferred subtitles burned in. Requires restart.",
+  "Prioridad actualizada": "Priority updated"
 });
 MZ_PATTERNS.push(
   [/\bíndices de torrents\b/g, "torrent indexes"],

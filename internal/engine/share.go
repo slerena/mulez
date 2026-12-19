@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	shareCacheVersion = 1
-	shareScanInterval = 5 * time.Minute
-	shareScanDelay    = 5 * time.Second
+	shareCacheVersion  = 1
+	shareScanInterval  = 5 * time.Minute
+	shareScanDelay     = 5 * time.Second
+	shareOfferInterval = 15 * time.Minute
 )
 
 // ShareScanStatus reports the state of the recursive share scanner.
@@ -69,6 +70,8 @@ func (e *Engine) StartShares() {
 		defer e.shareWG.Done()
 		timer := time.NewTimer(shareScanDelay)
 		defer timer.Stop()
+		offerTicker := time.NewTicker(shareOfferInterval)
+		defer offerTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -76,6 +79,8 @@ func (e *Engine) StartShares() {
 			case <-timer.C:
 				e.runShareScan(ctx)
 				timer.Reset(shareScanInterval)
+			case <-offerTicker.C:
+				e.offerFiles()
 			}
 		}
 	}()
@@ -265,6 +270,19 @@ func (e *Engine) runShareScan(ctx context.Context) {
 	}
 
 	e.shareMu.Lock()
+	for h, d := range e.externalShares {
+		d.mu.RLock()
+		u := d.Uploaded
+		d.mu.RUnlock()
+		if u > 0 {
+			e.shareUploaded[h] = u
+		}
+	}
+	for h, d := range newByHash {
+		if u := e.shareUploaded[h]; u > 0 {
+			d.Uploaded = u
+		}
+	}
 	added := 0
 	for path := range newByPath {
 		if e.shareByPath[path] == nil {

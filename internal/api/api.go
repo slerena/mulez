@@ -116,6 +116,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/downloads/{hash}/pause", a.pauseDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/resume", a.resumeDownload)
 	protected.HandleFunc("POST /api/downloads/{hash}/retry", a.retryDownload)
+	protected.HandleFunc("POST /api/downloads/{hash}/priority", a.setDownloadPriority)
 	protected.HandleFunc("POST /api/downloads/{hash}/probe", a.probePeers)
 	protected.HandleFunc("POST /api/downloads/{hash}/alternatives", a.checkAlternatives)
 	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
@@ -733,6 +734,7 @@ type downloadRequest struct {
 	ClientID uint32 `json:"client_id"`
 	Port     uint16 `json:"port"`
 	Network  string `json:"network"`
+	Priority string `json:"priority"`
 }
 
 func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
@@ -750,6 +752,13 @@ func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if req.Priority != "" {
+			if h, err := hash.Parse(d.Hash); err == nil {
+				if updated, err := a.e.SetDownloadPriority(h, req.Priority); err == nil {
+					d = updated
+				}
+			}
+		}
 		writeJSON(w, http.StatusAccepted, d)
 		return
 	}
@@ -763,7 +772,38 @@ func (a *API) addDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.Priority != "" {
+		if updated, err := a.e.SetDownloadPriority(h, req.Priority); err == nil {
+			d = updated
+		}
+	}
 	writeJSON(w, http.StatusAccepted, d)
+}
+
+func (a *API) setDownloadPriority(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("hash")
+	if torrentID(id) {
+		writeError(w, http.StatusBadRequest, "priority is only supported for eD2k downloads")
+		return
+	}
+	h, err := hash.Parse(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hash")
+		return
+	}
+	var req struct {
+		Priority string `json:"priority"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	snap, err := a.e.SetDownloadPriority(h, req.Priority)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
 }
 
 func (a *API) removeDownload(w http.ResponseWriter, r *http.Request) {

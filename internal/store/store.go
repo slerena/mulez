@@ -15,14 +15,25 @@ const CurrentVersion = 1
 
 // State is everything MuleZ keeps across restarts.
 type State struct {
-	Version      int               `json:"version"`
-	UserHash     string            `json:"user_hash"`
-	Updated      time.Time         `json:"updated"`
-	Downloads    []DownloadState   `json:"downloads"`
-	Servers      []ServerState     `json:"servers"`
-	KadID        string            `json:"kad_id,omitempty"`
-	KadUDPSecret uint32            `json:"kad_udp_secret,omitempty"`
-	KadContacts  []KadContactState `json:"kad_contacts,omitempty"`
+	Version       int               `json:"version"`
+	UserHash      string            `json:"user_hash"`
+	Updated       time.Time         `json:"updated"`
+	Downloads     []DownloadState   `json:"downloads"`
+	Servers       []ServerState     `json:"servers"`
+	KadID         string            `json:"kad_id,omitempty"`
+	KadUDPSecret  uint32            `json:"kad_udp_secret,omitempty"`
+	KadContacts   []KadContactState `json:"kad_contacts,omitempty"`
+	Credits       []CreditState     `json:"credits,omitempty"`
+	ShareUploaded map[string]uint64 `json:"share_uploaded,omitempty"`
+}
+
+// CreditState is one persisted peer credit record (Secure User Identification).
+type CreditState struct {
+	User       string    `json:"user"`
+	Uploaded   uint64    `json:"uploaded,omitempty"`
+	Downloaded uint64    `json:"downloaded,omitempty"`
+	PublicKey  string    `json:"public_key,omitempty"`
+	LastSeen   time.Time `json:"last_seen,omitempty"`
 }
 
 // KadContactState is a persisted Kad routing contact.
@@ -50,6 +61,7 @@ type DownloadState struct {
 	Sources     []string  `json:"sources,omitempty"`
 	SharePaused bool      `json:"share_paused,omitempty"`
 	Uploaded    uint64    `json:"uploaded,omitempty"`
+	Priority    string    `json:"priority,omitempty"`
 	AddedAt     time.Time `json:"added_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

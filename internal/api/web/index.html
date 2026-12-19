@@ -670,6 +670,7 @@
             <div class="kv"><span>Hash</span><span class="mono" id="detail-hash">—</span></div>
             <div class="kv"><span>Carpeta</span><span class="mono" id="detail-dir">—</span></div>
             <div class="kv"><span>Ruta final</span><span class="mono" id="detail-path">—</span></div>
+            <div class="kv" id="detail-priority-row"><span>Prioridad</span><span><select id="detail-priority" style="height:26px;padding:0 6px;font-size:10px"><option value="high">Alta</option><option value="normal">Normal</option><option value="low">Baja</option></select></span></div>
             <div class="kv"><span>Prioridad</span><span>Normal</span></div>
           </aside>
         </div>
@@ -741,7 +742,7 @@
       <div data-add-panel="ed2k">
         <div class="field"><label>Enlace</label><input id="add-link" placeholder="ed2k://|file|nombre|tamaño|hash|/"></div>
         <div class="field"><label>Carpeta de destino</label><input id="add-dir"></div>
-        <div class="field"><label>Prioridad</label><select id="add-priority"><option>Normal</option><option>Alta</option><option>Baja</option></select></div>
+        <div class="field"><label>Prioridad</label><select id="add-priority"><option value="normal">Normal</option><option value="high">Alta</option><option value="low">Baja</option></select></div>
         <p class="help" style="color:var(--faint);font-size:10.5px;margin:0">También puedes pegar varios enlaces separados por líneas.</p>
       </div>
       <div data-add-panel="torrent" hidden>

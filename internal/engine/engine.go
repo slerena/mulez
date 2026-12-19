@@ -4,6 +4,7 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"mulez/internal/ed2k"
 	"mulez/internal/geo"
 	"mulez/internal/hash"
+	"mulez/internal/identity"
 	"mulez/internal/store"
 	"mulez/internal/version"
 )
@@ -126,6 +128,11 @@ type Engine struct {
 	manualDisconnect      bool
 	activeConns           int
 	activeByIP            map[string]int
+	identityKey           *identity.Key
+	credits               *identity.Ledger
+	suiMu                 sync.Mutex
+	suiSessions           map[net.Conn]*suiSession
+	uploadSeq             uint64
 	uploadQueueMu         sync.Mutex
 	uploadQueue           []*uploadTicket
 	uploadActive          int
@@ -145,6 +152,7 @@ type Engine struct {
 	uploads               map[net.Conn]*uploadSession
 	shareMu               sync.Mutex
 	externalShares        map[hash.Hash]*Download
+	shareUploaded         map[hash.Hash]uint64
 	shareByPath           map[string]*Download
 	shareCache            map[string]shareCacheEntry
 	shareScan             ShareScanStatus
@@ -243,6 +251,9 @@ func New(cfg Config) *Engine {
 		log:                   cfg.Logger,
 		subs:                  make(map[int]chan Event),
 		downloads:             make(map[hash.Hash]*Download),
+		shareUploaded:         make(map[hash.Hash]uint64),
+		credits:               identity.NewLedger(nil),
+		suiSessions:           make(map[net.Conn]*suiSession),
 		searchSessions:        make(map[string]*searchSession),
 		callbacks:             make(map[uint32]hash.Hash),
 		pendingReasks:         make(map[string]hash.Hash),
@@ -278,6 +289,14 @@ func New(cfg Config) *Engine {
 		cfg.UserHash = randomHash()
 	}
 	e.cfg = cfg
+	if statePathExplicit {
+		keyPath := filepath.Join(filepath.Dir(cfg.StatePath), "secureident.key")
+		if key, err := identity.LoadOrCreateKey(keyPath); err == nil {
+			e.identityKey = key
+		} else {
+			e.log.Warn("cannot load secure identification key", "path", keyPath, "err", err)
+		}
+	}
 	e.loadShareCache()
 	e.pruneMissingDownloads()
 	return e
@@ -363,6 +382,7 @@ func (e *Engine) persist() {
 			Sources:     append([]string(nil), d.Sources...),
 			SharePaused: d.SharePaused,
 			Uploaded:    d.Uploaded,
+			Priority:    normalizePriority(d.Priority),
 			AddedAt:     d.AddedAt,
 			UpdatedAt:   time.Now(),
 		}
@@ -372,6 +392,27 @@ func (e *Engine) persist() {
 		d.mu.RUnlock()
 		st.Downloads = append(st.Downloads, ds)
 	}
+	if e.credits != nil {
+		for _, c := range e.credits.Snapshot() {
+			st.Credits = append(st.Credits, store.CreditState{
+				User: c.User.String(), Uploaded: c.Uploaded, Downloaded: c.Downloaded,
+				PublicKey: hex.EncodeToString(c.PublicKey), LastSeen: c.LastSeen,
+			})
+		}
+	}
+	e.shareMu.Lock()
+	e.shareUploaded = make(map[hash.Hash]uint64)
+	st.ShareUploaded = make(map[string]uint64)
+	for h, d := range e.externalShares {
+		d.mu.RLock()
+		u := d.Uploaded
+		d.mu.RUnlock()
+		if u > 0 {
+			e.shareUploaded[h] = u
+			st.ShareUploaded[h.String()] = u
+		}
+	}
+	e.shareMu.Unlock()
 	e.stateStore.Set(st)
 }
 
@@ -407,6 +448,7 @@ func (e *Engine) restoreState(st store.State) {
 			Sources:     append([]string(nil), ds.Sources...),
 			SharePaused: ds.SharePaused,
 			Uploaded:    ds.Uploaded,
+			Priority:    normalizePriority(ds.Priority),
 			AddedAt:     ds.AddedAt,
 		}
 		for _, s := range ds.PartHashes {
@@ -451,6 +493,26 @@ func (e *Engine) restoreState(st store.State) {
 		}
 		e.downloads[h] = d
 		e.downloadOrder = append(e.downloadOrder, h)
+	}
+	if len(st.Credits) > 0 {
+		credits := make([]identity.Credit, 0, len(st.Credits))
+		for _, cs := range st.Credits {
+			u, err := hash.Parse(cs.User)
+			if err != nil {
+				continue
+			}
+			key, _ := hex.DecodeString(cs.PublicKey)
+			credits = append(credits, identity.Credit{
+				User: u, Uploaded: cs.Uploaded, Downloaded: cs.Downloaded,
+				PublicKey: key, LastSeen: cs.LastSeen,
+			})
+		}
+		e.credits = identity.NewLedger(credits)
+	}
+	for hs, u := range st.ShareUploaded {
+		if h, err := hash.Parse(hs); err == nil && u > 0 {
+			e.shareUploaded[h] = u
+		}
 	}
 }
 

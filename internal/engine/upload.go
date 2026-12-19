@@ -46,6 +46,7 @@ type SharingSnapshot struct {
 type uploadSession struct {
 	conn      net.Conn
 	peer      string
+	user      hash.Hash
 	hash      hash.Hash
 	name      string
 	started   time.Time
@@ -97,9 +98,22 @@ func (e *Engine) addUploadBytes(c net.Conn, n int) {
 	}
 }
 
-func (e *Engine) removeUpload(c net.Conn) {
+func (e *Engine) removeUpload(c net.Conn) uint64 {
 	e.uploadMu.Lock()
+	var bytes uint64
+	if u := e.uploads[c]; u != nil {
+		bytes = u.bytes
+	}
 	delete(e.uploads, c)
+	e.uploadMu.Unlock()
+	return bytes
+}
+
+func (e *Engine) setUploadUser(c net.Conn, user hash.Hash) {
+	e.uploadMu.Lock()
+	if u := e.uploads[c]; u != nil {
+		u.user = user
+	}
 	e.uploadMu.Unlock()
 }
 

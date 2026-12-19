@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/binary"
 	"net"
+	"sort"
 	"time"
 
 	"mulez/internal/ed2k"
@@ -14,15 +15,54 @@ import (
 type uploadTicket struct {
 	conn     net.Conn
 	ip       string
+	user     hash.Hash
 	hash     hash.Hash
+	score    float64
+	seq      uint64
 	ready    chan struct{}
 	canceled bool
 	active   bool
 }
 
+func (e *Engine) uploadTicketScore(user hash.Hash, ip string, h hash.Hash) float64 {
+	ratio := 1.0
+	if e.credits != nil {
+		ratio = e.credits.Ratio(user, ip)
+	}
+	fileFactor := 1.0
+	if d := e.findDownload(h); d != nil {
+		d.mu.RLock()
+		switch normalizePriority(d.Priority) {
+		case "high":
+			fileFactor = 1.5
+		case "low":
+			fileFactor = 0.75
+		}
+		d.mu.RUnlock()
+	}
+	return ratio * fileFactor
+}
+
+func (e *Engine) uploadRankLocked(t *uploadTicket) uint16 {
+	rank := uint16(1)
+	for _, q := range e.uploadQueue {
+		if q == t || q.canceled {
+			continue
+		}
+		if q.score > t.score || (q.score == t.score && q.seq < t.seq) {
+			rank++
+		}
+	}
+	return rank
+}
+
 // acquireUploadTicket grants a slot immediately when possible. Otherwise it
-// appends the peer to a FIFO queue and returns its 1-based rank.
-func (e *Engine) acquireUploadTicket(c net.Conn, h hash.Hash) (*uploadTicket, uint16, bool) {
+// queues the peer ordered by credits and file priority and returns its rank.
+func (e *Engine) acquireUploadTicket(c net.Conn, h hash.Hash, users ...hash.Hash) (*uploadTicket, uint16, bool) {
+	var user hash.Hash
+	if len(users) > 0 {
+		user = users[0]
+	}
 	e.mu.RLock()
 	maxSlots := e.cfg.MaxUploadSlots
 	perIP := e.cfg.MaxUploadsPerIP
@@ -34,19 +74,25 @@ func (e *Engine) acquireUploadTicket(c net.Conn, h hash.Hash) (*uploadTicket, ui
 		perIP = 2
 	}
 	ip := remoteIP(c)
+	score := e.uploadTicketScore(user, ip, h)
 
 	e.uploadQueueMu.Lock()
 	defer e.uploadQueueMu.Unlock()
+	e.uploadSeq++
+	seq := e.uploadSeq
 	if e.uploadActive < maxSlots && e.uploadByIP[ip] < perIP {
 		e.uploadActive++
 		e.uploadByIP[ip]++
-		t := &uploadTicket{conn: c, ip: ip, hash: h, ready: make(chan struct{}), active: true}
+		t := &uploadTicket{conn: c, ip: ip, user: user, hash: h, score: score, seq: seq, ready: make(chan struct{}), active: true}
 		close(t.ready)
 		return t, 0, true
 	}
-	t := &uploadTicket{conn: c, ip: ip, hash: h, ready: make(chan struct{})}
+	if len(e.uploadQueue) >= 5000 {
+		return nil, 0, false
+	}
+	t := &uploadTicket{conn: c, ip: ip, user: user, hash: h, score: score, seq: seq, ready: make(chan struct{})}
 	e.uploadQueue = append(e.uploadQueue, t)
-	return t, uint16(len(e.uploadQueue)), false
+	return t, e.uploadRankLocked(t), false
 }
 
 // waitUploadTicket blocks until the queue grants the slot. A bounded wait
@@ -101,22 +147,39 @@ func (e *Engine) releaseUploadTicket(t *uploadTicket) {
 	if perIP < 1 {
 		perIP = 2
 	}
-	for i, next := range e.uploadQueue {
-		if next.canceled {
-			e.uploadQueue = append(e.uploadQueue[:i], e.uploadQueue[i+1:]...)
-			continue
+	kept := e.uploadQueue[:0]
+	for _, next := range e.uploadQueue {
+		if !next.canceled {
+			kept = append(kept, next)
 		}
+	}
+	e.uploadQueue = kept
+	bestIdx := -1
+	for i, next := range e.uploadQueue {
 		if e.uploadByIP[next.ip] >= perIP {
 			continue
 		}
-		e.uploadQueue = append(e.uploadQueue[:i], e.uploadQueue[i+1:]...)
+		if bestIdx < 0 || next.score > e.uploadQueue[bestIdx].score ||
+			(next.score == e.uploadQueue[bestIdx].score && next.seq < e.uploadQueue[bestIdx].seq) {
+			bestIdx = i
+		}
+	}
+	if bestIdx >= 0 {
+		next := e.uploadQueue[bestIdx]
+		e.uploadQueue = append(e.uploadQueue[:bestIdx], e.uploadQueue[bestIdx+1:]...)
 		e.uploadActive++
 		e.uploadByIP[next.ip]++
 		next.active = true
 		close(next.ready)
-		break
 	}
-	for i, next := range e.uploadQueue {
+	ordered := append([]*uploadTicket(nil), e.uploadQueue...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].score != ordered[j].score {
+			return ordered[i].score > ordered[j].score
+		}
+		return ordered[i].seq < ordered[j].seq
+	})
+	for i, next := range ordered {
 		updates = append(updates, rankUpdate{conn: next.conn, rank: uint16(i + 1)})
 	}
 	e.uploadQueueMu.Unlock()

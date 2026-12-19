@@ -806,6 +806,8 @@ function renderDownloadDetail() {
   $("detail-hash").textContent = d.hash;
   $("detail-dir").textContent = d.dir || "—";
   $("detail-path").textContent = d.path || "—";
+  if ($("detail-priority-row")) $("detail-priority-row").style.display = isTorrent ? "none" : "";
+  if ($("detail-priority")) $("detail-priority").value = d.priority || "normal";
   $("detail-added").textContent = d.added_at ? new Date(d.added_at).toLocaleString(mzLocale()) : "—";
   $("detail-actions").innerHTML = downloadActionsHTML(d);
   renderSpeedChart(d);
@@ -2307,7 +2309,11 @@ async function addLinkFromModal() {
   try {
     await api("/api/downloads", {
       method: "POST",
-      body: JSON.stringify({ link, dir: $("add-dir").value.trim() || (state.settings && state.settings.download_dir) || "" }),
+      body: JSON.stringify({
+        link,
+        dir: $("add-dir").value.trim() || (state.settings && state.settings.download_dir) || "",
+        priority: $("add-priority") ? $("add-priority").value : "normal",
+      }),
     });
     closeAdd();
     $("add-link").value = "";
@@ -3065,6 +3071,18 @@ async function persistLanguage(lang) {
 }
 $("settings-density").addEventListener("change", (e) => setDensity(e.target.value));
 $("settings-save").addEventListener("click", saveSettings);
+$("detail-priority")?.addEventListener("change", async (e) => {
+  if (!state.detailHash) return;
+  try {
+    await api(`/api/downloads/${encodeURIComponent(state.detailHash)}/priority`, {
+      method: "POST",
+      body: JSON.stringify({ priority: e.target.value }),
+    });
+    toast("Prioridad actualizada");
+    await refreshDownloads();
+    if (state.detailHash) renderDownloadDetail();
+  } catch (err) { toast(err.message); }
+});
 $("user-create-form")?.addEventListener("submit", createUser);
 $("users-list")?.addEventListener("change", (e) => {
   const sel = e.target.closest("[data-user-role]");
