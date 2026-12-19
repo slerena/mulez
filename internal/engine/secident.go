@@ -29,20 +29,7 @@ type pendingSignature struct {
 }
 
 func secureIdentVersionFromTags(tags []wire.Tag) byte {
-	var misc1 uint32
-	for _, t := range tags {
-		if t.Name != "" || t.NameID != ed2k.TagClientMisc1 {
-			continue
-		}
-		switch t.Type {
-		case wire.TagUint32, wire.TagUint16, wire.TagUint8, wire.TagUint64:
-			misc1 = uint32(t.Uint)
-		}
-		if misc1 != 0 {
-			break
-		}
-	}
-	return byte((misc1 >> 16) & 0x0F)
+	return byte((tagUint(tags, ed2k.TagClientMisc1) >> 16) & 0x0F)
 }
 
 func (e *Engine) helloMiscOptions1() uint32 {

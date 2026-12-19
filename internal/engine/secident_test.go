@@ -184,3 +184,10 @@ func TestSUIHandshakeBetweenEngines(t *testing.T) {
 	}
 	t.Fatalf("SUI did not verify: e1=%v e2=%v", e1.credits.TrustOf(u2, "127.0.0.1"), e2.credits.TrustOf(u1, "127.0.0.1"))
 }
+
+func TestSecureIdentVersionFromClassicCompactTag(t *testing.T) {
+	tags := []wire.Tag{{Type: wire.TagUint32, Name: string([]byte{ed2k.TagClientMisc1}), Uint: uint64(3 << 16)}}
+	if got := secureIdentVersionFromTags(tags); got != 3 {
+		t.Fatalf("secure ident version = %d", got)
+	}
+}
