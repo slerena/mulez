@@ -25,6 +25,7 @@ const state = {
   searchSortKey: "sources",
   searchSortDir: -1,
   downloadFilter: "all",
+  downloadFilterText: "",
   downloadSortKey: "",
   downloadSortDir: -1,
   searchPage: 1,
@@ -812,6 +813,10 @@ function sortDownloads(key) {
 function sortedFilteredDownloads(all, speeds) {
   const filter = state.downloadFilter || "all";
   let list = all.filter((d) => matchesDownloadFilter(d, filter));
+  const query = String(state.downloadFilterText || "").trim().toLowerCase();
+  if (query) {
+    list = list.filter((d) => `${d.name || ""} ${d.hash || ""} ${d.network || ""}`.toLowerCase().includes(query));
+  }
   const key = state.downloadSortKey;
   if (key) {
     const dir = state.downloadSortDir || 1;
@@ -875,6 +880,35 @@ function renderDownloadsNow() {
     $("speed-up").innerHTML = `—<span class="unit">KB/s</span>`;
   }
 
+  const pausedCount = all.filter((d) => d.state === "paused").length;
+  const queueOnly = all.filter((d) => ["queued", "queued_peer", "connecting"].includes(d.state)).length;
+  const dlStatus = $("downloads-status");
+  if (dlStatus) {
+    if (active.length > 0) {
+      dlStatus.className = "status ok";
+      dlStatus.innerHTML = `<span class="dot green"></span>Descargando`;
+    } else if (pausedCount > 0) {
+      dlStatus.className = "status paused";
+      dlStatus.innerHTML = `<span class="dot amber"></span>Pausada${pausedCount === 1 ? "" : "s"}`;
+    } else {
+      dlStatus.className = "status";
+      dlStatus.innerHTML = `<span class="dot"></span>Sin descargas`;
+    }
+  }
+  if ($("downloads-summary")) {
+    $("downloads-summary").textContent = `${active.length} activa${active.length === 1 ? "" : "s"} · ${queueOnly} en cola · ${completed.length} completada${completed.length === 1 ? "" : "s"}`;
+  }
+  if ($("dl-kpi-active")) $("dl-kpi-active").textContent = active.length;
+  if ($("dl-kpi-active-note")) $("dl-kpi-active-note").textContent = `${queueOnly} en cola · ${pausedCount} pausada${pausedCount === 1 ? "" : "s"}`;
+  if ($("dl-kpi-speed")) $("dl-kpi-speed").textContent = down ? formatSpeed(down) : "—";
+  if ($("dl-kpi-speed-note")) {
+    const maxDown = (state.netHistory || []).reduce((max, p) => Math.max(max, p.down || 0), 0);
+    $("dl-kpi-speed-note").textContent = maxDown > 0 ? `ahora mismo · máx ${formatSpeed(maxDown)}` : "ahora mismo";
+  }
+  if ($("dl-kpi-sources")) $("dl-kpi-sources").textContent = sources;
+  if ($("dl-kpi-completed")) $("dl-kpi-completed").textContent = completed.length;
+  if ($("dl-kpi-completed-note")) $("dl-kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
+
   const overview = $("overview-downloads");
   if (overview) {
     const rows = active.slice(0, 5);
@@ -893,6 +927,13 @@ function renderDownloadsNow() {
       th.classList.toggle("desc", th.dataset.dlSort === state.downloadSortKey && state.downloadSortDir < 0);
     });
     const visible = sortedFilteredDownloads(all, speeds);
+    if ($("downloads-visible-hint")) $("downloads-visible-hint").textContent = `Mostrando ${visible.length} de ${all.length}`;
+    if ($("downloads-sort-hint")) {
+      const labels = { progress: "Progreso", speed: "Velocidad", sources: "Fuentes" };
+      $("downloads-sort-hint").textContent = state.downloadSortKey
+        ? `Ordenado por ${labels[state.downloadSortKey] || state.downloadSortKey} ${state.downloadSortDir > 0 ? "↑" : "↓"}`
+        : "Sin ordenar";
+    }
     const existing = new Map([...table.querySelectorAll("tr[data-row]")].map((tr) => [tr.dataset.row, tr]));
     const seen = new Set();
     const empty = table.querySelector("tr.empty");
@@ -3056,6 +3097,16 @@ async function pauseDownload(hash) {
   } catch (err) { toast(err.message); }
 }
 
+async function pauseAllDownloads() {
+  const list = (state.downloads || []).filter((d) => !["complete", "error", "paused"].includes(d.state));
+  if (!list.length) { toast("No hay descargas activas"); return; }
+  try {
+    await Promise.all(list.map((d) => api(`/api/downloads/${encodeURIComponent(d.hash)}/pause`, { method: "POST" })));
+    toast("Descargas pausadas");
+    refreshDownloads();
+  } catch (err) { toast(err.message); }
+}
+
 async function resumeDownload(hash) {
   try {
     await api(`/api/downloads/${encodeURIComponent(hash)}/resume`, { method: "POST" });
@@ -3813,6 +3864,7 @@ $("search-tabs").addEventListener("click", (e) => {
 });
 document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => sortResults(th.dataset.sort)));
 $("open-add").addEventListener("click", openAdd);
+$("downloads-pause-all").addEventListener("click", pauseAllDownloads);
 $("add-close").addEventListener("click", closeAdd);
 $("add-cancel").addEventListener("click", closeAdd);
 $("add-submit").addEventListener("click", addLinkFromModal);
@@ -3833,6 +3885,10 @@ document.querySelectorAll("#download-filters [data-download-filter]").forEach((b
   state.downloadFilter = btn.dataset.downloadFilter || "all";
   renderDownloadsNow();
 }));
+if ($("downloads-text-filter")) $("downloads-text-filter").addEventListener("input", (e) => {
+  state.downloadFilterText = e.target.value || "";
+  renderDownloadsNow();
+});
 document.querySelectorAll("th[data-dl-sort]").forEach((th) => th.addEventListener("click", () => sortDownloads(th.dataset.dlSort)));
 $("download-modal").addEventListener("click", (e) => {
   if (e.target === $("download-modal")) { closeDownload(); return; }

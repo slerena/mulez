@@ -291,7 +291,28 @@
 
       <!-- DESCARGAS -->
       <section class="screen" data-screen="downloads">
-        <div class="panel">
+        <section class="panel downloads-summary">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <strong class="summary-title">Descargas</strong>
+              <span class="status" id="downloads-status"><span class="dot"></span>—</span>
+              <span class="hint" id="downloads-summary">—</span>
+            </div>
+            <div class="toolbar-right">
+              <button class="btn ghost small" id="downloads-pause-all"><svg class="icon"><use href="#i-pause"/></svg>Pausar todas</button>
+              <button class="btn primary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>Añadir enlace</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="grid kpis">
+              <div class="panel kpi"><div class="top"><span>Descargas activas</span><svg class="icon"><use href="#i-download"/></svg></div><div class="value" id="dl-kpi-active">0</div><div class="note" id="dl-kpi-active-note">0 en cola</div></div>
+              <div class="panel kpi"><div class="top"><span>Velocidad de bajada</span><svg class="icon"><use href="#i-activity"/></svg></div><div class="value" id="dl-kpi-speed">—</div><div class="note" id="dl-kpi-speed-note">ahora mismo</div></div>
+              <div class="panel kpi"><div class="top"><span>Fuentes conectadas</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="dl-kpi-sources">0</div><div class="note">fuentes conocidas</div></div>
+              <div class="panel kpi"><div class="top"><span>Completados hoy</span><svg class="icon"><use href="#i-check"/></svg></div><div class="value" id="dl-kpi-completed">0</div><div class="note" id="dl-kpi-completed-note">0 B en total</div></div>
+            </div>
+          </div>
+        </section>
+        <div class="panel section-gap">
           <div class="panel-head"><h2>Throughput de red</h2><span class="hint" id="net-chart-label">últimos 2 min</span></div>
           <div class="panel-body">
             <div class="speed-chart" id="net-chart"><div class="hint">Recopilando muestras…</div></div>
@@ -303,10 +324,11 @@
               <div class="segmented" id="download-filters">
                 <button class="active" data-download-filter="all">Todas</button><button data-download-filter="downloading">Descargando</button><button data-download-filter="queued">En cola</button><button data-download-filter="complete">Completadas</button><button data-download-filter="error">Error</button>
               </div>
+              <label class="dl-text-filter"><svg class="icon"><use href="#i-search"/></svg><input id="downloads-text-filter" type="text" placeholder="Filtrar por nombre o hash…" autocomplete="off"></label>
             </div>
             <div class="toolbar-right">
-              <button class="btn ghost small"><svg class="icon"><use href="#i-pause"/></svg>Pausar todas</button>
-              <button class="btn primary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>Añadir enlace</button>
+              <span class="hint" id="downloads-visible-hint">—</span>
+              <span class="hint" id="downloads-sort-hint">—</span>
             </div>
           </div>
           <div class="table-wrap">

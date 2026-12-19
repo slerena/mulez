@@ -279,6 +279,17 @@
   .kpi .note { margin-top: 2px; color: var(--faint); font-size: 10.5px; }
   .kpi .icon { color: var(--faint); }
 
+  .downloads-summary .panel-body { padding: 14px 16px 16px; }
+  .downloads-summary .kpi { padding: 14px 15px; border-radius: 9px; background: var(--panel); }
+  .downloads-summary .summary-title { font-size: 13.5px; font-weight: 700; letter-spacing: -.005em; }
+  .downloads-summary .toolbar .hint { color: var(--muted); font-size: 11px; }
+  .dl-text-filter { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--field); color: var(--faint); min-width: 230px; }
+  .dl-text-filter .icon { width: 14px; height: 14px; flex: 0 0 auto; }
+  .dl-text-filter input { height: 100%; width: 100%; border: 0; background: transparent; color: var(--text); font-size: 11px; padding: 0; outline: none; }
+  .dl-text-filter input:focus { border: 0; box-shadow: none; }
+  .dl-text-filter:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  @media (max-width: 760px) { .dl-text-filter { min-width: 0; width: 100%; } }
+
   /* Tables */
   .table-wrap { overflow: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
