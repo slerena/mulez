@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mulez/internal/auth"
@@ -44,6 +45,10 @@ type API struct {
 	subtitles *subtitles.Service
 	player    *player.Manager
 	hostStats *hostmetrics.Service
+
+	overviewMu      sync.Mutex
+	overviewSamples []OverviewSample
+	overviewUpdated time.Time
 }
 
 func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *auth.Manager, secure bool, settingsStore *settings.Store, torrents *torrent.Manager, dlnaServer *dlna.Server, subtitlesService *subtitles.Service, playerManager *player.Manager, hostStats *hostmetrics.Service) http.Handler {
@@ -88,6 +93,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/auth/password", a.changePassword)
 	protected.HandleFunc("GET /api/status", a.status)
 	protected.HandleFunc("GET /api/host-metrics", a.hostMetrics)
+	protected.HandleFunc("GET /api/overview-history", a.overviewHistory)
 	protected.HandleFunc("GET /api/credits", a.credits)
 	protected.HandleFunc("POST /api/credits/friend", a.adminOnly(a.setCreditFriend))
 	protected.HandleFunc("GET /api/servers", a.servers)
@@ -153,6 +159,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/settings", a.adminOnly(a.getSettings))
 	protected.HandleFunc("PUT /api/settings", a.adminOnly(a.putSettings))
 
+	a.startOverviewHistory()
 	public.Handle("/", a.requireAuth(protected))
 	return a.securityHeaders(public)
 }

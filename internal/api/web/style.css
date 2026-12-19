@@ -940,8 +940,12 @@ body:not(.is-admin) .admin-action { display:none !important; }
 .ed2k-meta .kv { border: 0; padding: 4px 0 2px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .ed2k-meta .kv span:first-child { color: var(--faint); font-size: 8px; letter-spacing: .09em; text-transform: uppercase; }
 .ed2k-meta .kv span:last-child { color: var(--text); font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.ed2k-panel .speed-block { gap: 20px; padding-right: 2px; }
-.ed2k-panel .speed { min-width: 74px; }
+.ed2k-panel .ed2k-top { gap: 12px; }
+.ed2k-panel .ed2k-top > div:first-child { flex: 1 1 160px; }
+.ed2k-panel .ed2k-connected { font-size: 17px; }
+.ed2k-panel .speed-block { gap: 14px; padding-right: 0; flex: 0 0 auto; }
+.ed2k-panel .speed { min-width: 0; }
+.ed2k-panel .speed .value { font-size: 20px; }
 .kad-card { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: linear-gradient(135deg, var(--accent-soft), var(--panel) 62%); padding: 0; }
 .kad-card .panel-body { padding: 14px 16px 10px; }
 .kad-sub { margin-bottom: 6px; }
@@ -1013,8 +1017,18 @@ body:not(.is-admin) .admin-action { display:none !important; }
 .metric-foot.disk-foot .disk-free-label { color: var(--green); }
 [data-theme="light"] .metric-disk-wrap { border-color: var(--border); }
 
+
+/* Resumen KPI background charts */
+.kpi-chart { position: relative; overflow: hidden; }
+.kpi-chart .kpi-spark { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.kpi-chart > .top, .kpi-chart > .value, .kpi-chart > .note { position: relative; z-index: 1; }
+.kpi-chart::after { content: ''; position: absolute; inset: 0; z-index: 0; pointer-events: none; background: linear-gradient(90deg, rgba(17, 21, 27, .82) 0%, rgba(17, 21, 27, .34) 46%, transparent 78%); }
+.kpi-chart > .top, .kpi-chart > .value, .kpi-chart > .note { text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+[data-theme="light"] .kpi-chart::after { background: linear-gradient(90deg, rgba(255, 255, 255, .84) 0%, rgba(255, 255, 255, .34) 46%, transparent 78%); }
+[data-theme="light"] .kpi-chart > .top, [data-theme="light"] .kpi-chart > .value, [data-theme="light"] .kpi-chart > .note { text-shadow: 0 1px 4px rgba(255, 255, 255, .85); }
+
 /* BitTorrent node availability */
-.d2k-grid { grid-template-columns: minmax(0, 1.42fr) minmax(0, .68fr) minmax(0, .9fr); }
+.d2k-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .torrent-panel { border-color: color-mix(in srgb, var(--accent) 22%, var(--border)); background: linear-gradient(135deg, rgba(76, 141, 255, .05), var(--panel) 55%); }
 .torrent-panel .panel-body { padding: 14px 15px 11px; }
 .torrent-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 11px; border-bottom: 1px solid var(--border); }

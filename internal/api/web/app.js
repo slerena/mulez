@@ -17,6 +17,8 @@ const state = {
   creditsTimer: null,
   torrentStatus: null,
   torrentStatusTimer: null,
+  overviewHistory: null,
+  overviewHistoryTimer: null,
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
@@ -859,9 +861,19 @@ function renderDownloadsNow() {
   $("kpi-completed").textContent = completed.length;
   $("kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
   const down = [...speeds.values()].reduce((n, v) => n + v, 0);
-  $("speed-down").innerHTML = down ? `${formatBytes(down)}<span class="unit">/s</span>` : `—<span class="unit">MB/s</span>`;
+  if (down) {
+    const parts = speedParts(down);
+    $("speed-down").innerHTML = `${escapeHTML(parts.value)}<span class="unit">${escapeHTML(parts.unit)}</span>`;
+  } else {
+    $("speed-down").innerHTML = `—<span class="unit">MB/s</span>`;
+  }
   const upSpeed = state.sharing ? state.sharing.upload_speed : 0;
-  $("speed-up").innerHTML = upSpeed ? `${formatBytes(upSpeed)}<span class="unit">/s</span>` : `—<span class="unit">KB/s</span>`;
+  if (upSpeed) {
+    const parts = speedParts(upSpeed);
+    $("speed-up").innerHTML = `${escapeHTML(parts.value)}<span class="unit">${escapeHTML(parts.unit)}</span>`;
+  } else {
+    $("speed-up").innerHTML = `—<span class="unit">KB/s</span>`;
+  }
 
   const overview = $("overview-downloads");
   if (overview) {
@@ -1497,6 +1509,42 @@ async function refreshTorrentStatus() {
     const data = await api("/api/torrents/status");
     if (data && typeof data === "object") state.torrentStatus = data;
     renderTorrentStatus();
+  } catch (_) {}
+}
+
+function renderOverviewCharts() {
+  const data = state.overviewHistory;
+  const history = data && Array.isArray(data.history) ? data.history : [];
+  const pal = chartPalette();
+  const specs = [
+    { key: "active", color: pal.blue, values: history.map((s) => Number(s.active_downloads) || 0) },
+    { key: "sources", color: pal.green, values: history.map((s) => Number(s.sources) || 0) },
+    { key: "queue", color: pal.amber, values: history.map((s) => Number(s.queue) || 0) },
+    { key: "completed", color: pal.violet, values: history.map((s) => Number(s.completed) || 0) },
+  ];
+  for (const spec of specs) {
+    const canvas = document.querySelector(`canvas[data-kpi-chart="${spec.key}"]`);
+    if (!canvas) continue;
+    if (spec.values.length < 2) {
+      drawAreaChart(canvas, []);
+      continue;
+    }
+    const max = Math.max(1, ...spec.values);
+    drawAreaChart(canvas, [{ values: spec.values, color: spec.color, primary: true }], {
+      grid: 2,
+      pad: { l: 0, r: 0, t: 36, b: 6 },
+      lineWidth: 1.8,
+      yMin: 0,
+      yMax: Math.max(max * 1.18, 2),
+    });
+  }
+}
+
+async function refreshOverviewHistory() {
+  try {
+    const data = await api("/api/overview-history");
+    if (data && typeof data === "object") state.overviewHistory = data;
+    renderOverviewCharts();
   } catch (_) {}
 }
 
@@ -2723,6 +2771,7 @@ function setTheme(choice, save = true) {
   root.dataset.theme = resolved;
   if (typeof renderHostMetrics === "function") renderHostMetrics();
   if (typeof renderDownloadSpeedChart === "function") renderDownloadSpeedChart();
+  if (typeof renderOverviewCharts === "function") renderOverviewCharts();
   document.querySelectorAll('[data-options="theme"] button').forEach((b) => b.classList.toggle("active", b.dataset.value === choice));
   const quick = document.querySelector("#theme-quick use");
   if (quick) quick.setAttribute("href", resolved === "light" ? "#i-sun" : "#i-moon");
@@ -3178,7 +3227,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics(), refreshCredits(), refreshTorrentStatus()];
+  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics(), refreshCredits(), refreshTorrentStatus(), refreshOverviewHistory()];
   if (isAdmin()) tasks.push(refreshSettings(), refreshUsers());
   await Promise.all(tasks);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
@@ -3235,6 +3284,7 @@ function startPolling() {
       await refreshHostMetrics();
       await refreshCredits();
       await refreshTorrentStatus();
+      await refreshOverviewHistory();
     } catch (_) {}
   }, 4000);
 }
@@ -3543,7 +3593,7 @@ function setView(view) {
   const [title, sub] = titles[view] || titles.overview;
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
-  if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); }
+  if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); renderOverviewCharts(); refreshOverviewHistory(); }
   if (view === "credits") refreshCredits();
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
@@ -3938,7 +3988,13 @@ if (!state.creditsTimer) {
 if (!state.torrentStatusTimer) {
   state.torrentStatusTimer = setInterval(refreshTorrentStatus, 5000);
 }
-window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); });
+if (!state.overviewHistoryTimer) {
+  state.overviewHistoryTimer = setInterval(() => {
+    const overview = document.querySelector('[data-screen="overview"]');
+    if (overview && overview.classList.contains("active")) refreshOverviewHistory();
+  }, 60000);
+}
+window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); renderOverviewCharts(); });
 
 refreshAll().catch((err) => {
   toast(err.message);
