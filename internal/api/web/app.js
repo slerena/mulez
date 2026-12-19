@@ -704,14 +704,30 @@ function renderHostMetrics() {
     fmtStat: (v) => `${fmtDec(v, 1)} MB/s`,
   });
   setMetricCard("disk", {
-    series: [{ values: disk, color: pal.amber, primary: true }],
+    series: [],
     statsValues: disk,
     yMin: diskMin, yMax: diskMax,
     value: (st) => `${fmtDec(st.last, 1)}%`,
-    sub: lastCur.disk_free_bytes ? `${formatBytes(lastCur.disk_free_bytes)} libres` : "",
+    sub: lastCur.disk_total_bytes ? `usado · ${formatBytes(lastCur.disk_free_bytes)} libres` : "",
     trend: (d) => `${fmtDec(d, 1)}%`,
     fmtStat: (v) => `${fmtDec(v, 1)}%`,
   });
+  const diskCard = document.querySelector('.metric-card[data-metric="disk"]');
+  if (diskCard) {
+    const total = Number(lastCur.disk_total_bytes || 0);
+    const free = Math.max(0, Math.min(total, Number(lastCur.disk_free_bytes || 0)));
+    const used = total > 0 ? Math.max(0, total - free) : 0;
+    const usedPct = total > 0 ? (used / total) * 100 : 0;
+    const freePct = total > 0 ? (free / total) * 100 : 0;
+    const usedEl = diskCard.querySelector("[data-disk-used]");
+    const freeEl = diskCard.querySelector("[data-disk-free]");
+    if (usedEl) usedEl.style.width = `${usedPct}%`;
+    if (freeEl) freeEl.style.width = `${freePct}%`;
+    const totalEl = diskCard.querySelector("[data-disk-total]");
+    if (totalEl) totalEl.textContent = total > 0 ? formatBytes(total) : "—";
+    const freePctEl = diskCard.querySelector("[data-disk-free-pct]");
+    if (freePctEl) freePctEl.textContent = total > 0 ? `${fmtDec(freePct, 1)}%` : "—";
+  }
   setMetricCard("ram", {
     series: [{ values: ram, color: pal.violet, primary: true }],
     statsValues: ram,
@@ -3224,14 +3240,34 @@ function renderFileHero() {
       : "espacio no disponible";
   }
   const colors = ["video", "audio", "image", "doc", "other"];
+  const colorMap = { video: "var(--accent)", audio: "#a78bfa", image: "#F472B6", doc: "var(--amber, #d9a441)", other: "#64748b", system: "#334155", free: "var(--green)" };
+  const diskTotal = Number(disk.total || 0);
+  const diskFree = Number(disk.available || disk.free || 0);
+  const libraryUsed = types.reduce((n, t) => n + (t.bytes || 0), 0) || o.used || 0;
+  const segments = [];
+  if (diskTotal > 0) {
+    const scale = diskTotal;
+    const diskUsed = Math.max(0, diskTotal - diskFree);
+    const libraryInDisk = Math.min(libraryUsed, diskUsed);
+    const typeScale = libraryUsed > 0 && libraryInDisk < libraryUsed ? libraryInDisk / libraryUsed : 1;
+    types.forEach((t, i) => {
+      const bytes = Math.max(0, (t.bytes || 0) * typeScale);
+      segments.push({ cls: colors[i] || "other", label: t.name, bytes, pct: (bytes / scale) * 100, color: colorMap[colors[i]] || colorMap.other });
+    });
+    const systemUsed = Math.max(0, diskUsed - libraryInDisk);
+    if (systemUsed > 0) segments.push({ cls: "system", label: "Resto del disco", bytes: systemUsed, pct: (systemUsed / scale) * 100, color: colorMap.system });
+    segments.push({ cls: "free", label: "Libre", bytes: Math.max(0, diskFree), pct: (Math.max(0, diskFree) / scale) * 100, color: colorMap.free });
+  } else {
+    types.forEach((t, i) => {
+      const bytes = Math.max(0, t.bytes || 0);
+      segments.push({ cls: colors[i] || "other", label: t.name, bytes, pct: total ? (bytes / total) * 100 : 0, color: colorMap[colors[i]] || colorMap.other });
+    });
+  }
   if ($("files-storage-bar")) {
-    $("files-storage-bar").innerHTML = types.map((t, i) => {
-      const pct = total ? Math.max(0, (t.bytes / total) * 100) : 0;
-      return `<span class="${colors[i] || "other"}" style="width:${pct}%"></span>`;
-    }).join("");
+    $("files-storage-bar").innerHTML = segments.map((seg) => `<span class="${seg.cls}" style="width:${Math.max(0, seg.pct)}%"></span>`).join("");
   }
   if ($("files-legend")) {
-    $("files-legend").innerHTML = types.map((t, i) => `<span><i style="background:${{video:"var(--accent)",audio:"#a78bfa",image:"var(--green)",doc:"var(--amber, #d9a441)",other:"#4b5566"}[colors[i]] || "#4b5566"}"></i>${escapeHTML(t.name)} ${formatBytes(t.bytes || 0)}</span>`).join("");
+    $("files-legend").innerHTML = segments.map((seg) => `<span><i style="background:${seg.color}"></i>${escapeHTML(seg.label)} ${formatBytes(seg.bytes || 0)}</span>`).join("");
   }
 }
 

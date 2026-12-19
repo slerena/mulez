@@ -787,7 +787,8 @@
 .file-link:hover { color: var(--accent); }
 .file-link .icon { width: 15px; height: 15px; flex: 0 0 auto; color: var(--faint); }
 .file-link.dir .icon { color: var(--accent); }
-.file-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.file-actions { white-space: nowrap; }
+.file-actions > * { vertical-align: middle; }
 .file-part-badge { display: inline-flex; margin-left: 6px; padding: 1px 5px; border-radius: 999px; background: var(--amber-soft, rgba(234,179,8,.14)); color: var(--amber, #eab308); font-size: 9px; font-weight: 700; }
 @media (max-width: 620px) { .files-toolbar { align-items: flex-start; } .files-pathbar { width: 100%; } }
 
@@ -806,9 +807,11 @@
 .storage-line span { display:block; height:100%; }
 .storage-line .video { background:var(--accent); }
 .storage-line .audio { background:#a78bfa; }
-.storage-line .image { background:var(--green); }
+.storage-line .image { background:#F472B6; }
 .storage-line .doc { background:var(--amber, #d9a441); }
-.storage-line .other { background:#4b5566; }
+.storage-line .other { background:#64748b; }
+.storage-line .system { background:#334155; }
+.storage-line .free { background:var(--green); }
 .storage-legend { display:flex; gap:14px; flex-wrap:wrap; margin-top:8px; color:var(--faint); font-size:9.5px; }
 .storage-legend span { display:inline-flex; align-items:center; gap:5px; }
 .storage-legend i { width:6px; height:6px; border-radius:50%; display:inline-block; }
@@ -996,6 +999,15 @@ body:not(.is-admin) .admin-action { display:none !important; }
   .credits-identity { grid-template-columns: 1fr; }
   #credits-body .credit-sub { display: none; }
 }
+
+
+/* Disk metric: total / occupied / free bar */
+.metric-disk-wrap { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 18px; height: 8px; border-radius: 999px; background: var(--field); border: 1px solid rgba(50, 56, 64, .85); overflow: hidden; }
+.metric-disk-bar { display: flex; width: 100%; height: 100%; }
+.metric-disk-bar .used { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--amber), #FFB84D); transition: width .35s ease; }
+.metric-disk-bar .free { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--green), #38D86C); transition: width .35s ease; }
+.metric-foot.disk-foot .disk-free-label { color: var(--green); }
+[data-theme="light"] .metric-disk-wrap { border-color: var(--border); }
 
 /* BitTorrent node availability */
 .d2k-grid { grid-template-columns: minmax(0, 1.42fr) minmax(0, .68fr) minmax(0, .9fr); }
