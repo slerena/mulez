@@ -477,8 +477,11 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 	defer f.Close()
 
 	for i := 0; i < 3; i++ {
+		if !req.Has(i) {
+			continue
+		}
 		start, end := req.Starts[i], req.Ends[i]
-		if end <= start {
+		if end < start {
 			continue
 		}
 		if uint64(end) >= size {
@@ -488,7 +491,7 @@ func (e *Engine) serveParts(c net.Conn, d *Download, req *ed2k.RequestParts) err
 			return fmt.Errorf("range %d-%d exceeds block size", start, end)
 		}
 		for j := 0; j < i; j++ {
-			if req.Ends[j] <= req.Starts[j] {
+			if !req.Has(j) || req.Ends[j] < req.Starts[j] {
 				continue
 			}
 			if start <= req.Ends[j] && req.Starts[j] <= end {

@@ -328,8 +328,11 @@ func (p *Peer) dispatch(c net.Conn, packet *wire.Packet) error {
 			return err
 		}
 		for i := 0; i < 3; i++ {
+			if !req.Has(i) {
+				continue
+			}
 			start, end := req.Starts[i], req.Ends[i]
-			if end <= start {
+			if end < start {
 				continue
 			}
 			if int(end) >= len(p.cfg.Data) {

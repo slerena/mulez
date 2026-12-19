@@ -282,6 +282,21 @@ type RequestParts struct {
 	Hash   hash.Hash
 	Starts [3]uint32
 	Ends   [3]uint32
+	// Valid marks the slots that are actually requested. Callers that build
+	// RequestParts literals without Valid are interpreted by their non-zero
+	// start/end values.
+	Valid [3]bool
+}
+
+// Has reports whether slot i carries a request.
+func (r RequestParts) Has(i int) bool {
+	if i < 0 || i >= 3 {
+		return false
+	}
+	if r.Valid[0] || r.Valid[1] || r.Valid[2] {
+		return r.Valid[i]
+	}
+	return r.Starts[i] != 0 || r.Ends[i] != 0
 }
 
 func (r RequestParts) Marshal() []byte {
@@ -290,7 +305,13 @@ func (r RequestParts) Marshal() []byte {
 	for _, v := range r.Starts {
 		writeU32(&b, v)
 	}
-	for _, v := range r.Ends {
+	for i, v := range r.Ends {
+		if !r.Has(i) {
+			// Unused slots must be zero on the wire. Sending end+1 here made
+			// peers answer with bogus 1-byte chunks at offset 0.
+			writeU32(&b, 0)
+			continue
+		}
 		// Wire format uses an exclusive end offset.
 		writeU32(&b, v+1)
 	}
@@ -307,20 +328,112 @@ func ParseRequestParts(payload []byte) (*RequestParts, error) {
 	for i := 0; i < 3; i++ {
 		v, err := readU32(r)
 		if err != nil {
-			return nil, err
+			return nil, ErrShort
 		}
 		out.Starts[i] = v
 	}
 	for i := 0; i < 3; i++ {
 		v, err := readU32(r)
 		if err != nil {
-			return nil, err
+			return nil, ErrShort
 		}
 		if v > 0 {
 			out.Ends[i] = v - 1
+			out.Valid[i] = true
 		}
 	}
 	return out, nil
+}
+
+// CompressedPart is OP_COMPRESSEDPART (32-bit offsets, eMule protocol). The
+// payload carries the compressed size instead of the end offset and a zlib
+// stream.
+type CompressedPart struct {
+	Hash  hash.Hash
+	Start uint32
+	Size  uint32
+	Data  []byte
+}
+
+func (c CompressedPart) Marshal() ([]byte, error) {
+	if int(c.Size) != len(c.Data) {
+		return nil, ErrRange
+	}
+	var b bytes.Buffer
+	b.Write(c.Hash[:])
+	writeU32(&b, c.Start)
+	writeU32(&b, c.Size)
+	b.Write(c.Data)
+	return b.Bytes(), nil
+}
+
+func ParseCompressedPart(payload []byte) (*CompressedPart, error) {
+	r := bytes.NewReader(payload)
+	var h hash.Hash
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return nil, ErrShort
+	}
+	start, err := readU32(r)
+	if err != nil {
+		return nil, ErrShort
+	}
+	size, err := readU32(r)
+	if err != nil {
+		return nil, ErrShort
+	}
+	if int(size) > r.Len() || size == 0 {
+		return nil, ErrShort
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, ErrShort
+	}
+	return &CompressedPart{Hash: h, Start: start, Size: size, Data: data}, nil
+}
+
+// CompressedPart64 is OP_COMPRESSEDPART_I64 (64-bit offsets).
+type CompressedPart64 struct {
+	Hash  hash.Hash
+	Start uint64
+	Size  uint32
+	Data  []byte
+}
+
+func (c CompressedPart64) Marshal() ([]byte, error) {
+	if int(c.Size) != len(c.Data) {
+		return nil, ErrRange
+	}
+	var b bytes.Buffer
+	b.Write(c.Hash[:])
+	writeU64(&b, c.Start)
+	writeU32(&b, c.Size)
+	b.Write(c.Data)
+	return b.Bytes(), nil
+}
+
+func ParseCompressedPart64(payload []byte) (*CompressedPart64, error) {
+	r := bytes.NewReader(payload)
+	var h hash.Hash
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return nil, ErrShort
+	}
+	var startBuf [8]byte
+	if _, err := io.ReadFull(r, startBuf[:]); err != nil {
+		return nil, ErrShort
+	}
+	start := binary.LittleEndian.Uint64(startBuf[:])
+	size, err := readU32(r)
+	if err != nil {
+		return nil, ErrShort
+	}
+	if int(size) > r.Len() || size == 0 {
+		return nil, ErrShort
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, ErrShort
+	}
+	return &CompressedPart64{Hash: h, Start: start, Size: size, Data: data}, nil
 }
 
 // SendingPart is OP_SENDINGPART (32-bit offsets).

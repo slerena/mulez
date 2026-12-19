@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -401,15 +403,19 @@ func (e *Engine) retryDownload(h hash.Hash, resetBackoff bool) error {
 	}
 	d.State = DownloadQueued
 	d.Err = ""
-	// Drop the previous source list: older builds and stale server
-	// answers can contain unusable entries. Ask the server again.
-	d.Sources = nil
+	// Keep known sources across retries: a peer that was queued or had a
+	// transient failure may work on the next attempt. Fresh server sources
+	// are appended by getSources; dedupe keeps them from repeating.
 	d.nextSource = 0
+	hadSources := len(d.Sources) > 0
 	d.mu.Unlock()
 	e.emitDownloads()
 	e.persist()
 	_ = e.getSources(h, d.Size, true)
 	e.startNextSource(d)
+	if !hadSources {
+		e.watchNoSources(h)
+	}
 	return nil
 }
 
@@ -1213,6 +1219,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 			}
 			req.Starts[count] = uint32(blockStart)
 			req.Ends[count] = uint32(blockEnd)
+			req.Valid[count] = true
 			count++
 			blockStart = blockEnd + 1
 		}
@@ -1232,17 +1239,9 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		remaining := count
 		emptyChunks := 0
 		for remaining > 0 {
-			p, err := e.readUntilPeer(conn, ed2k.OpSendingPart)
+			sp, err := e.readPartChunk(conn, d.Hash)
 			if err != nil {
 				return fmt.Errorf("part %d: %w", partIndex, err)
-			}
-			sp, err := ed2k.ParseSendingPart(p.Payload)
-			if err != nil {
-				n := len(p.Payload)
-				if n > 32 {
-					n = 32
-				}
-				return fmt.Errorf("parse sending part (%d bytes, head=%x): %w", len(p.Payload), p.Payload[:n], err)
 			}
 			if sp.Hash != d.Hash {
 				return errors.New("block for a different file")
@@ -1346,6 +1345,87 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 			// Ignore eMule info and other control packets.
 		}
 	}
+}
+
+// readPartChunk reads the next data chunk for a download, accepting both plain
+// OP_SENDINGPART and eMule OP_COMPRESSEDPART (zlib) packets while ignoring
+// asynchronous control traffic.
+func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.SendingPart, error) {
+	for {
+		p, err := readPacket(conn)
+		if err != nil {
+			return nil, err
+		}
+		switch p.Opcode {
+		case ed2k.OpSendingPart:
+			return ed2k.ParseSendingPart(p.Payload)
+		case ed2k.OpCompressedPart:
+			cp, err := ed2k.ParseCompressedPart(p.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("parse compressed part: %w", err)
+			}
+			raw, err := inflatePart(cp.Hash, expected, cp.Start, cp.Data)
+			if err != nil {
+				return nil, err
+			}
+			end := uint64(cp.Start) + uint64(len(raw)) - 1
+			if end > uint64(^uint32(0)) {
+				return nil, errors.New("compressed part range overflow")
+			}
+			return &ed2k.SendingPart{Hash: cp.Hash, Start: cp.Start, End: uint32(end), Data: raw}, nil
+		case ed2k.OpCompressedPart64:
+			cp, err := ed2k.ParseCompressedPart64(p.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("parse compressed part64: %w", err)
+			}
+			if cp.Start > uint64(^uint32(0)) {
+				return nil, errors.New("compressed part64 offset too large")
+			}
+			raw, err := inflatePart(cp.Hash, expected, uint32(cp.Start), cp.Data)
+			if err != nil {
+				return nil, err
+			}
+			end := cp.Start + uint64(len(raw)) - 1
+			if end > uint64(^uint32(0)) {
+				return nil, errors.New("compressed part64 range overflow")
+			}
+			return &ed2k.SendingPart{Hash: cp.Hash, Start: uint32(cp.Start), End: uint32(end), Data: raw}, nil
+		case ed2k.OpAnswerSources:
+			e.handleSourceExchangeAnswer(p.Payload, false)
+		case ed2k.OpAnswerSources2:
+			e.handleSourceExchangeAnswer(p.Payload, true)
+		case ed2k.OpCancelTransfer:
+			return nil, errors.New("peer cancelled the transfer")
+		case ed2k.OpFileReqAnsNoFil, ed2k.OpFileNotFound:
+			return nil, errors.New("peer does not have the file")
+		case ed2k.OpEmuleInfo, ed2k.OpEmuleInfoAnswer, ed2k.OpQueueRanking, ed2k.OpQueueRank, ed2k.OpOutOfPartReqs:
+			// Control traffic that may arrive while a part is being sent.
+		default:
+			// Ignore unsolicited control packets rather than failing the transfer.
+		}
+	}
+}
+
+func inflatePart(got, expected hash.Hash, start uint32, compressed []byte) ([]byte, error) {
+	if got != expected {
+		return nil, errors.New("block for a different file")
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, fmt.Errorf("compressed part zlib: %w", err)
+	}
+	defer zr.Close()
+	raw, err := io.ReadAll(io.LimitReader(zr, 16<<20+1))
+	if err != nil {
+		return nil, fmt.Errorf("compressed part inflate: %w", err)
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("compressed part %d empty", start)
+	}
+	if len(raw) > 16<<20 {
+		return nil, errors.New("compressed part too large")
+	}
+	return raw, nil
 }
 
 func (e *Engine) readUntilPeer(conn net.Conn, opcode byte) (*wire.Packet, error) {
