@@ -391,13 +391,6 @@ debe seguir corriendo en goroutines separadas y la UI nunca bloquearse.
 - `fakeserver`: servidor eD2k mínimo para login/búsqueda/fuentes.
 - `fakepeer`: peer que sirve un archivo con partes buenas y corruptas.
 
-### Interop
-
-- aMule/eMule en una VM o contenedor.
-- Descargar un archivo de prueba (dominio público) desde aMule.
-- Que aMule descargue de nosotros.
-- Probar con un peer que solo habla eD2k básico y con uno eMule extendido.
-- Probar Kad con un nodo real y con `nodes.dat` sembrado.
 
 ### Fuzz
 

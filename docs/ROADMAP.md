@@ -128,9 +128,4 @@ un enlace real; apps firmadas/empaquetadas.
 | Fyne en macOS | bugs de ventana | evitar `CenterOnScreen`, probar ambos temas |
 | Windows sin consola | ventanas negras | `-H=windowsgui` + `CREATE_NO_WINDOW` |
 
-## Decisiones abiertas
 
-1. Licencia: GPL-2.0+ (ecosistema, si se copia aMule) o MIT (clean-room).
-2. UI: daemon + API + Fyne, monolito Fyne, o web.
-3. v1: ¿solo eD2k o Kad también? ¿HighID o LowID?
-4. Nombre del módulo y repositorio remoto.
