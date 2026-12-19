@@ -300,8 +300,8 @@
         <div class="panel section-gap">
           <div class="toolbar">
             <div class="toolbar-left">
-              <div class="segmented">
-                <button class="active">Todas</button><button>Descargando</button><button>En cola</button><button>Completadas</button><button>Error</button>
+              <div class="segmented" id="download-filters">
+                <button class="active" data-download-filter="all">Todas</button><button data-download-filter="downloading">Descargando</button><button data-download-filter="queued">En cola</button><button data-download-filter="complete">Completadas</button><button data-download-filter="error">Error</button>
               </div>
             </div>
             <div class="toolbar-right">
@@ -311,7 +311,7 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Archivo</th><th>Red</th><th class="num">Progreso</th><th class="num">Velocidad</th><th class="num">Fuentes</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Archivo</th><th>Red</th><th class="num" data-dl-sort="progress">Progreso</th><th class="num" data-dl-sort="speed">Velocidad</th><th class="num" data-dl-sort="sources">Fuentes</th><th>Estado</th><th></th></tr></thead>
               <tbody id="downloads-body"><tr class="empty"><td colspan="7">Sin descargas todavía.</td></tr></tbody>
             </table>
           </div>

@@ -319,6 +319,10 @@
   th[data-sort]::after { content: "↕"; opacity: .3; margin-left: 4px; font-size: 9px; }
   th[data-sort].asc::after { content: "↑"; opacity: 1; }
   th[data-sort].desc::after { content: "↓"; opacity: 1; }
+  th[data-dl-sort] { cursor: pointer; user-select: none; }
+  th[data-dl-sort]::after { content: "↕"; opacity: .3; margin-left: 4px; font-size: 9px; }
+  th[data-dl-sort].asc::after { content: "↑"; opacity: 1; }
+  th[data-dl-sort].desc::after { content: "↓"; opacity: 1; }
   .pager { display: flex; align-items: center; gap: 6px; }
   .pager select { width: auto; min-height: 30px; padding: 4px 8px; }
   .pager .btn { min-width: 30px; padding: 4px 8px; }

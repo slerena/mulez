@@ -22,6 +22,9 @@ const state = {
   pollTimer: null,
   searchSortKey: "sources",
   searchSortDir: -1,
+  downloadFilter: "all",
+  downloadSortKey: "",
+  downloadSortDir: -1,
   searchPage: 1,
   searchPageSize: 50,
   searchTabs: [],
@@ -775,6 +778,51 @@ function renderDownloadSpeedChart() {
   }
 }
 
+function matchesDownloadFilter(d, filter) {
+  switch (filter) {
+    case "downloading": return ["downloading", "verifying", "fetching_metadata"].includes(d.state);
+    case "queued": return ["queued", "queued_peer", "connecting", "paused"].includes(d.state);
+    case "complete": return d.state === "complete";
+    case "error": return d.state === "error";
+    default: return true;
+  }
+}
+
+function downloadSortValue(d, key, speeds) {
+  switch (key) {
+    case "progress": return d.size ? (Number(d.done) || 0) / Number(d.size) : 0;
+    case "speed": return (speeds && speeds.get(d.hash)) || Number(d.speed) || 0;
+    case "sources": return Number(d.sources) || 0;
+    default: return 0;
+  }
+}
+
+function sortDownloads(key) {
+  if (state.downloadSortKey === key) {
+    state.downloadSortDir *= -1;
+  } else {
+    state.downloadSortKey = key;
+    state.downloadSortDir = -1;
+  }
+  renderDownloadsNow();
+}
+
+function sortedFilteredDownloads(all, speeds) {
+  const filter = state.downloadFilter || "all";
+  let list = all.filter((d) => matchesDownloadFilter(d, filter));
+  const key = state.downloadSortKey;
+  if (key) {
+    const dir = state.downloadSortDir || 1;
+    list = list.slice().sort((a, b) => {
+      const av = downloadSortValue(a, key, speeds);
+      const bv = downloadSortValue(b, key, speeds);
+      if (av === bv) return String(a.name || a.hash || "").localeCompare(String(b.name || b.hash || ""));
+      return (av - bv) * dir;
+    });
+  }
+  return list;
+}
+
 function renderDownloadsNow() {
   const all = state.downloads || [];
   const speeds = new Map();
@@ -825,28 +873,46 @@ function renderDownloadsNow() {
 
   const table = $("downloads-body");
   if (table) {
+    document.querySelectorAll("#download-filters [data-download-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.downloadFilter === (state.downloadFilter || "all"));
+    });
+    document.querySelectorAll("th[data-dl-sort]").forEach((th) => {
+      th.classList.toggle("asc", th.dataset.dlSort === state.downloadSortKey && state.downloadSortDir > 0);
+      th.classList.toggle("desc", th.dataset.dlSort === state.downloadSortKey && state.downloadSortDir < 0);
+    });
+    const visible = sortedFilteredDownloads(all, speeds);
     const existing = new Map([...table.querySelectorAll("tr[data-row]")].map((tr) => [tr.dataset.row, tr]));
     const seen = new Set();
-    for (const d of all) {
-      const speed = speeds.get(d.hash) || 0;
-      let tr = existing.get(d.hash);
-      if (!tr) {
-        tr = document.createElement("tr");
-        tr.dataset.row = d.hash;
-        tr.dataset.actionState = `${d.state}:${d.seeding ? "1" : "0"}`;
-        tr.innerHTML = downloadRowHTML(d, speed);
-        table.appendChild(tr);
-      } else {
-        updateDownloadRow(tr, d, speed);
+    const empty = table.querySelector("tr.empty");
+    if (!visible.length) {
+      for (const [, tr] of existing) tr.remove();
+      if (!empty) {
+        const row = document.createElement("tr");
+        row.className = "empty";
+        row.innerHTML = `<td colspan="7"></td>`;
+        table.appendChild(row);
       }
-      seen.add(d.hash);
-    }
-    for (const [hash, tr] of existing) if (!seen.has(hash)) tr.remove();
-    if (!all.length && !table.querySelector("tr.empty")) {
-      table.innerHTML = `<tr class="empty"><td colspan="6">Sin descargas todavía.</td></tr>`;
-    } else if (all.length) {
-      const empty = table.querySelector("tr.empty");
+      const emptyRow = table.querySelector("tr.empty");
+      if (emptyRow && emptyRow.firstElementChild) {
+        emptyRow.firstElementChild.textContent = all.length ? "No hay descargas con este filtro." : "Sin descargas todavía.";
+      }
+    } else {
       if (empty) empty.remove();
+      for (const d of visible) {
+        const speed = speeds.get(d.hash) || 0;
+        let tr = existing.get(d.hash);
+        if (!tr) {
+          tr = document.createElement("tr");
+          tr.dataset.row = d.hash;
+          tr.dataset.actionState = `${d.state}:${d.seeding ? "1" : "0"}`;
+          tr.innerHTML = downloadRowHTML(d, speed);
+        } else {
+          updateDownloadRow(tr, d, speed);
+        }
+        table.appendChild(tr);
+        seen.add(d.hash);
+      }
+      for (const [hash, tr] of existing) if (!seen.has(hash)) tr.remove();
     }
   }
 
@@ -3713,6 +3779,11 @@ $("downloads-body").addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-row]");
   if (row) openDownload(row.dataset.row);
 });
+document.querySelectorAll("#download-filters [data-download-filter]").forEach((btn) => btn.addEventListener("click", () => {
+  state.downloadFilter = btn.dataset.downloadFilter || "all";
+  renderDownloadsNow();
+}));
+document.querySelectorAll("th[data-dl-sort]").forEach((th) => th.addEventListener("click", () => sortDownloads(th.dataset.dlSort)));
 $("download-modal").addEventListener("click", (e) => {
   if (e.target === $("download-modal")) { closeDownload(); return; }
   const btn = e.target.closest("button");
