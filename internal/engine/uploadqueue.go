@@ -13,24 +13,68 @@ import (
 
 // uploadTicket represents one peer waiting for (or holding) an upload slot.
 type uploadTicket struct {
-	conn     net.Conn
-	ip       string
-	user     hash.Hash
-	hash     hash.Hash
-	score    float64
-	seq      uint64
-	ready    chan struct{}
-	canceled bool
-	active   bool
+	conn      net.Conn
+	ip        string
+	user      hash.Hash
+	hash      hash.Hash
+	score     float64
+	seq       uint64
+	friend    bool
+	grantedAt time.Time
+	ready     chan struct{}
+	canceled  bool
+	active    bool
 }
 
-func (e *Engine) uploadTicketScore(user hash.Hash, ip string, h hash.Hash) float64 {
+// uploadSlotSlice is the maximum time an active upload keeps its slot while
+// other peers are waiting. Afterwards the connection yields so the queue can
+// advance and credits are shared more fairly.
+var uploadSlotSlice = 15 * time.Minute
+
+func friendReservedSlots(maxSlots int) int {
+	if maxSlots >= 16 {
+		return 2
+	}
+	return 1
+}
+
+func powerShareFactorLocked(d *Download) float64 {
+	if d == nil || d.State != DownloadComplete {
+		return 1
+	}
+	boost := 1.0
+	sources := len(d.Sources)
+	switch {
+	case sources == 0:
+		boost += 0.25
+	case sources <= 3:
+		boost += 0.75
+	case sources <= 8:
+		boost += 0.45
+	case sources <= 20:
+		boost += 0.2
+	}
+	parts := len(d.Parts)
+	switch {
+	case parts >= 20:
+		boost += 0.25
+	case parts >= 5:
+		boost += 0.1
+	}
+	if boost > 2 {
+		boost = 2
+	}
+	return boost
+}
+
+func (e *Engine) uploadTicketScore(user hash.Hash, ip string, h hash.Hash) (score float64, friend bool) {
 	ratio := 1.0
 	if e.credits != nil {
 		ratio = e.credits.Ratio(user, ip)
+		friend = e.credits.IsFriend(user, ip)
 	}
 	fileFactor := 1.0
-	if d := e.findDownload(h); d != nil {
+	if d := e.findSharedFile(h); d != nil {
 		d.mu.RLock()
 		switch normalizePriority(d.Priority) {
 		case "high":
@@ -38,9 +82,15 @@ func (e *Engine) uploadTicketScore(user hash.Hash, ip string, h hash.Hash) float
 		case "low":
 			fileFactor = 0.75
 		}
+		if e.powerShareEnabled.Load() {
+			fileFactor *= powerShareFactorLocked(d)
+		}
 		d.mu.RUnlock()
 	}
-	return ratio * fileFactor
+	if friend {
+		fileFactor *= 10
+	}
+	return ratio * fileFactor, friend
 }
 
 func (e *Engine) uploadRankLocked(t *uploadTicket) uint16 {
@@ -74,23 +124,29 @@ func (e *Engine) acquireUploadTicket(c net.Conn, h hash.Hash, users ...hash.Hash
 		perIP = 2
 	}
 	ip := remoteIP(c)
-	score := e.uploadTicketScore(user, ip, h)
+	score, friend := e.uploadTicketScore(user, ip, h)
+	reserved := friendReservedSlots(maxSlots)
 
 	e.uploadQueueMu.Lock()
 	defer e.uploadQueueMu.Unlock()
 	e.uploadSeq++
 	seq := e.uploadSeq
-	if e.uploadActive < maxSlots && e.uploadByIP[ip] < perIP {
+	canGrant := e.uploadByIP[ip] < perIP &&
+		(e.uploadActive < maxSlots || (friend && e.uploadActive < maxSlots+reserved))
+	if canGrant {
 		e.uploadActive++
 		e.uploadByIP[ip]++
-		t := &uploadTicket{conn: c, ip: ip, user: user, hash: h, score: score, seq: seq, ready: make(chan struct{}), active: true}
+		t := &uploadTicket{
+			conn: c, ip: ip, user: user, hash: h, score: score, seq: seq,
+			friend: friend, grantedAt: time.Now(), ready: make(chan struct{}), active: true,
+		}
 		close(t.ready)
 		return t, 0, true
 	}
 	if len(e.uploadQueue) >= 5000 {
 		return nil, 0, false
 	}
-	t := &uploadTicket{conn: c, ip: ip, user: user, hash: h, score: score, seq: seq, ready: make(chan struct{})}
+	t := &uploadTicket{conn: c, ip: ip, user: user, hash: h, score: score, seq: seq, friend: friend, ready: make(chan struct{})}
 	e.uploadQueue = append(e.uploadQueue, t)
 	return t, e.uploadRankLocked(t), false
 }
@@ -142,11 +198,16 @@ func (e *Engine) releaseUploadTicket(t *uploadTicket) {
 		}
 	}
 	e.mu.RLock()
+	maxSlots := e.cfg.MaxUploadSlots
 	perIP := e.cfg.MaxUploadsPerIP
 	e.mu.RUnlock()
+	if maxSlots < 1 {
+		maxSlots = 8
+	}
 	if perIP < 1 {
 		perIP = 2
 	}
+	reserved := friendReservedSlots(maxSlots)
 	kept := e.uploadQueue[:0]
 	for _, next := range e.uploadQueue {
 		if !next.canceled {
@@ -157,6 +218,10 @@ func (e *Engine) releaseUploadTicket(t *uploadTicket) {
 	bestIdx := -1
 	for i, next := range e.uploadQueue {
 		if e.uploadByIP[next.ip] >= perIP {
+			continue
+		}
+		canUse := e.uploadActive < maxSlots || (next.friend && e.uploadActive < maxSlots+reserved)
+		if !canUse {
 			continue
 		}
 		if bestIdx < 0 || next.score > e.uploadQueue[bestIdx].score ||
@@ -170,6 +235,7 @@ func (e *Engine) releaseUploadTicket(t *uploadTicket) {
 		e.uploadActive++
 		e.uploadByIP[next.ip]++
 		next.active = true
+		next.grantedAt = time.Now()
 		close(next.ready)
 	}
 	ordered := append([]*uploadTicket(nil), e.uploadQueue...)
@@ -192,6 +258,20 @@ func (e *Engine) releaseUploadTicket(t *uploadTicket) {
 			_ = sendPeer(u.conn, wire.ProtocolEMule, ed2k.OpQueueRanking, rank[:])
 		}()
 	}
+}
+
+// uploadTicketExpired reports whether an active slot has used its fair slice
+// while other peers are waiting for a slot.
+func (e *Engine) uploadTicketExpired(t *uploadTicket) bool {
+	if t == nil {
+		return false
+	}
+	e.uploadQueueMu.Lock()
+	defer e.uploadQueueMu.Unlock()
+	if !t.active || t.grantedAt.IsZero() {
+		return false
+	}
+	return time.Since(t.grantedAt) >= uploadSlotSlice && len(e.uploadQueue) > 0
 }
 
 // cancelUploadTicket removes a waiter or releases an active slot.

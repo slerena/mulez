@@ -34,6 +34,7 @@ type CreditState struct {
 	Downloaded uint64    `json:"downloaded,omitempty"`
 	PublicKey  string    `json:"public_key,omitempty"`
 	LastSeen   time.Time `json:"last_seen,omitempty"`
+	Friend     bool      `json:"friend,omitempty"`
 }
 
 // KadContactState is a persisted Kad routing contact.

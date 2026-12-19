@@ -39,6 +39,7 @@
   <symbol id="i-move" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/><path d="m9 5-4 4 4 4M15 11l4 4-4 4"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-credits" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></symbol>
 </svg>
 
 <div class="app">
@@ -60,6 +61,7 @@
       <button class="nav-item" data-view="subtitles"><svg class="icon"><use href="#i-subtitles"/></svg><span class="label">Subtítulos</span></button>
       <button class="nav-item" data-view="play"><svg class="icon"><use href="#i-play"/></svg><span class="label">Reproducir</span></button>
       <button class="nav-item" data-view="shared" data-admin-only><svg class="icon"><use href="#i-share"/></svg><span class="label">Compartidos</span></button>
+      <button class="nav-item" data-view="credits"><svg class="icon"><use href="#i-credits"/></svg><span class="label">Créditos</span></button>
       <button class="nav-item" data-view="servers" data-admin-only><svg class="icon"><use href="#i-server"/></svg><span class="label">Servidores</span></button>
       <div class="nav-label" style="margin-top:10px">Sistema</div>
       <button class="nav-item" data-view="events"><svg class="icon"><use href="#i-activity"/></svg><span class="label">Eventos</span><span class="nav-badge" id="nav-events">0</span></button>
@@ -421,6 +423,41 @@
         </div>
       </section>
 
+      <!-- CRÉDITOS -->
+      <section class="screen" data-screen="credits">
+        <div class="panel">
+          <div class="toolbar">
+            <div class="toolbar-left"><strong style="font-size:12px">Créditos eMule</strong><span class="status ok" id="credits-state"><span class="dot green"></span>SUI activo</span><span class="hint" id="credits-summary">—</span></div>
+            <div class="toolbar-right">
+              <label class="search-filter"><svg class="icon"><use href="#i-search"/></svg><input id="credits-filter" placeholder="Filtrar peer…" autocomplete="off"></label>
+              <button class="btn small ghost" id="credits-refresh"><svg class="icon"><use href="#i-refresh"/></svg>Refrescar</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="grid kpis">
+              <div class="panel kpi"><div class="top"><span>Subido a peers</span><svg class="icon"><use href="#i-upload"/></svg></div><div class="value" id="credits-uploaded">0 B</div><div class="note">total acumulado</div></div>
+              <div class="panel kpi"><div class="top"><span>Bajado de peers</span><svg class="icon"><use href="#i-download"/></svg></div><div class="value" id="credits-downloaded">0 B</div><div class="note">total acumulado</div></div>
+              <div class="panel kpi"><div class="top"><span>SUI verificados</span><svg class="icon"><use href="#i-credits"/></svg></div><div class="value" id="credits-verified">0</div><div class="note">con firma verificada</div></div>
+              <div class="panel kpi"><div class="top"><span>Amigos</span><svg class="icon"><use href="#i-share"/></svg></div><div class="value" id="credits-friends">0</div><div class="note">prioridad y slot reservado</div></div>
+            </div>
+            <div class="credits-identity">
+              <div class="item"><span class="label">Huella de nuestra clave SUI</span><span class="value mono" id="credits-key-fp">—</span></div>
+              <div class="item"><span class="label">User hash</span><span class="value mono" id="credits-user-hash">—</span></div>
+              <div class="item"><span class="label">Política de créditos</span><span class="value" id="credits-strict">—</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel section-gap">
+          <div class="panel-head"><h2>Peers con crédito</h2><span class="hint" id="credits-peers-hint">—</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Peer</th><th>Identidad</th><th class="num">Subido</th><th class="num">Bajado</th><th class="num">Ratio</th><th class="num">Factor de cola</th><th class="num">Visto</th><th></th></tr></thead>
+              <tbody id="credits-body"><tr class="empty"><td colspan="8">Sin créditos registrados todavía.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- SERVIDORES -->
       <section class="screen" data-screen="servers">
         <div class="page-tabs server-tabs"><button class="page-tab active" data-server-tab="ed2k">eD2k</button><button class="page-tab" data-server-tab="kad">Kad</button></div>
@@ -540,6 +577,8 @@
               <div class="field"><label>Slots de subida</label><input id="set-upload-slots" inputmode="numeric"></div>
               <div class="field"><label>Subidas por IP</label><input id="set-uploads-per-ip" inputmode="numeric"></div>
               <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Compartir descargas completadas</strong><span>Los archivos verificados se publican en la red.</span></div><button class="switch on" id="set-share" aria-label="Compartir"></button></div>
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>PowerShare</strong><span>Prioriza archivos con pocas fuentes y da más crédito a compartirlos.</span></div><button class="switch on" id="set-powershare" aria-label="PowerShare"></button></div>
+              <div class="toggle-row" style="grid-column:1/-1"><div class="txt"><strong>Créditos solo con SUI verificado</strong><span>Ignora créditos de peers sin identificación segura eMule.</span></div><button class="switch" id="set-credits-sui" aria-label="Créditos solo con SUI verificado"></button></div>
             </div>
           </div>
           <div class="panel">

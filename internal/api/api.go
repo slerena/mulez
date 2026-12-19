@@ -88,6 +88,8 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/auth/password", a.changePassword)
 	protected.HandleFunc("GET /api/status", a.status)
 	protected.HandleFunc("GET /api/host-metrics", a.hostMetrics)
+	protected.HandleFunc("GET /api/credits", a.credits)
+	protected.HandleFunc("POST /api/credits/friend", a.adminOnly(a.setCreditFriend))
 	protected.HandleFunc("GET /api/servers", a.servers)
 	protected.HandleFunc("POST /api/servers/update", a.adminOnly(a.updateServers))
 	protected.HandleFunc("POST /api/connect", a.adminOnly(a.connect))
@@ -237,6 +239,31 @@ func (a *API) hostMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.hostStats.Snapshot())
+}
+
+func (a *API) credits(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.e.Credits())
+}
+
+func (a *API) setCreditFriend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		User   string `json:"user"`
+		Friend bool   `json:"friend"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	user, err := hash.Parse(req.User)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user hash")
+		return
+	}
+	if err := a.e.SetCreditFriend(user, req.Friend); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.e.Credits())
 }
 
 type connectRequest struct {

@@ -17,7 +17,7 @@ import (
 	"sync"
 )
 
-const CurrentVersion = 4
+const CurrentVersion = 5
 
 type Settings struct {
 	Version              int    `json:"version"`
@@ -38,6 +38,8 @@ type Settings struct {
 	DownloadLimitKBps    int    `json:"download_limit_kbps"`
 	UploadLimitKBps      int    `json:"upload_limit_kbps"`
 	ShareCompleted       bool   `json:"share_completed"`
+	PowerShare           bool   `json:"powershare"`
+	CreditsRequireSUI    bool   `json:"credits_require_sui"`
 	Server               string `json:"server,omitempty"`
 	ServerMet            string `json:"server_met,omitempty"`
 	Theme                string `json:"theme"`
@@ -81,6 +83,8 @@ func Defaults() Settings {
 		MaxUploadsPerIP:      2,
 		ReaskIntervalSeconds: 60,
 		ShareCompleted:       true,
+		PowerShare:           true,
+		CreditsRequireSUI:    false,
 		Theme:                "dark",
 		Language:             "es",
 		TorrentDownloadDir:   "./downloads/torrents",
@@ -142,7 +146,12 @@ func Open(path string, defaults Settings) (*Store, error) {
 	if st.Version < 4 {
 		// v4 introduced the separate partial-download directory. Leave it
 		// empty so mergeDefaults can apply the instance's data directory.
-		st.Version = CurrentVersion
+		st.Version = 4
+	}
+	if st.Version < 5 {
+		// v5 introduced PowerShare and strict SUI-only credits.
+		st.PowerShare = true
+		st.Version = 5
 	}
 	mergeDefaults(&st, defaults)
 	if err := Validate(st); err != nil {

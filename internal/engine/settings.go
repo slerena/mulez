@@ -34,6 +34,9 @@ func (e *Engine) ApplySettings(st settings.Settings) []string {
 	if st.MaxIncomingPerIP > 0 {
 		e.cfg.MaxIncomingPerIP = st.MaxIncomingPerIP
 	}
+	if st.MaxUploadSlots > 0 {
+		e.cfg.MaxUploadSlots = st.MaxUploadSlots
+	}
 	if st.MaxUploadsPerIP > 0 {
 		e.cfg.MaxUploadsPerIP = st.MaxUploadsPerIP
 	}
@@ -41,7 +44,14 @@ func (e *Engine) ApplySettings(st settings.Settings) []string {
 		e.cfg.ReaskInterval = time.Duration(st.ReaskIntervalSeconds) * time.Second
 	}
 	e.cfg.DisableSharing = !st.ShareCompleted
+	e.cfg.PowerShare = st.PowerShare
+	e.cfg.CreditsRequireSUI = st.CreditsRequireSUI
 	e.mu.Unlock()
+
+	e.powerShareEnabled.Store(st.PowerShare)
+	if e.credits != nil {
+		e.credits.SetRequireSUI(st.CreditsRequireSUI)
+	}
 
 	e.downLimiter.setKBps(st.DownloadLimitKBps)
 	e.upLimiter.setKBps(st.UploadLimitKBps)

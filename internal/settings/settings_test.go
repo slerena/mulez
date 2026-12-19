@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -107,5 +108,29 @@ func TestTempDirDefaultsAndValidation(t *testing.T) {
 	st.TempDir = st.DownloadDir
 	if err := Validate(st); err == nil {
 		t.Fatal("expected temp/download conflict")
+	}
+}
+
+func TestV4MigrationEnablesPowerShare(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	def := Defaults()
+	st := def
+	st.Version = 4
+	st.PowerShare = false
+	st.CreditsRequireSUI = false
+	if err := (&Store{path: path, cur: def}).Set(def); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a v4 file written before PowerShare existed.
+	if err := os.WriteFile(path, []byte(`{"version":4,"client_name":"MuleZ","listen_addr":"0.0.0.0:12000","udp_port":12003,"api_addr":"0.0.0.0:8080","download_dir":"./downloads","temp_dir":"./temporal","max_peers_per_file":4,"max_incoming_connections":128,"max_incoming_per_ip":8,"max_upload_slots":8,"max_uploads_per_ip":2,"reask_interval_seconds":60,"share_completed":true,"theme":"dark","language":"es"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Get()
+	if got.Version != CurrentVersion || !got.PowerShare || got.CreditsRequireSUI {
+		t.Fatalf("v4 migration = %+v", got)
 	}
 }

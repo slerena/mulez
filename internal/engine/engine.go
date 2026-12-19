@@ -39,6 +39,8 @@ type Config struct {
 	DownloadLimitKBps int
 	UploadLimitKBps   int
 	DisableSharing    bool
+	PowerShare        bool
+	CreditsRequireSUI bool
 	ForceClientID     uint32
 	UserHash          hash.Hash
 	DownloadDir       string
@@ -148,6 +150,7 @@ type Engine struct {
 	sourceDown            map[string]time.Time
 	lastSourceRequest     map[hash.Hash]time.Time
 	debugEvents           atomic.Bool
+	powerShareEnabled     atomic.Bool
 	uploadMu              sync.Mutex
 	uploads               map[net.Conn]*uploadSession
 	shareMu               sync.Mutex
@@ -289,6 +292,10 @@ func New(cfg Config) *Engine {
 		cfg.UserHash = randomHash()
 	}
 	e.cfg = cfg
+	e.powerShareEnabled.Store(cfg.PowerShare)
+	if e.credits != nil {
+		e.credits.SetRequireSUI(cfg.CreditsRequireSUI)
+	}
 	if statePathExplicit {
 		keyPath := filepath.Join(filepath.Dir(cfg.StatePath), "secureident.key")
 		if key, err := identity.LoadOrCreateKey(keyPath); err == nil {
@@ -396,7 +403,7 @@ func (e *Engine) persist() {
 		for _, c := range e.credits.Snapshot() {
 			st.Credits = append(st.Credits, store.CreditState{
 				User: c.User.String(), Uploaded: c.Uploaded, Downloaded: c.Downloaded,
-				PublicKey: hex.EncodeToString(c.PublicKey), LastSeen: c.LastSeen,
+				PublicKey: hex.EncodeToString(c.PublicKey), LastSeen: c.LastSeen, Friend: c.Friend,
 			})
 		}
 	}
@@ -504,7 +511,7 @@ func (e *Engine) restoreState(st store.State) {
 			key, _ := hex.DecodeString(cs.PublicKey)
 			credits = append(credits, identity.Credit{
 				User: u, Uploaded: cs.Uploaded, Downloaded: cs.Downloaded,
-				PublicKey: key, LastSeen: cs.LastSeen,
+				PublicKey: key, LastSeen: cs.LastSeen, Friend: cs.Friend,
 			})
 		}
 		e.credits = identity.NewLedger(credits)

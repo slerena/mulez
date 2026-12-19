@@ -191,3 +191,59 @@ func TestSecureIdentVersionFromClassicCompactTag(t *testing.T) {
 		t.Fatalf("secure ident version = %d", got)
 	}
 }
+
+func TestSendHelloAdvertisesSUIAndUDPPort(t *testing.T) {
+	e := testServerEngine(t)
+	e.cfg.UDPPort = 12003
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	done := make(chan error, 1)
+	go func() { done <- e.sendHello(server) }()
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	p, err := wire.ReadTCP(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if p.Opcode != ed2k.OpHello {
+		t.Fatalf("opcode=%#x", p.Opcode)
+	}
+	hello, err := ed2k.ParseHello(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secureIdentVersionFromTags(hello.Tags) == 0 {
+		t.Fatal("outgoing hello does not advertise SUI")
+	}
+	if got := tagUint(hello.Tags, ed2k.TagClientUDPPorts); got != 12003 {
+		t.Fatalf("UDP port tag = %d", got)
+	}
+}
+
+func TestCreditsSnapshotAndFriend(t *testing.T) {
+	e := testServerEngine(t)
+	peer := hash.Sum([]byte("credit-peer"))
+	e.credits.SetFriend(peer, true, time.Now())
+	key, err := identity.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.credits.OnIdentified(peer, "1.2.3.4", key.PublicKey(), time.Now())
+	e.credits.OnTransferred(peer, "1.2.3.4", 0, 4_000_000)
+	seen := e.Credits()
+	if seen.PublicKeyFingerprint == "" {
+		t.Fatal("missing local SUI fingerprint")
+	}
+	if len(seen.Peers) != 1 || !seen.Peers[0].Friend || !seen.Peers[0].Identified || seen.Peers[0].QueueFactor <= 10 {
+		t.Fatalf("credits snapshot = %+v", seen)
+	}
+	if err := e.SetCreditFriend(peer, false); err != nil {
+		t.Fatal(err)
+	}
+	if e.Credits().FriendCount != 0 {
+		t.Fatal("friend was not removed")
+	}
+}

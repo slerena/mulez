@@ -981,3 +981,18 @@ body:not(.is-admin) .admin-action { display:none !important; }
   .dl-row { grid-template-columns: minmax(0, 1fr) 90px; }
   .dl-row .speed-current { display: none; }
 }
+
+/* Credits and Secure User Identification */
+.credits-identity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.credits-identity .item { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.credits-identity .label { color: var(--faint); font-size: 9px; letter-spacing: .09em; text-transform: uppercase; font-weight: 700; }
+.credits-identity .value { color: var(--text); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.credits-identity .value.mono { font-family: var(--mono); font-size: 10.5px; }
+#credits-body tr.friend { background: rgba(76, 141, 255, .055); }
+#credits-body .credit-peer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#credits-body .credit-main { font-family: var(--mono); font-size: 10.5px; color: var(--text); }
+#credits-body .credit-sub { color: var(--faint); font-size: 9.5px; margin-top: 2px; font-family: var(--mono); }
+@media (max-width: 760px) {
+  .credits-identity { grid-template-columns: 1fr; }
+  #credits-body .credit-sub { display: none; }
+}

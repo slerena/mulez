@@ -18,6 +18,7 @@ type Credit struct {
 	Downloaded uint64    `json:"downloaded"`
 	PublicKey  []byte    `json:"public_key,omitempty"`
 	LastSeen   time.Time `json:"last_seen,omitempty"`
+	Friend     bool      `json:"friend,omitempty"`
 }
 
 type account struct {
@@ -30,6 +31,7 @@ type account struct {
 type Ledger struct {
 	mu       sync.Mutex
 	accounts map[hash.Hash]*account
+	strict   bool
 }
 
 // NewLedger loads persisted credits. Entries not seen for 150 days are dropped
@@ -66,8 +68,61 @@ func canonicalIP(ip string) string {
 	return ip
 }
 
-func (a *account) trusted(ip string) bool {
-	return len(a.credit.PublicKey) == 0 || (a.verifiedIP != "" && a.verifiedIP == canonicalIP(ip))
+func (a *account) trusted(ip string, strict bool) bool {
+	if len(a.credit.PublicKey) == 0 {
+		return !strict
+	}
+	return a.verifiedIP != "" && a.verifiedIP == canonicalIP(ip)
+}
+
+// SetRequireSUI controls whether credits from peers without a verified SUI
+// signature are ignored.
+func (l *Ledger) SetRequireSUI(require bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.strict = require
+	l.mu.Unlock()
+}
+
+// RequireSUI reports whether only SUI-verified peers accumulate credits.
+func (l *Ledger) RequireSUI() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.strict
+}
+
+// SetFriend marks or unmarks a user hash as a trusted friend. Friends get a
+// queue priority boost and can use the reserved upload slots.
+func (l *Ledger) SetFriend(user hash.Hash, friend bool, now time.Time) {
+	if l == nil || user.IsZero() {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	l.mu.Lock()
+	a := l.accountLocked(user)
+	a.credit.Friend = friend
+	if a.credit.LastSeen.IsZero() || now.After(a.credit.LastSeen) {
+		a.credit.LastSeen = now
+	}
+	l.mu.Unlock()
+}
+
+// IsFriend reports whether the peer is a friend trusted from this address.
+func (l *Ledger) IsFriend(user hash.Hash, ip string) bool {
+	if l == nil || user.IsZero() {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok := l.accounts[user]
+	return ok && a.credit.Friend && a.trusted(ip, false)
 }
 
 // OnHello records that the user greeted us.
@@ -140,7 +195,7 @@ func (l *Ledger) OnTransferred(user hash.Hash, ip string, uploadedToThem, downlo
 	defer l.mu.Unlock()
 	a := l.accountLocked(user)
 	a.credit.LastSeen = time.Now()
-	if !a.trusted(ip) {
+	if !a.trusted(ip, l.strict) {
 		return
 	}
 	if uploadedToThem > 0 {
@@ -154,14 +209,8 @@ func (l *Ledger) OnTransferred(user hash.Hash, ip string, uploadedToThem, downlo
 // Ratio returns the upload queue score multiplier for a peer, from 1 to 10.
 // It follows eMule's credits formula: peers that uploaded more to us while we
 // uploaded less to them are served sooner.
-func (l *Ledger) Ratio(user hash.Hash, ip string) float64 {
-	if l == nil || user.IsZero() {
-		return 1
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	a, ok := l.accounts[user]
-	if !ok || !a.trusted(ip) || a.credit.Downloaded < 1_000_000 {
+func ratioLocked(a *account) float64 {
+	if a == nil || a.credit.Downloaded < 1_000_000 {
 		return 1
 	}
 	ratio := 10.0
@@ -170,6 +219,62 @@ func (l *Ledger) Ratio(user hash.Hash, ip string) float64 {
 	}
 	ratio = math.Min(ratio, math.Sqrt(float64(a.credit.Downloaded)/1048576+2))
 	return math.Max(1, math.Min(10, ratio))
+}
+
+func (l *Ledger) Ratio(user hash.Hash, ip string) float64 {
+	if l == nil || user.IsZero() {
+		return 1
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok := l.accounts[user]
+	if !ok || !a.trusted(ip, l.strict) {
+		return 1
+	}
+	return ratioLocked(a)
+}
+
+// AccountView is the public credit summary for one peer.
+type AccountView struct {
+	Credit
+	Identified bool
+	Ratio      float64
+}
+
+// Accounts returns every peer with credit history, SUI identity or friend flag.
+func (l *Ledger) Accounts() []AccountView {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]AccountView, 0, len(l.accounts))
+	for _, a := range l.accounts {
+		c := a.credit
+		if c.Uploaded == 0 && c.Downloaded == 0 && !c.Friend && len(c.PublicKey) == 0 {
+			continue
+		}
+		c.PublicKey = bytes.Clone(c.PublicKey)
+		ratio := 1.0
+		if a.trusted(a.verifiedIP, l.strict) {
+			ratio = ratioLocked(a)
+		}
+		out = append(out, AccountView{
+			Credit:     c,
+			Identified: len(c.PublicKey) > 0 && a.verifiedIP != "",
+			Ratio:      ratio,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Ratio != out[j].Ratio {
+			return out[i].Ratio > out[j].Ratio
+		}
+		if out[i].Downloaded != out[j].Downloaded {
+			return out[i].Downloaded > out[j].Downloaded
+		}
+		return bytes.Compare(out[i].User[:], out[j].User[:]) < 0
+	})
+	return out
 }
 
 // Snapshot returns the persisted view of users with transfer history.
@@ -181,7 +286,7 @@ func (l *Ledger) Snapshot() []Credit {
 	defer l.mu.Unlock()
 	out := make([]Credit, 0, len(l.accounts))
 	for _, a := range l.accounts {
-		if a.credit.Uploaded == 0 && a.credit.Downloaded == 0 {
+		if a.credit.Uploaded == 0 && a.credit.Downloaded == 0 && !a.credit.Friend && len(a.credit.PublicKey) == 0 {
 			continue
 		}
 		c := a.credit

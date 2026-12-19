@@ -1363,7 +1363,7 @@ func (e *Engine) PublishKad(h hash.Hash) {
 	if k == nil {
 		return
 	}
-	d := e.findDownload(h)
+	d := e.findSharedFile(h)
 	if d == nil {
 		return
 	}

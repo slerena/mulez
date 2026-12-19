@@ -156,6 +156,8 @@ func main() {
 		DownloadLimitKBps: cfg.DownloadLimitKBps,
 		UploadLimitKBps:   cfg.UploadLimitKBps,
 		DisableSharing:    !cfg.ShareCompleted,
+		PowerShare:        cfg.PowerShare,
+		CreditsRequireSUI: cfg.CreditsRequireSUI,
 		DownloadDir:       cfg.DownloadDir,
 		TempDir:           cfg.TempDir,
 		ShareDirs:         []string{cfg.TorrentDownloadDir},

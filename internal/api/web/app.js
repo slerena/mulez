@@ -13,6 +13,8 @@ const state = {
   netTimer: null,
   hostMetrics: null,
   hostMetricsTimer: null,
+  credits: null,
+  creditsTimer: null,
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
@@ -1687,6 +1689,90 @@ async function toggleSharedFile(hash, paused) {
   } catch (err) { toast(err.message); }
 }
 
+function creditDate(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 2000) return "—";
+  return d.toLocaleString(mzLocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function renderCredits() {
+  const c = state.credits;
+  if (!c) return;
+  const peers = c.peers || [];
+  const filterEl = $("credits-filter");
+  const filter = ((filterEl && filterEl.value) || "").trim().toLowerCase();
+  const shown = peers.filter((p) => !filter ||
+    String(p.user || "").toLowerCase().includes(filter) ||
+    String(p.key_fingerprint || "").toLowerCase().includes(filter));
+  if ($("credits-summary")) {
+    $("credits-summary").textContent = `${peers.length} peer${peers.length === 1 ? "" : "s"} · ${c.identified_count || 0} SUI · ${c.powershare ? "PowerShare activo" : "PowerShare desactivado"}`;
+  }
+  const stateEl = $("credits-state");
+  if (stateEl) {
+    const active = !!c.public_key_fingerprint;
+    stateEl.className = `status ${active ? "ok" : "warn"}`;
+    stateEl.innerHTML = `<span class="dot ${active ? "green" : "amber"}"></span>${active ? "SUI activo" : "SUI sin clave"}`;
+  }
+  if ($("credits-uploaded")) $("credits-uploaded").textContent = formatBytes(c.total_uploaded || 0);
+  if ($("credits-downloaded")) $("credits-downloaded").textContent = formatBytes(c.total_downloaded || 0);
+  if ($("credits-verified")) $("credits-verified").textContent = c.identified_count || 0;
+  if ($("credits-friends")) $("credits-friends").textContent = c.friend_count || 0;
+  if ($("credits-key-fp")) {
+    $("credits-key-fp").textContent = c.public_key_fingerprint ? shortHash(c.public_key_fingerprint) : "—";
+    $("credits-key-fp").title = c.public_key_fingerprint || "";
+  }
+  if ($("credits-user-hash")) {
+    $("credits-user-hash").textContent = c.user_hash ? shortHash(c.user_hash) : "—";
+    $("credits-user-hash").title = c.user_hash || "";
+  }
+  if ($("credits-strict")) {
+    $("credits-strict").innerHTML = c.require_sui
+      ? `<span class="status ok"><span class="dot green"></span>Solo SUI verificado</span>`
+      : `<span class="status"><span class="dot"></span>Todos los peers</span>`;
+  }
+  if ($("credits-peers-hint")) $("credits-peers-hint").textContent = `${shown.length} de ${peers.length} peers`;
+  const body = $("credits-body");
+  if (!body) return;
+  body.innerHTML = shown.length
+    ? shown.map((p) => {
+      const identity = p.identified
+        ? `<span class="status ok"><span class="dot"></span>SUI verificado</span>`
+        : (p.has_public_key ? `<span class="status warn"><span class="dot"></span>Pendiente SUI</span>` : `<span class="status"><span class="dot"></span>Sin SUI</span>`);
+      const friendTag = p.friend ? `<span class="pill">Amigo</span>` : "";
+      const keyText = p.key_fingerprint ? `clave ${shortHash(p.key_fingerprint)}` : "sin clave SUI";
+      return `<tr class="${p.friend ? "friend" : ""}">
+        <td><div class="credit-main" title="${escapeHTML(p.user)}">${escapeHTML(shortHash(p.user))}</div><div class="credit-sub">${escapeHTML(keyText)}</div></td>
+        <td><div class="credit-peer">${identity}${friendTag}</div></td>
+        <td class="num">${formatBytes(p.uploaded || 0)}</td>
+        <td class="num">${formatBytes(p.downloaded || 0)}</td>
+        <td class="num">${fmtDec(p.ratio || 1, 2)}×</td>
+        <td class="num" style="color:${p.friend ? "var(--accent)" : "var(--text)"};font-weight:700">${fmtDec(p.queue_factor || 1, 2)}×</td>
+        <td class="num">${escapeHTML(creditDate(p.last_seen))}</td>
+        <td class="actions"><button class="btn small ghost admin-action" data-credit-friend="${escapeHTML(p.user)}" data-friend="${p.friend ? "1" : "0"}">${p.friend ? "Quitar amigo" : "Hacer amigo"}</button></td>
+      </tr>`;
+    }).join("")
+    : `<tr class="empty"><td colspan="8">${peers.length ? "No hay peers que coincidan con el filtro." : "Sin créditos registrados todavía."}</td></tr>`;
+}
+
+async function refreshCredits() {
+  try {
+    state.credits = await api("/api/credits");
+    renderCredits();
+  } catch (_) {}
+}
+
+async function toggleCreditFriend(user, friend) {
+  try {
+    state.credits = await api("/api/credits/friend", {
+      method: "POST",
+      body: JSON.stringify({ user, friend: !friend }),
+    });
+    renderCredits();
+    toast(friend ? "Amigo eliminado" : "Amigo añadido");
+  } catch (err) { toast(err.message); }
+}
+
 
 const SUBTITLE_LANG_NAMES = {
   es: "Español", en: "English", fr: "Français", it: "Italiano", de: "Deutsch",
@@ -2357,6 +2443,8 @@ function renderSettings() {
   $("set-upload-slots").value = s.max_upload_slots || 8;
   $("set-uploads-per-ip").value = s.max_uploads_per_ip || 2;
   $("set-share").classList.toggle("on", !!s.share_completed);
+  if ($("set-powershare")) $("set-powershare").classList.toggle("on", s.powershare !== false);
+  if ($("set-credits-sui")) $("set-credits-sui").classList.toggle("on", !!s.credits_require_sui);
   if ($("set-torrent-enabled")) $("set-torrent-enabled").classList.toggle("on", !!s.torrent_enabled);
   if ($("set-torrent-dir")) $("set-torrent-dir").value = s.torrent_download_dir || "";
   if ($("set-torrent-port")) $("set-torrent-port").value = s.torrent_listen_port || 51413;
@@ -2409,6 +2497,8 @@ function readSettingsForm() {
     max_upload_slots: Number($("set-upload-slots").value) || 8,
     max_uploads_per_ip: Number($("set-uploads-per-ip").value) || 2,
     share_completed: $("set-share").classList.contains("on"),
+    powershare: $("set-powershare") ? $("set-powershare").classList.contains("on") : base.powershare !== false,
+    credits_require_sui: $("set-credits-sui") ? $("set-credits-sui").classList.contains("on") : !!base.credits_require_sui,
     torrent_enabled: $("set-torrent-enabled") ? $("set-torrent-enabled").classList.contains("on") : !!base.torrent_enabled,
     torrent_download_dir: $("set-torrent-dir") ? $("set-torrent-dir").value.trim() : (base.torrent_download_dir || ""),
     torrent_listen_port: $("set-torrent-port") ? Number($("set-torrent-port").value) || 51413 : (base.torrent_listen_port || 51413),
@@ -2911,7 +3001,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics()];
+  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics(), refreshCredits()];
   if (isAdmin()) tasks.push(refreshSettings(), refreshUsers());
   await Promise.all(tasks);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
@@ -2966,6 +3056,7 @@ function startPolling() {
       await refreshShared();
       await refreshKadNodes();
       await refreshHostMetrics();
+      await refreshCredits();
     } catch (_) {}
   }, 4000);
 }
@@ -3244,6 +3335,7 @@ function setView(view) {
     subtitles: ["Subtítulos", "Busca subtítulos para tus películas y series"],
     play: ["Reproducir", "Reproduce los vídeos descargados con subtítulos automáticos"],
     shared: ["Compartidos", "Archivos que MuleZ publica en la red"],
+    credits: ["Créditos", "Secure Identification, ratios y amigos"],
     servers: ["Servidores", "Conexión eD2k y lista de servidores"],
     events: ["Eventos", "Actividad completa del sistema"],
     settings: ["Ajustes", "Red, descargas, interfaz y servicio"],
@@ -3254,6 +3346,7 @@ function setView(view) {
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
   if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); }
+  if (view === "credits") refreshCredits();
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
   if (view === "subtitles") refreshSubtitles().catch((err) => toast(err.message));
@@ -3549,6 +3642,12 @@ $("shared-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-share-toggle]");
   if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");
 });
+if ($("credits-refresh")) $("credits-refresh").addEventListener("click", () => refreshCredits());
+if ($("credits-filter")) $("credits-filter").addEventListener("input", renderCredits);
+if ($("credits-body")) $("credits-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-credit-friend]");
+  if (btn) toggleCreditFriend(btn.dataset.creditFriend, btn.dataset.friend === "1");
+});
 $("detail-probe").addEventListener("click", () => { if (state.detailHash) probeDownload(state.detailHash); });
 $("detail-alt-sources").addEventListener("click", () => { if (state.detailHash) openAltSources(state.detailHash); });
 $("detail-find-sources").addEventListener("click", () => { if (state.detailHash) findTorrentSources(state.detailHash); });
@@ -3625,6 +3724,12 @@ if (!state.hostMetricsTimer) {
   state.hostMetricsTimer = setInterval(() => {
     const overview = document.querySelector('[data-screen="overview"]');
     if (!overview || overview.classList.contains("active")) refreshHostMetrics();
+  }, 5000);
+}
+if (!state.creditsTimer) {
+  state.creditsTimer = setInterval(() => {
+    const credits = document.querySelector('[data-screen="credits"]');
+    if (credits && credits.classList.contains("active")) refreshCredits();
   }, 5000);
 }
 window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); });

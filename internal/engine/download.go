@@ -910,7 +910,7 @@ func (e *Engine) autoRetry(h hash.Hash) {
 
 func (e *Engine) runWorker(d *Download, peerAddr string) {
 	defer d.workerWG.Done()
-	err := e.workerTransfer(d, peerAddr, nil)
+	err := e.workerTransfer(d, peerAddr, nil, hash.Hash{}, 0)
 	d.mu.Lock()
 	d.activeWorkers--
 	all := d.allDoneLocked()
@@ -951,13 +951,13 @@ func (e *Engine) runWorker(d *Download, peerAddr string) {
 	e.checkStalled(d)
 }
 
-func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
+func (e *Engine) runIncomingWorker(d *Download, conn net.Conn, peerUser hash.Hash, peerSupport byte) {
 	defer d.workerWG.Done()
 	if err := e.ensurePartFile(d); err != nil {
 		e.failDownload(d, err)
 		return
 	}
-	err := e.workerTransfer(d, "", conn)
+	err := e.workerTransfer(d, "", conn, peerUser, peerSupport)
 	d.mu.Lock()
 	d.activeWorkers--
 	all := d.allDoneLocked()
@@ -978,7 +978,7 @@ func (e *Engine) runIncomingWorker(d *Download, conn net.Conn) {
 
 var errDiskWrite = errors.New("disk write failed")
 
-func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn) error {
+func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn, peerUser hash.Hash, peerSupport byte) error {
 	conn := incoming
 	if conn == nil {
 		c, err := net.DialTimeout("tcp", peerAddr, 15*time.Second)
@@ -1015,7 +1015,7 @@ func (e *Engine) workerTransfer(d *Download, peerAddr string, incoming net.Conn)
 	}
 	defer f.Close()
 	if incoming != nil {
-		return e.downloadFromPeerIncoming(conn, d, f)
+		return e.downloadFromPeerIncoming(conn, d, f, peerUser, peerSupport)
 	}
 	return e.downloadFromPeer(conn, d, f)
 }
@@ -1134,28 +1134,9 @@ func (e *Engine) finalizeDownload(d *Download) {
 }
 
 func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error {
-	// Hello.
-	clientID := e.helloClientID(conn)
-	serverIP, serverPort := e.serverEndpoint()
-	hello, err := ed2k.Hello{
-		UserHash:   e.cfg.UserHash,
-		ClientID:   clientID,
-		Port:       e.cfg.ListenPort,
-		ServerIP:   serverIP,
-		ServerPort: serverPort,
-		Tags: []wire.Tag{
-			wire.NewTagString(ed2k.TagClientName, e.cfg.ClientName),
-			wire.NewTagUint32(ed2k.TagClientVersion, 0x3C),
-			wire.NewTagUint32(ed2k.TagClientUDPPorts, 0),
-			wire.NewTagUint32(ed2k.TagClientMisc1, 0),
-			wire.NewTagUint32(ed2k.TagClientMisc2, 0),
-			wire.NewTagUint32(ed2k.TagClientEMuleVer, (uint32(ed2k.SoftwareAMule)<<24)|0x00010000),
-		},
-	}.Marshal()
-	if err != nil {
-		return err
-	}
-	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHello, hello); err != nil {
+	// Hello: use the same tags as every other connection so we advertise
+	// Secure User Identification and our UDP port to the peer.
+	if err := e.sendHello(conn); err != nil {
 		return err
 	}
 	helloPacket, err := readUntil(conn, ed2k.OpHelloAnswer)
@@ -1181,11 +1162,12 @@ func (e *Engine) downloadFromPeer(conn net.Conn, d *Download, f *os.File) error 
 
 // downloadFromPeerIncoming handles a callback: the uploader connected to us
 // and already sent its hello, so we only answer it and start requesting.
-func (e *Engine) downloadFromPeerIncoming(conn net.Conn, d *Download, f *os.File) error {
+func (e *Engine) downloadFromPeerIncoming(conn net.Conn, d *Download, f *os.File, peerUser hash.Hash, peerSupport byte) error {
 	if err := e.sendHelloAnswer(conn); err != nil {
 		return err
 	}
 	_ = e.sendEmuleInfo(conn)
+	e.beginSUI(conn, peerUser, peerSupport)
 	return e.downloadFile(conn, d, f, "", 0, 0)
 }
 

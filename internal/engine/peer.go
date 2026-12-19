@@ -166,7 +166,6 @@ func (e *Engine) handleIncoming(c net.Conn) {
 	if h := e.takeCallback(hello.ClientID); !h.IsZero() {
 		d := e.findDownload(h)
 		if d != nil {
-			e.beginSUI(c, hello.UserHash, 0)
 			d.mu.Lock()
 			d.started = true
 			d.activeWorkers++
@@ -174,7 +173,7 @@ func (e *Engine) handleIncoming(c net.Conn) {
 			d.State = DownloadConnecting
 			d.mu.Unlock()
 			e.emitDownloads()
-			e.runIncomingWorker(d, c)
+			e.runIncomingWorker(d, c, hello.UserHash, peerSupport)
 			return
 		}
 	}
@@ -470,6 +469,10 @@ func (e *Engine) serveLoop(c net.Conn, peerUser hash.Hash) {
 			}
 			if d == nil {
 				continue
+			}
+			if e.uploadTicketExpired(ticket) {
+				e.log.Debug("upload slot slice ended, yielding to queue", "peer", c.RemoteAddr().String(), "hash", req.Hash.String())
+				return
 			}
 			if err := e.serveParts(c, d, req); err != nil {
 				e.log.Debug("serve parts failed", "hash", req.Hash.String(), "err", err)

@@ -113,3 +113,67 @@ func TestBuildReplyVersions(t *testing.T) {
 		t.Fatalf("state none reply = %+v", r)
 	}
 }
+
+func TestLedgerStrictSUIAndFriends(t *testing.T) {
+	u := hash.Sum([]byte("strict-peer"))
+	l := NewLedger(nil)
+	now := time.Now()
+	l.OnTransferred(u, "1.2.3.4", 0, 5_000_000)
+	if r := l.Ratio(u, "1.2.3.4"); r <= 1 {
+		t.Fatalf("non-SUI peer should build ratio when strict mode is off, got %v", r)
+	}
+	l.SetRequireSUI(true)
+	if !l.RequireSUI() {
+		t.Fatal("strict mode not enabled")
+	}
+	if r := l.Ratio(u, "1.2.3.4"); r != 1 {
+		t.Fatalf("non-SUI peer ratio in strict mode = %v, want 1", r)
+	}
+	before := l.Accounts()[0].Downloaded
+	l.OnTransferred(u, "1.2.3.4", 0, 5_000_000)
+	if got := l.Accounts()[0].Downloaded; got != before {
+		t.Fatalf("strict mode accepted non-SUI transfer: %d -> %d", before, got)
+	}
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.OnIdentified(u, "1.2.3.4", key.PublicKey(), now)
+	l.OnTransferred(u, "1.2.3.4", 0, 5_000_000)
+	if r := l.Ratio(u, "1.2.3.4"); r <= 1 {
+		t.Fatalf("SUI verified ratio = %v", r)
+	}
+	l.SetFriend(u, true, now)
+	if !l.IsFriend(u, "1.2.3.4") {
+		t.Fatal("verified friend not recognized")
+	}
+	if l.IsFriend(u, "5.6.7.8") {
+		t.Fatal("friend recognized from a different IP")
+	}
+	found := false
+	for _, view := range l.Accounts() {
+		if view.User == u {
+			found = view.Friend && view.Identified && !bytes.Equal(view.PublicKey, nil)
+		}
+	}
+	if !found {
+		t.Fatal("accounts view missing friend/SUI state")
+	}
+	persisted := l.Snapshot()
+	if len(persisted) != 1 || !persisted[0].Friend {
+		t.Fatalf("friend flag not persisted: %+v", persisted)
+	}
+}
+
+func TestLedgerFriendWithoutKey(t *testing.T) {
+	u := hash.Sum([]byte("friend-no-key"))
+	l := NewLedger(nil)
+	l.SetFriend(u, true, time.Now())
+	if !l.IsFriend(u, "9.9.9.9") {
+		t.Fatal("friend without SUI key should be trusted")
+	}
+	l.SetFriend(u, false, time.Now())
+	if l.IsFriend(u, "9.9.9.9") {
+		t.Fatal("removed friend still trusted")
+	}
+}
