@@ -106,6 +106,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/dlna", a.dlnaStatus)
 	protected.HandleFunc("POST /api/dlna/rescan", a.adminOnly(a.dlnaRescan))
 	protected.HandleFunc("GET /api/torrents", a.listTorrents)
+	protected.HandleFunc("GET /api/torrents/status", a.torrentStatus)
 	protected.HandleFunc("GET /api/torrents/search", a.searchTorrents)
 	protected.HandleFunc("POST /api/torrents", a.addTorrent)
 	protected.HandleFunc("POST /api/torrents/file", a.addTorrentFile)
@@ -609,6 +610,14 @@ func (a *API) dlnaRescan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *API) torrentStatus(w http.ResponseWriter, r *http.Request) {
+	if a.torrents == nil {
+		writeJSON(w, http.StatusOK, torrent.NodeStatus{})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.torrents.Status())
 }
 
 func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {

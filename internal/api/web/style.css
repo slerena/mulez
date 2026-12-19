@@ -996,3 +996,37 @@ body:not(.is-admin) .admin-action { display:none !important; }
   .credits-identity { grid-template-columns: 1fr; }
   #credits-body .credit-sub { display: none; }
 }
+
+/* BitTorrent node availability */
+.d2k-grid { grid-template-columns: minmax(0, 1.42fr) minmax(0, .68fr) minmax(0, .9fr); }
+.torrent-panel { border-color: color-mix(in srgb, var(--accent) 22%, var(--border)); background: linear-gradient(135deg, rgba(76, 141, 255, .05), var(--panel) 55%); }
+.torrent-panel .panel-body { padding: 14px 15px 11px; }
+.torrent-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 11px; border-bottom: 1px solid var(--border); }
+.torrent-summary .lbl { color: var(--faint); font-size: 8px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; }
+.torrent-summary .val { margin-top: 5px; font-size: 22px; line-height: 1.05; font-weight: 760; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.torrent-summary .val > span:first-child { display: inline; }
+.torrent-summary .val > span:last-child { display: block; margin-top: 4px; font-size: 8.5px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+.torrent-rows { margin-top: 8px; }
+.torrent-rows .kv { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(50, 56, 64, .55); font-size: 10.5px; color: var(--muted); }
+.torrent-rows .kv:last-child { border-bottom: 0; }
+.torrent-rows .kv > span:last-child { color: var(--text); font-weight: 550; text-align: right; }
+.torrent-panel .status { min-height: 20px; }
+.torrent-panel.is-off { opacity: .62; }
+.torrent-panel.is-off .torrent-summary .val { color: var(--faint); }
+.sidebar-foot .sidebar-torrent .torrent-val { font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 138px; }
+.sidebar-foot .sidebar-torrent .net-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+.sidebar-foot .sidebar-torrent.tone-green .dot { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.sidebar-foot .sidebar-torrent.tone-amber .dot { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+.sidebar-foot .sidebar-torrent.tone-grey .dot { background: var(--faint); box-shadow: none; }
+.sidebar-foot .sidebar-torrent.tone-red .dot { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+@media (max-width: 1250px) {
+  .d2k-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .torrent-panel { grid-column: 1 / -1; }
+}
+@media (max-width: 1120px) {
+  .d2k-grid { grid-template-columns: 1fr; }
+  .torrent-panel { grid-column: auto; }
+}
+@media (max-width: 760px) {
+  .sidebar-foot .sidebar-torrent .torrent-val { max-width: none; }
+}

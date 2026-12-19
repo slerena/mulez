@@ -71,6 +71,10 @@
     <div class="sidebar-foot">
       <div class="net-row"><span class="net-name"><span class="dot green"></span> eD2k</span><span id="ed2k-state">—</span></div>
       <div class="net-row"><span class="net-name"><span class="dot" id="kad-dot"></span> Kad</span><span id="kad-state">no disponible</span></div>
+      <div class="net-row sidebar-torrent" id="sb-torrent" title="BitTorrent">
+        <span class="net-name"><span class="dot" id="sb-torrent-dot"></span> Torrent</span>
+        <span class="torrent-val" id="sb-torrent-val">—</span>
+      </div>
       <div class="version" id="app-version">vdev · motor MuleZ</div>
     </div>
   </aside>
@@ -185,6 +189,21 @@
                 <div class="net-row"><span>Contactos</span><span id="kad-net-contacts">—</span></div>
                 <div class="net-row"><span>Nodo</span><span class="mono" id="kad-net-id">—</span></div>
                 <div class="net-row"><span>Búsquedas</span><span id="kad-net-searches">—</span></div>
+              </div>
+            </div>
+          </section>
+          <section class="panel torrent-panel" id="torrent-panel">
+            <div class="panel-head"><h2>BitTorrent</h2><span class="status" id="torrent-state"><span class="dot"></span>—</span></div>
+            <div class="panel-body">
+              <div class="torrent-summary">
+                <div><div class="lbl">Puerto</div><div class="val"><span id="torrent-port">—</span><span id="torrent-port-sub">—</span></div></div>
+                <div><div class="lbl">Peers</div><div class="val"><span id="torrent-peers">0</span><span id="torrent-peers-sub">—</span></div></div>
+              </div>
+              <div class="torrent-rows">
+                <div class="kv"><span>DHT</span><span id="torrent-dht">—</span></div>
+                <div class="kv"><span>Torrents</span><span id="torrents-summary">—</span></div>
+                <div class="kv"><span>Tráfico</span><span id="torrent-traffic">—</span></div>
+                <div class="kv"><span>Recepción</span><span class="status" id="torrent-recv"><span class="dot"></span>—</span></div>
               </div>
             </div>
           </section>

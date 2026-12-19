@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bt "github.com/anacrolix/torrent"
@@ -76,6 +77,8 @@ type Manager struct {
 
 	peerMu    sync.Mutex
 	peerCache map[string]time.Time
+
+	inboundSeen atomic.Bool
 }
 
 type trackerState struct {

@@ -15,6 +15,8 @@ const state = {
   hostMetricsTimer: null,
   credits: null,
   creditsTimer: null,
+  torrentStatus: null,
+  torrentStatusTimer: null,
   lastTick: 0,
   eventSource: null,
   pollTimer: null,
@@ -1321,6 +1323,99 @@ function attachCopyActions() {
       navigator.clipboard.writeText(link).then(() => toast("Enlace copiado"));
     });
   });
+}
+
+function torrentNodeMode(t) {
+  if (!t || !t.enabled) return "off";
+  if (!t.running) return "error";
+  if (t.inbound_seen || t.inbound_peers > 0) return "online";
+  if (t.peers > 0) return "outbound";
+  return "idle";
+}
+
+function torrentSpeedText(bps) {
+  return bps > 0 ? formatSpeed(bps) : "0 B/s";
+}
+
+function renderTorrentStatus() {
+  const t = state.torrentStatus;
+  const row = $("sb-torrent");
+  const panel = $("torrent-panel");
+  if (!row || !panel) return;
+  const mode = torrentNodeMode(t);
+  const port = (t && t.port) || 0;
+  const peers = (t && t.peers) || 0;
+  const inbound = (t && t.inbound_peers) || 0;
+  const outbound = (t && t.outbound_peers) || 0;
+  const active = (t && t.active) || 0;
+  const seeding = (t && t.seeding) || 0;
+  const totalTorrents = (t && t.torrents) || 0;
+  const dhtEnabled = !!(t && t.dht_enabled);
+  const dhtNodes = (t && (t.dht_good_nodes || t.dht_nodes)) || 0;
+  const dhtText = !t || !t.enabled ? "—" : (!dhtEnabled ? "desactivado" : (t.running ? (t.dht_active ? `${formatInt(dhtNodes)} nodos · activo` : "buscando nodos") : "—"));
+  const torrentsText = !t || !t.enabled ? "—" : `${active} activo${active === 1 ? "" : "s"} · ${seeding} sembrando${totalTorrents > active + seeding ? ` · ${totalTorrents} en total` : ""}`;
+  const speedText = !t || !t.enabled ? "—" : `${torrentSpeedText(t.download_speed)} ↓ · ${torrentSpeedText(t.upload_speed)} ↑`;
+
+  let tone = "grey", rowVal = "Desactivado", stateCls = "", stateText = "Desactivado", stateDot = "", portSub = "cliente apagado";
+  let recvCls = "", recvDot = "", recvText = "—";
+  let tip = "BitTorrent desactivado · actívalo en Ajustes y reinicia el daemon";
+  if (mode === "online") {
+    tone = "green";
+    rowVal = `:${port} · ${peers} peer${peers === 1 ? "" : "s"}`;
+    stateCls = "ok"; stateDot = "green"; stateText = "Operativo";
+    portSub = "abierto · TCP/UDP";
+    recvCls = "ok"; recvDot = "green"; recvText = "Entrantes OK";
+    tip = `BitTorrent: escuchando TCP/UDP ${port} · puerto accesible (peer entrante detectado) · DHT ${dhtNodes} nodos · ${peers} peers · ${active} torrents activos · ${seeding} sembrando`;
+  } else if (mode === "outbound") {
+    tone = "amber";
+    rowVal = `Solo saliente · ${peers}`;
+    stateCls = "warn"; stateDot = "amber"; stateText = "Solo saliente";
+    portSub = "sin verificar · TCP/UDP";
+    recvCls = "warn"; recvDot = "amber"; recvText = "Sin entrantes";
+    tip = `BitTorrent: escuchando en ${port}, pero sin conexiones entrantes · posible NAT/firewall cerrado · DHT ${dhtNodes} nodos · ${peers} peers salientes`;
+  } else if (mode === "idle") {
+    tone = "amber";
+    rowVal = `Sin peers · :${port}`;
+    stateCls = "warn"; stateDot = "amber"; stateText = "Escuchando";
+    portSub = "escuchando · TCP/UDP";
+    recvCls = ""; recvDot = ""; recvText = "Sin entrantes todavía";
+    tip = `BitTorrent: escuchando TCP/UDP ${port} · sin peers conectados · DHT ${dhtNodes} nodos · ${totalTorrents} torrents`;
+  } else if (mode === "error") {
+    tone = "red";
+    rowVal = "Sin escucha";
+    stateCls = "bad"; stateDot = ""; stateText = "Sin escucha";
+    portSub = "no disponible";
+    tip = "BitTorrent activado pero el cliente no está escuchando";
+  }
+  row.className = `net-row sidebar-torrent tone-${tone}`;
+  row.title = tip;
+  if ($("sb-torrent-val")) $("sb-torrent-val").textContent = rowVal;
+  panel.classList.toggle("is-off", mode === "off");
+  const stateEl = $("torrent-state");
+  if (stateEl) {
+    stateEl.className = `status ${stateCls}`;
+    stateEl.innerHTML = `<span class="dot ${stateDot}"></span>${stateText}`;
+  }
+  if ($("torrent-port")) $("torrent-port").textContent = (!t || !t.enabled) ? "—" : String(port || "—");
+  if ($("torrent-port-sub")) $("torrent-port-sub").textContent = portSub;
+  if ($("torrent-peers")) $("torrent-peers").textContent = String(peers);
+  if ($("torrent-peers-sub")) $("torrent-peers-sub").textContent = `${inbound} entrante${inbound === 1 ? "" : "s"} · ${outbound} saliente${outbound === 1 ? "" : "s"}`;
+  if ($("torrent-dht")) $("torrent-dht").textContent = dhtText;
+  if ($("torrents-summary")) $("torrents-summary").textContent = torrentsText;
+  if ($("torrent-traffic")) $("torrent-traffic").textContent = speedText;
+  const recvEl = $("torrent-recv");
+  if (recvEl) {
+    recvEl.className = `status ${recvCls}`;
+    recvEl.innerHTML = `<span class="dot ${recvDot}"></span>${recvText}`;
+  }
+}
+
+async function refreshTorrentStatus() {
+  try {
+    const data = await api("/api/torrents/status");
+    if (data && typeof data === "object") state.torrentStatus = data;
+    renderTorrentStatus();
+  } catch (_) {}
 }
 
 function renderStatus() {
@@ -3001,7 +3096,7 @@ async function refreshSettings() {
 
 async function refreshAll() {
   await loadMe();
-  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics(), refreshCredits()];
+  const tasks = [refreshStatus(), refreshDownloads(), refreshResults(), refreshServers(), refreshShared(), refreshRecentEvents(), refreshKadNodes(), refreshDLNA(), refreshHostMetrics(), refreshCredits(), refreshTorrentStatus()];
   if (isAdmin()) tasks.push(refreshSettings(), refreshUsers());
   await Promise.all(tasks);
   if (document.querySelector('[data-screen="events"]').classList.contains("active")) await refreshEvents();
@@ -3057,6 +3152,7 @@ function startPolling() {
       await refreshKadNodes();
       await refreshHostMetrics();
       await refreshCredits();
+      await refreshTorrentStatus();
     } catch (_) {}
   }, 4000);
 }
@@ -3731,6 +3827,9 @@ if (!state.creditsTimer) {
     const credits = document.querySelector('[data-screen="credits"]');
     if (credits && credits.classList.contains("active")) refreshCredits();
   }, 5000);
+}
+if (!state.torrentStatusTimer) {
+  state.torrentStatusTimer = setInterval(refreshTorrentStatus, 5000);
 }
 window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); });
 
