@@ -1294,8 +1294,9 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		}
 		remaining := count
 		emptyChunks := 0
+		pendingCompressed := make(map[uint32]*compressedBuffer)
 		for remaining > 0 {
-			sp, err := e.readPartChunk(conn, d.Hash)
+			sp, err := e.readPartChunk(conn, d.Hash, pendingCompressed)
 			if err != nil {
 				return fmt.Errorf("part %d: %w", partIndex, err)
 			}
@@ -1407,10 +1408,15 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 	}
 }
 
-// readPartChunk reads the next data chunk for a download, accepting both plain
-// OP_SENDINGPART and eMule OP_COMPRESSEDPART (zlib) packets while ignoring
-// asynchronous control traffic.
-func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.SendingPart, error) {
+type compressedBuffer struct {
+	size uint32
+	data []byte
+}
+
+// readPartChunk reads the next complete data chunk for a download, accepting
+// plain OP_SENDINGPART and reassembling eMule OP_COMPRESSEDPART streams that
+// may be split across several packets with the same start and packed size.
+func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash, pending map[uint32]*compressedBuffer) (*ed2k.SendingPart, error) {
 	for {
 		p, err := readPacket(conn)
 		if err != nil {
@@ -1427,7 +1433,31 @@ func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.Sending
 			if err != nil {
 				return nil, fmt.Errorf("parse compressed part: %w", err)
 			}
-			raw, err := inflatePart(cp.Hash, expected, cp.Start, cp.Data)
+			if cp.Hash != expected {
+				return nil, errors.New("block for a different file")
+			}
+			if cp.Size > 1<<20 {
+				return nil, fmt.Errorf("compressed part too large: %d", cp.Size)
+			}
+			if pending == nil {
+				pending = make(map[uint32]*compressedBuffer)
+			}
+			buf := pending[cp.Start]
+			if buf == nil {
+				buf = &compressedBuffer{size: cp.Size}
+				pending[cp.Start] = buf
+			} else if buf.size != cp.Size {
+				return nil, fmt.Errorf("compressed part size changed for offset %d", cp.Start)
+			}
+			if len(buf.data)+len(cp.Data) > int(buf.size) {
+				return nil, fmt.Errorf("compressed part overflow at offset %d", cp.Start)
+			}
+			buf.data = append(buf.data, cp.Data...)
+			if len(buf.data) < int(buf.size) {
+				continue
+			}
+			delete(pending, cp.Start)
+			raw, err := inflatePart(cp.Hash, expected, cp.Start, buf.data)
 			if err != nil {
 				return nil, err
 			}
@@ -1444,7 +1474,29 @@ func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.Sending
 			if cp.Start > uint64(^uint32(0)) {
 				return nil, errors.New("compressed part64 offset too large")
 			}
-			raw, err := inflatePart(cp.Hash, expected, uint32(cp.Start), cp.Data)
+			if cp.Size > 1<<20 {
+				return nil, fmt.Errorf("compressed part64 too large: %d", cp.Size)
+			}
+			start32 := uint32(cp.Start)
+			if pending == nil {
+				pending = make(map[uint32]*compressedBuffer)
+			}
+			buf := pending[start32]
+			if buf == nil {
+				buf = &compressedBuffer{size: cp.Size}
+				pending[start32] = buf
+			} else if buf.size != cp.Size {
+				return nil, fmt.Errorf("compressed part size changed for offset %d", start32)
+			}
+			if len(buf.data)+len(cp.Data) > int(buf.size) {
+				return nil, fmt.Errorf("compressed part overflow at offset %d", start32)
+			}
+			buf.data = append(buf.data, cp.Data...)
+			if len(buf.data) < int(buf.size) {
+				continue
+			}
+			delete(pending, start32)
+			raw, err := inflatePart(cp.Hash, expected, start32, buf.data)
 			if err != nil {
 				return nil, err
 			}
@@ -1452,7 +1504,7 @@ func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash) (*ed2k.Sending
 			if end > uint64(^uint32(0)) {
 				return nil, errors.New("compressed part64 range overflow")
 			}
-			return &ed2k.SendingPart{Hash: cp.Hash, Start: uint32(cp.Start), End: uint32(end), Data: raw}, nil
+			return &ed2k.SendingPart{Hash: cp.Hash, Start: start32, End: uint32(end), Data: raw}, nil
 		case ed2k.OpAnswerSources:
 			e.handleSourceExchangeAnswer(p.Payload, false)
 		case ed2k.OpAnswerSources2:

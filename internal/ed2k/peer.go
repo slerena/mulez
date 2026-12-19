@@ -381,10 +381,10 @@ func ParseCompressedPart(payload []byte) (*CompressedPart, error) {
 	if err != nil {
 		return nil, ErrShort
 	}
-	if int(size) > r.Len() || size == 0 {
+	if size == 0 || r.Len() == 0 {
 		return nil, ErrShort
 	}
-	data := make([]byte, size)
+	data := make([]byte, r.Len())
 	if _, err := io.ReadFull(r, data); err != nil {
 		return nil, ErrShort
 	}
@@ -426,10 +426,10 @@ func ParseCompressedPart64(payload []byte) (*CompressedPart64, error) {
 	if err != nil {
 		return nil, ErrShort
 	}
-	if int(size) > r.Len() || size == 0 {
+	if size == 0 || r.Len() == 0 {
 		return nil, ErrShort
 	}
-	data := make([]byte, size)
+	data := make([]byte, r.Len())
 	if _, err := io.ReadFull(r, data); err != nil {
 		return nil, ErrShort
 	}
