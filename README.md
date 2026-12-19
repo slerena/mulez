@@ -118,7 +118,6 @@ daemon tenga HighID.
 
 - [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md): componentes internos.
 - [`docs/PROTOCOLO-ED2K.md`](docs/PROTOCOLO-ED2K.md): notas del protocolo.
-- [`docs/INTEROP.md`](docs/INTEROP.md): interoperabilidad con aMule/eMule.
 - [`docs/DLNA.md`](docs/DLNA.md): servidor DLNA y transcodificación.
 - [`docs/PLAN-TORRENT.md`](docs/PLAN-TORRENT.md) y
   [`docs/PLAN-DESCARGAS-URL.md`](docs/PLAN-DESCARGAS-URL.md): planes de
