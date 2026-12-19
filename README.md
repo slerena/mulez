@@ -1,4 +1,8 @@
-# MuleZ
+<p align="center">
+  <img src="internal/api/web/logo.svg" alt="MuleZ" width="140" height="140">
+</p>
+
+<h1 align="center">MuleZ</h1>
 
 MuleZ es un cliente P2P escrito en Go, compatible con las redes **eD2k**,
 **Kad** y **BitTorrent**, con daemon, API HTTP y una interfaz web moderna.
