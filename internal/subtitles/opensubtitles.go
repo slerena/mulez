@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -121,8 +122,44 @@ func (o *OpenSubtitles) headers(req *http.Request, jsonBody bool) {
 	}
 }
 
+type subtitleQueryAttempt struct {
+	Query   string
+	Year    int
+	Season  int
+	Episode int
+}
+
+// queryAttempts returns progressively broader OpenSubtitles queries. The API
+// rejects most TV episode searches when a year is also supplied, so episode
+// searches try without the year first and only fall back to looser text.
+func subtitleQueryAttempts(q Query) []subtitleQueryAttempt {
+	title := strings.TrimSpace(q.Title)
+	if title == "" {
+		return nil
+	}
+	var out []subtitleQueryAttempt
+	if q.Season > 0 && q.Episode > 0 {
+		out = append(out,
+			subtitleQueryAttempt{Query: title, Season: q.Season, Episode: q.Episode},
+			subtitleQueryAttempt{Query: fmt.Sprintf("%s S%02dE%02d", title, q.Season, q.Episode)},
+		)
+		if q.Year > 0 {
+			out = append(out, subtitleQueryAttempt{Query: title, Year: q.Year, Season: q.Season, Episode: q.Episode})
+		}
+		return out
+	}
+	if q.Year > 0 {
+		out = append(out, subtitleQueryAttempt{Query: title, Year: q.Year})
+	}
+	out = append(out, subtitleQueryAttempt{Query: title})
+	if q.Year > 0 {
+		out = append(out, subtitleQueryAttempt{Query: fmt.Sprintf("%s %d", title, q.Year)})
+	}
+	return out
+}
+
 // Search finds subtitles by OpenSubtitles moviehash first and falls back to
-// title/year/season/episode for languages the hash did not cover.
+// several title/season/episode queries for languages the hash did not cover.
 func (o *OpenSubtitles) Search(ctx context.Context, q Query) ([]Candidate, error) {
 	if strings.TrimSpace(o.APIKey) == "" {
 		return nil, ErrNoAPIKey
@@ -153,33 +190,43 @@ func (o *OpenSubtitles) Search(ctx context.Context, q Query) ([]Candidate, error
 		}
 	}
 
-	needQuery := len(all) == 0
-	for _, lang := range q.Languages {
-		if !languageCovered(covered, lang) {
-			needQuery = true
+	allCovered := func() bool {
+		for _, lang := range q.Languages {
+			if !languageCovered(covered, lang) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, attempt := range subtitleQueryAttempts(q) {
+		if allCovered() {
 			break
 		}
-	}
-	if needQuery && strings.TrimSpace(q.Title) != "" {
 		params := url.Values{}
-		params.Set("query", q.Title)
+		params.Set("query", attempt.Query)
 		params.Set("languages", strings.Join(q.Languages, ","))
-		if q.Year > 0 {
-			params.Set("year", strconv.Itoa(q.Year))
+		if attempt.Year > 0 {
+			params.Set("year", strconv.Itoa(attempt.Year))
 		}
-		if q.Season > 0 && q.Episode > 0 {
-			params.Set("season_number", strconv.Itoa(q.Season))
-			params.Set("episode_number", strconv.Itoa(q.Episode))
+		if attempt.Season > 0 && attempt.Episode > 0 {
+			params.Set("season_number", strconv.Itoa(attempt.Season))
+			params.Set("episode_number", strconv.Itoa(attempt.Episode))
 		}
 		params.Set("order_by", "download_count")
 		params.Set("order_direction", "desc")
 		results, err := o.searchParams(ctx, params, q)
-		if err == nil {
-			all = append(all, results...)
-		} else if len(all) == 0 {
-			if firstErr == nil || providerStatus(err) != 0 {
+		if err != nil {
+			if providerStatus(err) == http.StatusUnauthorized || providerStatus(err) == http.StatusForbidden || providerStatus(err) == http.StatusTooManyRequests {
+				return nil, err
+			}
+			if firstErr == nil {
 				firstErr = err
 			}
+			continue
+		}
+		all = append(all, results...)
+		for _, c := range results {
+			covered[c.Language] = true
 		}
 	}
 	if len(all) == 0 && firstErr != nil {
@@ -290,7 +337,19 @@ func (o *OpenSubtitles) searchParams(ctx context.Context, params url.Values, q Q
 		if c.Release == "" {
 			c.Release = c.MovieName
 		}
-		c.Score = scoreCandidate(q, c, a.Year, a.SeasonNumber, a.EpisodeNumber, videoTokens)
+		year := a.Year
+		if year == 0 {
+			year = a.FeatureDetails.Year
+		}
+		season := a.SeasonNumber
+		if season == 0 {
+			season = a.FeatureDetails.Season
+		}
+		episode := a.EpisodeNumber
+		if episode == 0 {
+			episode = a.FeatureDetails.Episode
+		}
+		c.Score = scoreCandidate(q, c, year, season, episode, videoTokens)
 		out = append(out, c)
 	}
 	return out, nil
@@ -301,11 +360,28 @@ func scoreCandidate(q Query, c Candidate, year, season, episode int, videoTokens
 	if c.HashMatch {
 		score += 100
 	}
-	if q.Season > 0 && q.Episode > 0 && season == q.Season && episode == q.Episode {
-		score += 30
+	if q.Season > 0 && q.Episode > 0 {
+		if season == q.Season && episode == q.Episode {
+			score += 30
+		} else if season > 0 && episode > 0 {
+			score -= 40
+		}
 	}
-	if q.Year > 0 && year == q.Year {
-		score += 10
+	if q.Year > 0 && year > 0 {
+		diff := year - q.Year
+		if diff < 0 {
+			diff = -diff
+		}
+		switch {
+		case diff == 0:
+			score += 12
+		case diff <= 1:
+			score += 9
+		case diff <= 2:
+			score += 5
+		case diff <= 4:
+			score += 2
+		}
 	}
 	if len(videoTokens) > 0 {
 		candTokens := tokenizeForScore(c.Release + " " + c.FileName)

@@ -639,10 +639,19 @@ func (s *Service) autoProcess(ctx context.Context) {
 			saved, err := s.Download(ctx, video.Path, cand.Provider, cand.FileID, lang, false)
 			if err != nil {
 				var conflict *ConflictError
-				if !errors.As(err, &conflict) {
-					s.log.Debug("subtitle auto download failed", "path", video.Path, "lang", lang, "err", err)
-					s.markAutoAttempt(video.Path, lang)
+				if errors.As(err, &conflict) {
+					continue
 				}
+				s.log.Debug("subtitle auto download failed", "path", video.Path, "lang", lang, "err", err)
+				// Daily download quota and temporary throttling clear on
+				// their own: do not put the video on a 6h cooldown, let the
+				// next run pick it up once the quota resets.
+				status := providerStatus(err)
+				if status == 406 || status == 429 {
+					s.log.Info("subtitle download quota reached, will retry later", "err", err)
+					return
+				}
+				s.markAutoAttempt(video.Path, lang)
 				continue
 			}
 			downloads++

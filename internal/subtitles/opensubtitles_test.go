@@ -95,6 +95,74 @@ func TestOpenSubtitlesSearchDownload(t *testing.T) {
 	}
 }
 
+func TestOpenSubtitlesEpisodeSearchDropsYearAndReadsFeatureDetails(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/subtitles" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		queries = append(queries, r.URL.RawQuery)
+		// The real API returns nothing when a year is combined with the
+		// episode, and may report season/episode only under feature_details.
+		if q.Get("year") != "" || q.Get("season_number") != "2" || q.Get("episode_number") != "3" {
+			_, _ = w.Write([]byte(`{"total_count":0,"data":[]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_count":2,"data":[
+			{"id":"1","attributes":{"language":"es","download_count":4000,"moviehash_match":false,"release":"Dark Matter 2x03","feature_details":{"title":"Dark Matter","year":2025,"season_number":2,"episode_number":3},"files":[{"file_id":301,"file_name":"Dark.Matter.S02E03.es.srt"}]}},
+			{"id":"2","attributes":{"language":"en","download_count":9000,"moviehash_match":false,"release":"Dark.Matter.2024.S02E03.1080p.WEB.H264-CAKES","feature_details":{"title":"Dark Matter","year":2025,"season_number":2,"episode_number":3},"files":[{"file_id":302,"file_name":"Dark.Matter.S02E03.en.srt"}]}}
+		]}`))
+	}))
+	defer srv.Close()
+
+	o := NewOpenSubtitles("test-key", "MuleZ test")
+	o.BaseURL = srv.URL
+	o.Client = srv.Client()
+	q := Query{
+		Title: "Dark Matter", Year: 2024, Season: 2, Episode: 3,
+		Languages: []string{"es", "en"},
+		Filename:  "Dark.Matter.2024.S02E03.720p.HEVC.x265-MeGusta[EZTVx.to].mkv",
+	}
+	cands, err := o.Search(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 2 {
+		t.Fatalf("candidates = %+v, queries = %v", cands, queries)
+	}
+	if len(queries) == 0 || strings.Contains(queries[0], "year=") {
+		t.Fatalf("first query should omit year for episodes: %v", queries)
+	}
+	cands2, err := o.Search(context.Background(), Query{
+		Title: "Dark Matter", Year: 2024, Season: 2, Episode: 3, Languages: []string{"es", "en"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands2) != 2 || cands2[0].Score <= 0 {
+		t.Fatalf("candidates without filename = %+v", cands2)
+	}
+}
+
+func TestSubtitleQueryAttempts(t *testing.T) {
+	got := subtitleQueryAttempts(Query{Title: "Dark Matter", Year: 2024, Season: 2, Episode: 3})
+	if len(got) != 3 {
+		t.Fatalf("attempts = %+v", got)
+	}
+	if got[0].Season != 2 || got[0].Episode != 3 || got[0].Year != 0 {
+		t.Fatalf("first attempt = %+v", got[0])
+	}
+	if got[1].Query != "Dark Matter S02E03" {
+		t.Fatalf("second attempt = %+v", got[1])
+	}
+	if got[2].Year != 2024 || got[2].Query != "Dark Matter" {
+		t.Fatalf("third attempt = %+v", got[2])
+	}
+}
+
 func TestOpenSubtitlesMissingKey(t *testing.T) {
 	o := NewOpenSubtitles("", "MuleZ test")
 	if _, err := o.Search(context.Background(), Query{Title: "x", Languages: []string{"en"}}); !errors.Is(err, ErrNoAPIKey) {

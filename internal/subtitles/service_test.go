@@ -16,11 +16,12 @@ import (
 )
 
 type fakeProvider struct {
-	mu         sync.Mutex
-	searches   int
-	downloads  int
-	candidates []Candidate
-	zipData    []byte
+	mu          sync.Mutex
+	searches    int
+	downloads   int
+	candidates  []Candidate
+	zipData     []byte
+	downloadErr error
 }
 
 func (f *fakeProvider) Name() string { return "opensubtitles" }
@@ -36,6 +37,9 @@ func (f *fakeProvider) Download(ctx context.Context, fileID int64) (ProviderDown
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads++
+	if f.downloadErr != nil {
+		return ProviderDownload{}, f.downloadErr
+	}
 	return ProviderDownload{Data: f.zipData, FileName: "sub.zip"}, nil
 }
 
@@ -154,6 +158,27 @@ func TestAutoProcessDownloadsMissingLanguage(t *testing.T) {
 	lib, _ := svc.Library()
 	if lib.Missing != 0 {
 		t.Fatalf("library still missing: %+v", lib)
+	}
+}
+
+func TestAutoProcessQuotaDoesNotCooldown(t *testing.T) {
+	svc, fp, _ := testService(t)
+	fp.mu.Lock()
+	fp.downloadErr = &ProviderError{Provider: "opensubtitles", Status: 406, Message: "quota exceeded"}
+	fp.mu.Unlock()
+	svc.autoProcess(context.Background())
+	if svc.autoCoolingDown("Show.S01E02.1080p.WEB-DL.mkv", "en") {
+		t.Fatal("quota error must not put the video on a 6h cooldown")
+	}
+	if _, err := os.Stat(filepath.Join(svc.root, "Show.S01E02.1080p.WEB-DL.en.srt")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected subtitle file: %v", err)
+	}
+	fp.mu.Lock()
+	fp.downloadErr = nil
+	fp.mu.Unlock()
+	svc.autoProcess(context.Background())
+	if _, err := os.Stat(filepath.Join(svc.root, "Show.S01E02.1080p.WEB-DL.en.srt")); err != nil {
+		t.Fatalf("subtitle not downloaded after quota cleared: %v", err)
 	}
 }
 
