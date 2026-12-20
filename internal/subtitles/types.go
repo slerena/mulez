@@ -62,9 +62,10 @@ type SubtitleFile struct {
 
 // Video is one video found in the downloads library.
 type Video struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Modified int64  `json:"modified,omitempty"`
 	MediaInfo
 	Subtitles []SubtitleFile `json:"subtitles"`
 	Existing  []string       `json:"existing_languages"`

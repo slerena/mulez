@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"mulez/internal/settings"
 )
@@ -173,12 +174,32 @@ func TestAutoProcessQuotaDoesNotCooldown(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(svc.root, "Show.S01E02.1080p.WEB-DL.en.srt")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected subtitle file: %v", err)
 	}
+	// Pretend the quota reset window has passed.
+	svc.autoMu.Lock()
+	svc.quotaUntil = time.Time{}
+	svc.autoMu.Unlock()
 	fp.mu.Lock()
 	fp.downloadErr = nil
 	fp.mu.Unlock()
 	svc.autoProcess(context.Background())
 	if _, err := os.Stat(filepath.Join(svc.root, "Show.S01E02.1080p.WEB-DL.en.srt")); err != nil {
 		t.Fatalf("subtitle not downloaded after quota cleared: %v", err)
+	}
+}
+
+func TestQuotaResetForParsesRenewalTime(t *testing.T) {
+	renew := time.Now().UTC().Add(90 * time.Minute).Truncate(time.Second)
+	err := &ProviderError{Provider: "opensubtitles", Status: 406, Message: "You have downloaded your allowed 5 subtitles for 24h.Your quota will be renewed in 01 hours and 30 minutes (" + renew.Format("2006-01-02 15:04:05") + " UTC) ts=1797805232  (HTTP 406)"}
+	got := quotaResetFor(err, 406)
+	if got.Unix() != renew.Unix() {
+		t.Fatalf("reset = %v, want %v", got, renew)
+	}
+	waitMsg := &ProviderError{Provider: "opensubtitles", Status: 406, Message: "Your quota will be renewed in 01 hours and 30 minutes"}
+	if got := quotaResetFor(waitMsg, 406); got.Before(time.Now().Add(80 * time.Minute)) {
+		t.Fatalf("wait reset = %v", got)
+	}
+	if fallback := quotaResetFor(errors.New("other"), 406); time.Until(fallback) < 50*time.Minute {
+		t.Fatalf("fallback = %v", fallback)
 	}
 }
 

@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +46,7 @@ type Service struct {
 
 	autoMu       sync.Mutex
 	attempted    map[string]time.Time
+	quotaUntil   time.Time
 	autoCancel   context.CancelFunc
 	autoWG       sync.WaitGroup
 	autoInterval time.Duration
@@ -190,7 +193,7 @@ func (s *Service) scanLibrary(st settings.Settings, preferred []string) (Library
 			}
 		}
 		video := Video{
-			Path: rel, Name: d.Name(), Size: info.Size(),
+			Path: rel, Name: d.Name(), Size: info.Size(), Modified: info.ModTime().Unix(),
 			MediaInfo: ParseMediaName(d.Name()), Subtitles: subs,
 			Existing: existing, Missing: missing,
 		}
@@ -583,6 +586,14 @@ func (s *Service) autoProcess(ctx context.Context) {
 		s.log.Debug("subtitle auto scan failed", "err", err)
 		return
 	}
+	if s.autoQuotaBlocked() {
+		return
+	}
+	// Newest videos first: with a daily download quota, the files the user
+	// just grabbed should get their subtitles before older ones.
+	sort.SliceStable(lib.Videos, func(i, j int) bool {
+		return lib.Videos[i].Modified > lib.Videos[j].Modified
+	})
 	videos := 0
 	downloads := 0
 	for _, video := range lib.Videos {
@@ -648,6 +659,7 @@ func (s *Service) autoProcess(ctx context.Context) {
 				// next run pick it up once the quota resets.
 				status := providerStatus(err)
 				if status == 406 || status == 429 {
+					s.setQuotaUntil(quotaResetFor(err, status))
 					s.log.Info("subtitle download quota reached, will retry later", "err", err)
 					return
 				}
@@ -658,6 +670,49 @@ func (s *Service) autoProcess(ctx context.Context) {
 			s.log.Info("subtitle downloaded automatically", "video", video.Path, "subtitle", saved.Path, "lang", lang, "provider", saved.Provider)
 		}
 	}
+}
+
+func (s *Service) autoQuotaBlocked() bool {
+	s.autoMu.Lock()
+	defer s.autoMu.Unlock()
+	return !s.quotaUntil.IsZero() && time.Now().Before(s.quotaUntil)
+}
+
+func (s *Service) setQuotaUntil(at time.Time) {
+	s.autoMu.Lock()
+	defer s.autoMu.Unlock()
+	if at.After(s.quotaUntil) {
+		s.quotaUntil = at
+	}
+}
+
+var quotaRenewalRe = regexp.MustCompile(`\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC)\)`)
+var quotaWaitRe = regexp.MustCompile(`renewed in (\d+)\s*hours?\s*(?:and\s*(\d+)\s*minutes?)?`)
+
+// quotaResetFor reads the renewal time OpenSubtitles puts in its 406 quota
+// message. The message's ts= field is the request time, not the reset time.
+func quotaResetFor(err error, status int) time.Time {
+	now := time.Now()
+	var pe *ProviderError
+	if errors.As(err, &pe) {
+		if m := quotaRenewalRe.FindStringSubmatch(pe.Message); m != nil {
+			if at, err := time.Parse("2006-01-02 15:04:05 MST", m[1]); err == nil && at.After(now) {
+				return at
+			}
+		}
+		if m := quotaWaitRe.FindStringSubmatch(pe.Message); m != nil {
+			hours, _ := strconv.Atoi(m[1])
+			mins, _ := strconv.Atoi(m[2])
+			wait := time.Duration(hours)*time.Hour + time.Duration(mins)*time.Minute
+			if wait > 0 && wait < 48*time.Hour {
+				return now.Add(wait)
+			}
+		}
+	}
+	if status == 429 {
+		return now.Add(time.Minute)
+	}
+	return now.Add(time.Hour)
 }
 
 func (s *Service) autoCoolingDown(video, lang string) bool {
