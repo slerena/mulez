@@ -187,6 +187,22 @@ func TestAutoProcessQuotaDoesNotCooldown(t *testing.T) {
 	}
 }
 
+func TestSortVideosForAutoPriority(t *testing.T) {
+	videos := []Video{
+		{Path: "old.mkv", Modified: 100},
+		{Path: "torrents/Dark.Matter.2024.S02E03.720p.mkv", Modified: 200},
+		{Path: "newest.mkv", Modified: 300},
+		{Path: "second-priority.mkv", Modified: 50},
+	}
+	sortVideosForAuto(videos, []string{"Dark.Matter.2024.S02E03", "second-priority"})
+	want := []string{"torrents/Dark.Matter.2024.S02E03.720p.mkv", "second-priority.mkv", "newest.mkv", "old.mkv"}
+	for i, w := range want {
+		if videos[i].Path != w {
+			t.Fatalf("order[%d] = %q, want %q (all %+v)", i, videos[i].Path, w, videos)
+		}
+	}
+}
+
 func TestQuotaResetForParsesRenewalTime(t *testing.T) {
 	renew := time.Now().UTC().Add(90 * time.Minute).Truncate(time.Second)
 	err := &ProviderError{Provider: "opensubtitles", Status: 406, Message: "You have downloaded your allowed 5 subtitles for 24h.Your quota will be renewed in 01 hours and 30 minutes (" + renew.Format("2006-01-02 15:04:05") + " UTC) ts=1797805232  (HTTP 406)"}

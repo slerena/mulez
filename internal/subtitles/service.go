@@ -589,11 +589,9 @@ func (s *Service) autoProcess(ctx context.Context) {
 	if s.autoQuotaBlocked() {
 		return
 	}
-	// Newest videos first: with a daily download quota, the files the user
-	// just grabbed should get their subtitles before older ones.
-	sort.SliceStable(lib.Videos, func(i, j int) bool {
-		return lib.Videos[i].Modified > lib.Videos[j].Modified
-	})
+	// Priority files first, then newest: with a daily download quota, the
+	// files the user explicitly wants (or just grabbed) get subtitles first.
+	sortVideosForAuto(lib.Videos, st.SubtitlePriority)
 	videos := 0
 	downloads := 0
 	for _, video := range lib.Videos {
@@ -660,7 +658,7 @@ func (s *Service) autoProcess(ctx context.Context) {
 				status := providerStatus(err)
 				if status == 406 || status == 429 {
 					s.setQuotaUntil(quotaResetFor(err, status))
-					s.log.Info("subtitle download quota reached, will retry later", "err", err)
+					s.log.Info("subtitle download quota reached, will retry later", "video", video.Path, "err", err)
 					return
 				}
 				s.markAutoAttempt(video.Path, lang)
@@ -670,6 +668,37 @@ func (s *Service) autoProcess(ctx context.Context) {
 			s.log.Info("subtitle downloaded automatically", "video", video.Path, "subtitle", saved.Path, "lang", lang, "provider", saved.Provider)
 		}
 	}
+}
+
+// sortVideosForAuto orders pending videos: entries matching SubtitlePriority
+// (case-insensitive path substring) come first in the configured order, then
+// the newest files, then the rest by path.
+func sortVideosForAuto(videos []Video, priority []string) {
+	lower := make([]string, 0, len(priority))
+	for _, p := range priority {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			lower = append(lower, p)
+		}
+	}
+	rank := func(v Video) int {
+		path := strings.ToLower(v.Path)
+		for i, p := range lower {
+			if strings.Contains(path, p) {
+				return i
+			}
+		}
+		return len(lower)
+	}
+	sort.SliceStable(videos, func(i, j int) bool {
+		ri, rj := rank(videos[i]), rank(videos[j])
+		if ri != rj {
+			return ri < rj
+		}
+		if videos[i].Modified != videos[j].Modified {
+			return videos[i].Modified > videos[j].Modified
+		}
+		return videos[i].Path < videos[j].Path
+	})
 }
 
 func (s *Service) autoQuotaBlocked() bool {

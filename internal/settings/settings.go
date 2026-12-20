@@ -65,6 +65,7 @@ type Settings struct {
 	OpenSubtitlesAPIKey string   `json:"open_subtitles_api_key,omitempty"`
 	SubtitleLanguages   []string `json:"subtitle_languages"`
 	SubtitlesAuto       bool     `json:"subtitles_auto"`
+	SubtitlePriority    []string `json:"subtitle_priority,omitempty"`
 }
 
 func Defaults() Settings {
