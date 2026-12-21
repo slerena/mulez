@@ -284,11 +284,9 @@ func (e *Engine) runShareScan(ctx context.Context) {
 		}
 	}
 	added := 0
-	addedHashes := make([]hash.Hash, 0)
-	for path, d := range newByPath {
+	for path := range newByPath {
 		if e.shareByPath[path] == nil {
 			added++
-			addedHashes = append(addedHashes, d.Hash)
 		}
 	}
 	removed := 0
@@ -311,9 +309,6 @@ func (e *Engine) runShareScan(ctx context.Context) {
 	e.saveShareCache(nextCache)
 	if added > 0 || removed > 0 {
 		e.offerFiles()
-	}
-	for _, h := range addedHashes {
-		e.PublishKad(h)
 	}
 	e.log.Info("share scan finished", "files", len(newByHash), "added", added, "removed", removed,
 		"hashed", status.Hashed, "reused", status.Reused, "errors", status.Errors)

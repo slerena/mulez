@@ -33,8 +33,28 @@ func TestRetryDelayGrowsAndCaps(t *testing.T) {
 		}
 		prev = d
 	}
-	if retryDelay(10) != 30*time.Minute {
+	if retryDelay(10) != 15*time.Minute {
 		t.Fatalf("tope = %s", retryDelay(10))
+	}
+}
+
+func TestFillWorkersSkipsCoolingDownSources(t *testing.T) {
+	dir := t.TempDir()
+	e := New(Config{ClientName: "cooldown", TempDir: dir, DownloadDir: dir, Logger: testLogger()})
+	h := hash.Sum([]byte("cooldown-file"))
+	d := &Download{
+		Hash: h, Name: "cooldown.bin", Size: 100, Dir: dir, TempDir: dir,
+		State: DownloadError, Parts: make([]bool, 1), claims: make([]bool, 1),
+		Sources: []string{"203.0.113.10:4662", "203.0.113.11:4662"},
+	}
+	e.markSourceDown("203.0.113.10:4662", &net.OpError{Op: "dial", Err: errTimeout{}})
+	e.markSourceDown("203.0.113.11:4662", &net.OpError{Op: "dial", Err: errTimeout{}})
+	e.fillWorkers(d)
+	d.mu.RLock()
+	active, next, started := d.activeWorkers, d.nextSource, d.started
+	d.mu.RUnlock()
+	if active != 0 || next != len(d.Sources) || started {
+		t.Fatalf("cooled sources should be skipped: active=%d next=%d started=%v", active, next, started)
 	}
 }
 

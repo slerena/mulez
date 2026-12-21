@@ -120,6 +120,7 @@ func (e *Engine) handleSourceExchangeAnswer(payload []byte, sx2 bool) {
 	if d == nil {
 		return
 	}
+	accepted := 0
 	for i := 0; i < count && off+entrySize <= len(payload); i++ {
 		entry := payload[off : off+entrySize]
 		off += entrySize
@@ -138,7 +139,11 @@ func (e *Engine) handleSourceExchangeAnswer(payload []byte, sx2 bool) {
 			copy(userHash[:], entry[12:28])
 			e.rememberPeerHash(addr, userHash)
 		}
+		accepted++
 		e.startDownload(d, addr)
+	}
+	if accepted > 0 {
+		e.log.Debug("source exchange sources received", "hash", h.String(), "count", accepted)
 	}
 }
 

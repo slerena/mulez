@@ -625,14 +625,13 @@ func (s *Service) autoProcess(ctx context.Context) {
 			}
 			continue
 		}
-		foundByLang := map[string]Candidate{}
+		// Candidates arrive sorted by score; keep every candidate per language
+		// so a dead/removed file_id can fall back to the next best release.
+		foundByLang := map[string][]Candidate{}
 		for _, cand := range result.Candidates {
 			for _, lang := range try {
-				if _, exists := foundByLang[lang]; exists {
-					continue
-				}
 				if languageMatches(cand.Language, lang) {
-					foundByLang[lang] = cand
+					foundByLang[lang] = append(foundByLang[lang], cand)
 				}
 			}
 		}
@@ -640,32 +639,43 @@ func (s *Service) autoProcess(ctx context.Context) {
 			if downloads >= autoMaxDownloadsRun {
 				break
 			}
-			cand, ok := foundByLang[lang]
-			if !ok {
+			cands := foundByLang[lang]
+			if len(cands) == 0 {
 				s.markAutoAttempt(video.Path, lang)
 				continue
 			}
-			saved, err := s.Download(ctx, video.Path, cand.Provider, cand.FileID, lang, false)
-			if err != nil {
-				var conflict *ConflictError
-				if errors.As(err, &conflict) {
+			gotIt := false
+			for attempt, cand := range cands {
+				if attempt >= 3 {
+					break
+				}
+				saved, err := s.Download(ctx, video.Path, cand.Provider, cand.FileID, lang, false)
+				if err != nil {
+					var conflict *ConflictError
+					if errors.As(err, &conflict) {
+						gotIt = true
+						break
+					}
+					s.log.Debug("subtitle auto download failed", "path", video.Path, "lang", lang, "file_id", cand.FileID, "err", err)
+					// Daily download quota and temporary throttling clear on
+					// their own: do not put the video on a 6h cooldown, let the
+					// next run pick it up once the quota resets.
+					status := providerStatus(err)
+					if status == 406 || status == 429 {
+						s.setQuotaUntil(quotaResetFor(err, status))
+						s.log.Info("subtitle download quota reached, will retry later", "video", video.Path, "err", err)
+						return
+					}
 					continue
 				}
-				s.log.Debug("subtitle auto download failed", "path", video.Path, "lang", lang, "err", err)
-				// Daily download quota and temporary throttling clear on
-				// their own: do not put the video on a 6h cooldown, let the
-				// next run pick it up once the quota resets.
-				status := providerStatus(err)
-				if status == 406 || status == 429 {
-					s.setQuotaUntil(quotaResetFor(err, status))
-					s.log.Info("subtitle download quota reached, will retry later", "video", video.Path, "err", err)
-					return
-				}
-				s.markAutoAttempt(video.Path, lang)
-				continue
+				downloads++
+				gotIt = true
+				s.log.Info("subtitle downloaded automatically", "video", video.Path, "subtitle", saved.Path, "lang", lang, "provider", saved.Provider)
+				break
 			}
-			downloads++
-			s.log.Info("subtitle downloaded automatically", "video", video.Path, "subtitle", saved.Path, "lang", lang, "provider", saved.Provider)
+			if !gotIt {
+				s.markAutoAttempt(video.Path, lang)
+			}
 		}
 	}
 }

@@ -177,6 +177,16 @@ func (s *ServerConn) handle(p *wire.Packet) error {
 		go s.e.handleCallbackUpload(v.IP, v.Port)
 		return nil
 
+	case ed2k.OpCallbackFailed:
+		if len(p.Payload) >= 4 {
+			id := binary.LittleEndian.Uint32(p.Payload[:4])
+			s.e.mu.Lock()
+			delete(s.e.callbacks, id)
+			s.e.mu.Unlock()
+		}
+		s.e.log.Debug("server callback failed", "addr", s.addr)
+		return nil
+
 	case ed2k.OpServerMessage:
 		if len(p.Payload) >= 2 {
 			n := int(binary.LittleEndian.Uint16(p.Payload[:2]))

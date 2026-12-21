@@ -17,12 +17,14 @@ import (
 )
 
 type fakeProvider struct {
-	mu          sync.Mutex
-	searches    int
-	downloads   int
-	candidates  []Candidate
-	zipData     []byte
-	downloadErr error
+	mu           sync.Mutex
+	searches     int
+	downloads    int
+	candidates   []Candidate
+	zipData      []byte
+	downloadErr  error
+	failFileIDs  map[int64]bool
+	downloadedID []int64
 }
 
 func (f *fakeProvider) Name() string { return "opensubtitles" }
@@ -38,8 +40,12 @@ func (f *fakeProvider) Download(ctx context.Context, fileID int64) (ProviderDown
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads++
+	f.downloadedID = append(f.downloadedID, fileID)
 	if f.downloadErr != nil {
 		return ProviderDownload{}, f.downloadErr
+	}
+	if f.failFileIDs[fileID] {
+		return ProviderDownload{}, &ProviderError{Provider: "opensubtitles", Status: 404, Message: "subtitle file not found"}
 	}
 	return ProviderDownload{Data: f.zipData, FileName: "sub.zip"}, nil
 }
@@ -200,6 +206,30 @@ func TestSortVideosForAutoPriority(t *testing.T) {
 		if videos[i].Path != w {
 			t.Fatalf("order[%d] = %q, want %q (all %+v)", i, videos[i].Path, w, videos)
 		}
+	}
+}
+
+func TestAutoProcessFallsBackToNextCandidate(t *testing.T) {
+	svc, fp, _ := testService(t)
+	fp.mu.Lock()
+	fp.candidates = []Candidate{
+		{Provider: "opensubtitles", FileID: 101, Language: "en", Release: "Show.S01E02.dead", Score: 90},
+		{Provider: "opensubtitles", FileID: 102, Language: "en", Release: "Show.S01E02.good", Score: 80},
+	}
+	fp.failFileIDs = map[int64]bool{101: true}
+	fp.mu.Unlock()
+	svc.autoProcess(context.Background())
+	if _, err := os.Stat(filepath.Join(svc.root, "Show.S01E02.1080p.WEB-DL.en.srt")); err != nil {
+		t.Fatalf("subtitle not saved via fallback candidate: %v", err)
+	}
+	fp.mu.Lock()
+	ids := append([]int64(nil), fp.downloadedID...)
+	fp.mu.Unlock()
+	if len(ids) != 2 || ids[0] != 101 || ids[1] != 102 {
+		t.Fatalf("download attempts = %v, want [101 102]", ids)
+	}
+	if svc.autoCoolingDown("Show.S01E02.1080p.WEB-DL.mkv", "en") {
+		t.Fatal("successful fallback must not cool down the language")
 	}
 }
 

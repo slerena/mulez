@@ -51,8 +51,13 @@ const (
 
 	kadTagSourceType = 0xFF
 
-	defaultNodesURL = "https://upd.emule-security.org/nodes.dat"
+	defaultNodesURL    = "https://upd.emule-security.org/nodes.dat"
+	nodesRefreshMaxAge = 24 * time.Hour
+	nodesRefreshEvery  = 12 * time.Hour
 )
+
+// defaultNodesURL is a variable so tests can point it at a local server.
+var nodesURL = defaultNodesURL
 
 // KadStatus is the public state of the Kad node.
 type KadStatus struct {
@@ -130,6 +135,8 @@ type kadNode struct {
 	udpVerified     bool
 	lastSearchQuery string
 	lastSearchAt    time.Time
+	publishing      bool
+	publishSem      chan struct{}
 }
 
 func (e *Engine) startKad() {
@@ -177,6 +184,7 @@ func (e *Engine) startKad() {
 		searches:   make(map[hash.Hash]kadSearch),
 		published:  make(map[hash.Hash]time.Time),
 		seed:       seed,
+		publishSem: make(chan struct{}, 4),
 	}
 	e.mu.Lock()
 	e.kad = k
@@ -248,26 +256,41 @@ func randomKadID() hash.Hash {
 
 func (k *kadNode) run() {
 	for _, sc := range k.seed {
+		// Contacts saved without a timestamp come from older versions and
+		// cannot be trusted; fresh nodes.dat entries replace them.
+		if sc.LastSeen.IsZero() || time.Since(sc.LastSeen) > nodesRefreshMaxAge {
+			continue
+		}
 		if id, err := hash.Parse(sc.ID); err == nil {
 			if ip := net.ParseIP(sc.IP); ip != nil {
-				k.addContact(kadContact{ID: id, IP: ip, UDPPort: sc.UDPPort, TCPPort: sc.TCPPort, Version: sc.Version})
+				k.addContact(kadContact{ID: id, IP: ip, UDPPort: sc.UDPPort, TCPPort: sc.TCPPort, Version: sc.Version, LastSeen: sc.LastSeen})
 			}
 		}
 	}
-	// Load the fresh nodes.dat after persisted contacts: with a bounded
-	// table, the bootstrap file must win over stale state.
-	if err := k.loadNodes(); err != nil {
+	// Load nodes.dat after persisted contacts: the bootstrap file wins over
+	// stale state, and is refreshed automatically when it is old.
+	if err := k.loadNodes(false); err != nil {
 		k.setError(err)
 		k.e.log.Warn("Kad nodes.dat unavailable", "path", k.nodesPath, "err", err)
 	}
 	k.bootstrap()
 	time.AfterFunc(8*time.Second, k.publishExisting)
 	ticker := time.NewTicker(45 * time.Second)
+	nodesTicker := time.NewTicker(nodesRefreshEvery)
 	defer ticker.Stop()
+	defer nodesTicker.Stop()
 	for {
 		select {
 		case <-k.stop:
 			return
+		case <-nodesTicker.C:
+			go func() {
+				if err := k.loadNodes(true); err != nil {
+					k.e.log.Debug("Kad nodes.dat refresh failed", "err", err)
+					return
+				}
+				k.bootstrap()
+			}()
 		case <-ticker.C:
 			k.mu.Lock()
 			empty := len(k.contacts) == 0
@@ -296,16 +319,32 @@ func (k *kadNode) setError(err error) {
 	k.mu.Unlock()
 }
 
-func (k *kadNode) loadNodes() error {
+// loadNodes reads nodes.dat. With force, or when the file is missing or older
+// than nodesRefreshMaxAge, it downloads a fresh copy first. If the download
+// fails but a local copy exists, the local copy is still used.
+func (k *kadNode) loadNodes(force bool) error {
+	stale := true
+	if info, err := os.Stat(k.nodesPath); err == nil {
+		stale = time.Since(info.ModTime()) > nodesRefreshMaxAge
+	}
 	data, err := os.ReadFile(k.nodesPath)
+	refreshed := false
+	if force || err != nil || stale {
+		if remote, ferr := fetchNodes(nodesURL); ferr == nil {
+			data, err = remote, nil
+			refreshed = true
+			tmp := k.nodesPath + ".tmp"
+			if werr := os.WriteFile(tmp, data, 0o644); werr == nil {
+				werr = os.Rename(tmp, k.nodesPath)
+			} else {
+				k.e.log.Warn("cannot save nodes.dat", "path", k.nodesPath, "err", werr)
+			}
+		} else if err != nil {
+			return ferr
+		}
+	}
 	if err != nil {
-		data, err = fetchNodes(defaultNodesURL)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(k.nodesPath, data, 0o644); err != nil {
-			k.e.log.Warn("cannot save nodes.dat", "path", k.nodesPath, "err", err)
-		}
+		return err
 	}
 	contacts, err := parseNodes(data)
 	if err != nil {
@@ -314,7 +353,7 @@ func (k *kadNode) loadNodes() error {
 	for _, c := range contacts {
 		k.addContact(c)
 	}
-	k.e.log.Info("Kad nodes loaded", "count", len(contacts), "path", k.nodesPath)
+	k.e.log.Info("Kad nodes loaded", "count", len(contacts), "path", k.nodesPath, "refreshed", refreshed)
 	return nil
 }
 
@@ -394,7 +433,9 @@ func (k *kadNode) addContact(c kadContact) {
 	if c.IP.To4() == nil || c.IP.IsUnspecified() || c.IP.IsMulticast() {
 		return
 	}
-	c.LastSeen = time.Now()
+	if c.LastSeen.IsZero() {
+		c.LastSeen = time.Now()
+	}
 	key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
 	k.mu.Lock()
 	if udpKey := k.udpKeys[key]; udpKey != 0 {
@@ -402,6 +443,9 @@ func (k *kadNode) addContact(c kadContact) {
 	}
 	if old, ok := k.contacts[key]; ok {
 		c.Verified = c.Verified || old.Verified
+		if old.LastSeen.After(c.LastSeen) {
+			c.LastSeen = old.LastSeen
+		}
 	}
 	k.contacts[key] = c
 	// Enforce a bounded k-bucket. If the bucket is full, replace the
@@ -1263,12 +1307,16 @@ func (k *kadNode) snapshotContacts() []store.KadContactState {
 	defer k.mu.RUnlock()
 	out := make([]store.KadContactState, 0, len(k.contacts))
 	for _, c := range k.contacts {
+		if time.Since(c.LastSeen) > nodesRefreshMaxAge {
+			continue
+		}
 		out = append(out, store.KadContactState{
-			ID:      c.ID.String(),
-			IP:      c.IP.String(),
-			UDPPort: c.UDPPort,
-			TCPPort: c.TCPPort,
-			Version: c.Version,
+			ID:       c.ID.String(),
+			IP:       c.IP.String(),
+			UDPPort:  c.UDPPort,
+			TCPPort:  c.TCPPort,
+			Version:  c.Version,
+			LastSeen: c.LastSeen,
 		})
 	}
 	return out
@@ -1330,7 +1378,7 @@ func (e *Engine) ReloadKadNodes() {
 	e.mu.RUnlock()
 	if k != nil {
 		go func() {
-			if err := k.loadNodes(); err != nil {
+			if err := k.loadNodes(true); err != nil {
 				k.setError(err)
 			}
 			k.bootstrap()
@@ -1342,7 +1390,20 @@ func (k *kadNode) publishExisting() {
 	if k.e == nil {
 		return
 	}
-	for _, f := range k.e.Sharing().Files {
+	k.mu.Lock()
+	if k.publishing {
+		k.mu.Unlock()
+		return
+	}
+	k.publishing = true
+	k.mu.Unlock()
+	defer func() {
+		k.mu.Lock()
+		k.publishing = false
+		k.mu.Unlock()
+	}()
+	files := k.e.Sharing().Files
+	for i, f := range files {
 		if f.Paused {
 			continue
 		}
@@ -1351,6 +1412,15 @@ func (k *kadNode) publishExisting() {
 			continue
 		}
 		k.publishFile(h, f.Name, f.Size)
+		if i+1 < len(files) {
+			// Stagger publications so a large share list does not flood the
+			// local UDP socket and the closest Kad nodes all at once.
+			select {
+			case <-k.stop:
+				return
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
 	}
 }
 
@@ -1522,6 +1592,10 @@ func (k *kadNode) sendLookup(c kadContact, payload []byte) {
 
 func (k *kadNode) startPublish(target hash.Hash, opcode byte, payload []byte) {
 	go func() {
+		if k.publishSem != nil {
+			k.publishSem <- struct{}{}
+			defer func() { <-k.publishSem }()
+		}
 		// Publish only to nodes close enough to the target. A plain
 		// "closest in our table" is often outside the receiver's
 		// SEARCHTOLERANCE, so do the same iterative lookup as a search.

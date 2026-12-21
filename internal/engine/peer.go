@@ -444,11 +444,25 @@ func (e *Engine) serveLoop(c net.Conn, peerUser hash.Hash) {
 				}
 			}
 		case ed2k.OpRequestSources2:
-			if len(p.Payload) < 19 {
+			if len(p.Payload) < 16 {
 				return
 			}
 			var h hash.Hash
-			copy(h[:], p.Payload[3:19])
+			// eMule/aMule send the file hash either at offset 0 (plus an
+			// options byte) or at offset 3 depending on the SX2 variant.
+			if len(p.Payload) >= 19 {
+				copy(h[:], p.Payload[3:19])
+			}
+			if e.findDownload(h) == nil {
+				var alt hash.Hash
+				copy(alt[:], p.Payload[:16])
+				if e.findDownload(alt) != nil {
+					h = alt
+				}
+			}
+			if e.findDownload(h) == nil {
+				continue
+			}
 			if answer, ok := e.buildSourceExchangeAnswer(h, true); ok {
 				if err := sendPeer(c, wire.ProtocolEMule, ed2k.OpAnswerSources2, answer); err != nil {
 					return
@@ -579,24 +593,27 @@ func (e *Engine) findDownload(h hash.Hash) *Download {
 func (e *Engine) takeCallback(id uint32) hash.Hash {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	h, ok := e.callbacks[id]
+	c, ok := e.callbacks[id]
 	if !ok {
 		return hash.Hash{}
 	}
 	delete(e.callbacks, id)
-	return h
+	return c.hash
 }
 
 func (e *Engine) requestCallback(h hash.Hash, src ed2k.Source) {
 	e.mu.Lock()
-	if existing, ok := e.callbacks[src.ClientID]; ok && existing == h {
+	if existing, ok := e.callbacks[src.ClientID]; ok && existing.hash == h && time.Since(existing.requestedAt) < 2*time.Minute {
 		e.mu.Unlock()
 		return
 	}
 	if len(e.callbacks) > 2048 {
-		e.callbacks = make(map[uint32]hash.Hash)
+		e.callbacks = make(map[uint32]callbackEntry)
 	}
-	e.callbacks[src.ClientID] = h
+	// Retry the callback request at most every two minutes: a LowID source
+	// that was offline or missed the first callback gets another chance when
+	// the server returns it again.
+	e.callbacks[src.ClientID] = callbackEntry{hash: h, requestedAt: time.Now()}
 	srv := e.server
 	e.mu.Unlock()
 	if srv == nil {

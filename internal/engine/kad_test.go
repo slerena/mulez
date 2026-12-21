@@ -6,7 +6,12 @@ import (
 	"crypto/rc4"
 	"encoding/binary"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"mulez/internal/hash"
 	"mulez/internal/wire"
@@ -33,6 +38,80 @@ func TestParseNodesV2(t *testing.T) {
 	}
 	if contacts[0].UDPPort != 4672 || contacts[0].TCPPort != 4662 || contacts[0].Version != 8 {
 		t.Fatalf("contact=%+v", contacts[0])
+	}
+}
+
+func testNodesFile(t *testing.T, ip [4]byte) []byte {
+	t.Helper()
+	data := make([]byte, 12+34)
+	binary.LittleEndian.PutUint32(data[4:8], 2)
+	binary.LittleEndian.PutUint32(data[8:12], 1)
+	data[12+16], data[12+17], data[12+18], data[12+19] = ip[3], ip[2], ip[1], ip[0]
+	binary.LittleEndian.PutUint16(data[12+20:12+22], 4672)
+	binary.LittleEndian.PutUint16(data[12+22:12+24], 4662)
+	data[12+24] = 8
+	return data
+}
+
+func TestLoadNodesRefreshesStaleFile(t *testing.T) {
+	fresh := testNodesFile(t, [4]byte{2, 154, 87, 66})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(fresh)
+	}))
+	defer srv.Close()
+	oldURL := nodesURL
+	nodesURL = srv.URL
+	defer func() { nodesURL = oldURL }()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nodes.dat")
+	if err := os.WriteFile(path, testNodesFile(t, [4]byte{1, 2, 3, 4}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(path, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	e := New(Config{ClientName: "nodes-refresh", ListenPort: 4662, Logger: testLogger()})
+	k := &kadNode{e: e, id: hash.Sum([]byte("self")), contacts: make(map[string]kadContact), nodesPath: path}
+	if err := k.loadNodes(false); err != nil {
+		t.Fatal(err)
+	}
+	k.mu.RLock()
+	foundFresh := false
+	for _, c := range k.contacts {
+		if c.IP.Equal(net.ParseIP("2.154.87.66")) {
+			foundFresh = true
+		}
+		if c.IP.Equal(net.ParseIP("1.2.3.4")) {
+			t.Fatal("stale local contact survived after refresh")
+		}
+	}
+	k.mu.RUnlock()
+	if !foundFresh {
+		t.Fatal("fresh nodes.dat contact was not loaded")
+	}
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) > time.Hour {
+		t.Fatalf("nodes.dat was not refreshed on disk: %v", err)
+	}
+}
+
+func TestKadSnapshotKeepsLastSeenAndDropsStale(t *testing.T) {
+	k := &kadNode{id: hash.Sum([]byte("self")), contacts: make(map[string]kadContact)}
+	fresh := kadContact{
+		ID: hash.Sum([]byte("fresh")), IP: net.ParseIP("2.154.87.66"),
+		UDPPort: 4672, TCPPort: 4662, Version: 8, LastSeen: time.Now().Add(-time.Hour),
+	}
+	stale := kadContact{
+		ID: hash.Sum([]byte("stale")), IP: net.ParseIP("2.154.87.67"),
+		UDPPort: 4672, TCPPort: 4662, Version: 8, LastSeen: time.Now().Add(-72 * time.Hour),
+	}
+	k.addContact(fresh)
+	k.addContact(stale)
+	snap := k.snapshotContacts()
+	if len(snap) != 1 || snap[0].IP != "2.154.87.66" || snap[0].LastSeen.IsZero() {
+		t.Fatalf("snapshot = %+v", snap)
 	}
 }
 

@@ -108,6 +108,11 @@ type Event struct {
 }
 
 // Engine holds the daemon state. It is safe for concurrent use.
+type callbackEntry struct {
+	hash        hash.Hash
+	requestedAt time.Time
+}
+
 type Engine struct {
 	cfg Config
 	log *slog.Logger
@@ -144,7 +149,7 @@ type Engine struct {
 	upLimiter             *rateLimiter
 	downloads             map[hash.Hash]*Download
 	downloadOrder         []hash.Hash
-	callbacks             map[uint32]hash.Hash
+	callbacks             map[uint32]callbackEntry
 	pendingReasks         map[string]hash.Hash
 	sourceScore           map[string]int
 	sourceDown            map[string]time.Time
@@ -258,7 +263,7 @@ func New(cfg Config) *Engine {
 		credits:               identity.NewLedger(nil),
 		suiSessions:           make(map[net.Conn]*suiSession),
 		searchSessions:        make(map[string]*searchSession),
-		callbacks:             make(map[uint32]hash.Hash),
+		callbacks:             make(map[uint32]callbackEntry),
 		pendingReasks:         make(map[string]hash.Hash),
 		pingInflight:          make(map[string]bool),
 		sourceScore:           make(map[string]int),

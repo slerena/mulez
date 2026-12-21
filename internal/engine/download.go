@@ -668,13 +668,13 @@ func (e *Engine) addSources(d *Download, addrs []string) {
 // startNextSource is kept as an alias for callers that only know about the
 // old single-source scheduler.
 const (
-	sourceDownNetwork     = 15 * time.Minute
-	sourceDownOther       = 5 * time.Minute
+	sourceDownNetwork     = time.Hour
+	sourceDownOther       = 15 * time.Minute
 	maxSourcesPerDownload = 120
 )
 
 func retryDelay(count int) time.Duration {
-	delays := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute}
+	delays := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
 	if count < 0 {
 		count = 0
 	}
@@ -842,6 +842,18 @@ func (e *Engine) fillWorkers(d *Download) {
 		}
 		addr := d.Sources[d.nextSource]
 		d.nextSource++
+		d.mu.Unlock()
+		// Skip recently failed sources on automatic retries: dead peers must
+		// not consume worker slots on every retry. A manual Retry clears this
+		// cooldown.
+		if e.sourceCoolingDown(addr) {
+			continue
+		}
+		d.mu.Lock()
+		if d.State == DownloadComplete || d.State == DownloadPaused || d.finalizing || d.paused {
+			d.mu.Unlock()
+			return
+		}
 		d.activeWorkers++
 		d.workerWG.Add(1)
 		d.started = true
@@ -1221,7 +1233,7 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 	}
 
 	// Ask the peer for additional sources while we wait for an upload slot.
-	_ = sendPeer(conn, wire.ProtocolEMule, ed2k.OpRequestSources, hashBytes(d.Hash))
+	requestPeerSources(conn, d.Hash)
 
 	// Request an upload slot.
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpStartUploadReq, hashBytes(d.Hash)); err != nil {
@@ -1342,6 +1354,10 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
+				// Peers sometimes ignore the first source request or only
+				// answer it once the connection has settled; ask again while
+				// we wait in their queue.
+				requestPeerSources(conn, d.Hash)
 				e.sendReask(d, peerAddr, peerUDP, peerVer)
 				continue
 			}
@@ -1375,6 +1391,7 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 			}
 		case ed2k.OpOutOfPartReqs:
 			// Go back to the queue and ask again.
+			requestPeerSources(conn, d.Hash)
 			if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpStartUploadReq, hashBytes(d.Hash)); err != nil {
 				return err
 			}
@@ -1584,6 +1601,10 @@ func readPacketTimeout(conn net.Conn, d time.Duration) (*wire.Packet, error) {
 		p = u
 	}
 	return p, nil
+}
+
+func requestPeerSources(conn net.Conn, h hash.Hash) {
+	_ = sendPeer(conn, wire.ProtocolEMule, ed2k.OpRequestSources, hashBytes(h))
 }
 
 func sendPeer(conn net.Conn, protocol, opcode byte, payload []byte) error {

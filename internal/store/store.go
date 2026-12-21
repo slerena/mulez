@@ -39,11 +39,12 @@ type CreditState struct {
 
 // KadContactState is a persisted Kad routing contact.
 type KadContactState struct {
-	ID      string `json:"id"`
-	IP      string `json:"ip"`
-	UDPPort uint16 `json:"udp_port"`
-	TCPPort uint16 `json:"tcp_port"`
-	Version uint8  `json:"version"`
+	ID       string    `json:"id"`
+	IP       string    `json:"ip"`
+	UDPPort  uint16    `json:"udp_port"`
+	TCPPort  uint16    `json:"tcp_port"`
+	Version  uint8     `json:"version"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
 }
 
 // DownloadState is the durable part of a download.
