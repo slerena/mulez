@@ -39,6 +39,9 @@ func (e *Engine) Start() (net.Addr, error) {
 		if err != nil {
 			e.log.Warn("cannot start peer UDP socket", "port", e.cfg.UDPPort, "err", err)
 		} else {
+			// Kad, eD2k server UDP and peer reask share this socket; a larger
+			// receive buffer avoids drops during bursts (Kad lookups, sources).
+			_ = udp.SetReadBuffer(4 << 20)
 			e.mu.Lock()
 			e.udpConn = udp
 			e.mu.Unlock()

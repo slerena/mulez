@@ -89,6 +89,8 @@ type trackerState struct {
 	peers    int
 	seeders  int
 	leechers int
+	failures int
+	interval time.Duration
 }
 
 type record struct {
@@ -1532,7 +1534,11 @@ func (m *Manager) shouldAnnounce(infoHash, url string) bool {
 	if !st.last.IsZero() {
 		switch st.status {
 		case "ok":
-			if time.Since(st.last) < 10*time.Minute {
+			wait := st.interval
+			if wait < 10*time.Minute {
+				wait = 10 * time.Minute
+			}
+			if time.Since(st.last) < wait {
 				return false
 			}
 		case "announcing":
@@ -1540,7 +1546,20 @@ func (m *Manager) shouldAnnounce(infoHash, url string) bool {
 				return false
 			}
 		case "error":
-			if time.Since(st.last) < 15*time.Second {
+			// Back off failed trackers exponentially instead of hammering
+			// them every 15 seconds (which can get the client rate-limited).
+			n := st.failures
+			if n < 1 {
+				n = 1
+			}
+			wait := 15 * time.Second
+			for i := 1; i < n && wait < 30*time.Minute; i++ {
+				wait *= 2
+			}
+			if wait > 30*time.Minute {
+				wait = 30 * time.Minute
+			}
+			if time.Since(st.last) < wait {
 				return false
 			}
 		}
@@ -1588,9 +1607,14 @@ func (m *Manager) announceTracker(ctx context.Context, job trackerJob) {
 		byURL = make(map[string]trackerState)
 		m.trackerStatus[strings.ToLower(job.ih.HexString())] = byURL
 	}
+	interval := time.Duration(res.Interval) * time.Second
+	if interval <= 0 {
+		interval = 30 * time.Minute
+	}
 	byURL[job.url] = trackerState{
 		status: "ok", last: time.Now(), peers: len(res.Peers),
 		seeders: int(res.Seeders), leechers: int(res.Leechers),
+		interval: interval,
 	}
 }
 
@@ -1606,6 +1630,7 @@ func (m *Manager) setTrackerError(infoHash, url string, err error) {
 	st.status = "error"
 	st.err = err.Error()
 	st.last = time.Now()
+	st.failures++
 	byURL[url] = st
 }
 

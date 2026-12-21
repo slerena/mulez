@@ -50,5 +50,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable mulez >/dev/null
 sudo systemctl restart mulez"
 
+# Open the MuleZ ports in firewalld when it is active (eD2k TCP/UDP, Kad UDP,
+# BitTorrent TCP/UDP, API and DLNA). Without this, port forwarding on the
+# router is useless because the host itself rejects the connections.
+ssh "$HOST" "if systemctl is-active --quiet firewalld 2>/dev/null; then
+  sudo firewall-cmd --permanent --add-port=12000/tcp --add-port=12003/udp \
+    --add-port=51413/tcp --add-port=51413/udp \
+    --add-port=8080/tcp --add-port=8200/tcp --add-port=1900/udp >/dev/null 2>&1 || true
+  sudo firewall-cmd --reload >/dev/null 2>&1 || true
+fi" || true
+
 sleep 4
 ssh "$HOST" "systemctl is-active mulez; curl -sk https://127.0.0.1:8080/api/health; echo; pgrep -n -x mulezd > '$REMOTE_DIR/mulezd.pid' || true"
