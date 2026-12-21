@@ -65,7 +65,7 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 
 	var b bytes.Buffer
 	if sx2 {
-		b.WriteByte(2) // SourceExchange2 version
+		b.WriteByte(4) // SourceExchange2 version (with crypt options byte)
 		b.Write(h[:])
 		writeU16(&b, uint16(len(sources)))
 	} else {
@@ -81,6 +81,7 @@ func (e *Engine) buildSourceExchangeAnswer(h hash.Hash, sx2 bool) ([]byte, bool)
 		writeU16(&b, 0) // server port, unknown
 		if sx2 {
 			b.Write(s.hash[:])
+			b.WriteByte(0) // crypt options: plain only
 		}
 	}
 	return b.Bytes(), true

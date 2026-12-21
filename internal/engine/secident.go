@@ -33,10 +33,14 @@ func secureIdentVersionFromTags(tags []wire.Tag) byte {
 }
 
 func (e *Engine) helloMiscOptions1() uint32 {
-	if e.identityKey == nil {
-		return 0
+	// Bits 24-27: UDP reask version (4, matching our OpReaskFilePing/Ack
+	// handling). Bits 12-15: legacy source exchange version. Bits 16-19:
+	// Secure User Identification support.
+	misc := uint32(4)<<24 | uint32(4)<<12
+	if e.identityKey != nil {
+		misc |= uint32(identity.Support) << 16
 	}
-	return uint32(identity.Support) << 16
+	return misc
 }
 
 func randomChallenge() uint32 {

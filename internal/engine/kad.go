@@ -1104,6 +1104,13 @@ func (k *kadNode) sendSearchRequest(c kadContact, target hash.Hash, kind kadSear
 		payload.Write(sizeBuf[:])
 	}
 	if kind == kadKindSource {
+		// Kad2 nodes get the obfuscated form too; plaintext is sent as well
+		// because older/legacy nodes only answer the clear request.
+		if c.Version >= 6 && !c.ID.IsZero() {
+			if err := k.sendKadObfuscated(c, opcode, payload.Bytes()); err == nil {
+				k.e.log.Debug("Kad source request sent obfuscated", "addr", c.IP.String(), "port", c.UDPPort)
+			}
+		}
 		k.send(c, opcode, payload.Bytes())
 		k.e.log.Debug("Kad source request sent plain", "addr", c.IP.String(), "port", c.UDPPort)
 		return
@@ -1185,7 +1192,7 @@ func (k *kadNode) startSearch(target hash.Hash, kind kadSearchKind, query string
 		contacts := k.lookupResponders(target)
 		// Always include the closest table nodes as storage-point candidates;
 		// responders alone can miss the node that actually holds the index.
-		for _, c := range k.closest(target, 8) {
+		for _, c := range k.closest(target, 16) {
 			key := net.JoinHostPort(c.IP.String(), strconv.Itoa(int(c.UDPPort)))
 			seen := false
 			for _, existing := range contacts {

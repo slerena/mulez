@@ -63,8 +63,9 @@ func (e *Engine) handlePeerUDP(p *wire.Packet, addr *net.UDPAddr) {
 			_ = e.sendUDP(addr, wire.ProtocolEMule, ed2k.OpFileNotFound, nil)
 			return
 		}
-		// Rank 1 and "complete file" part status.
-		payload := []byte{1, 0, 0, 0}
+		// UDP reask v4 reply: complete-file part status (uint16 0) followed
+		// by the queue rank (uint16 1).
+		payload := []byte{0, 0, 1, 0}
 		_ = e.sendUDP(addr, wire.ProtocolEMule, ed2k.OpReaskAck, payload)
 
 	case ed2k.OpReaskAck:
@@ -83,7 +84,7 @@ func (e *Engine) handlePeerUDP(p *wire.Packet, addr *net.UDPAddr) {
 
 func (e *Engine) handleReaskAck(p *wire.Packet, addr *net.UDPAddr) {
 	e.mu.Lock()
-	h, ok := e.pendingReasks[addr.String()]
+	pr, ok := e.pendingReasks[addr.String()]
 	if ok {
 		delete(e.pendingReasks, addr.String())
 	}
@@ -91,14 +92,26 @@ func (e *Engine) handleReaskAck(p *wire.Packet, addr *net.UDPAddr) {
 	if !ok {
 		return
 	}
-	d := e.findDownload(h)
-	if d == nil {
+	d := e.findDownload(pr.hash)
+	if d == nil || len(p.Payload) < 2 {
 		return
 	}
-	if len(p.Payload) < 2 {
+	rankOffset := 0
+	if pr.udpVer > 3 {
+		// UDP version 4 prepends the uploader's part status before the rank.
+		parts := binary.LittleEndian.Uint16(p.Payload[:2])
+		off := 2
+		if parts > 0 {
+			off += (int(parts) + 7) / 8
+		}
+		if off+2 <= len(p.Payload) {
+			rankOffset = off
+		}
+	}
+	if rankOffset+2 > len(p.Payload) {
 		return
 	}
-	rank := binary.LittleEndian.Uint16(p.Payload[:2])
+	rank := binary.LittleEndian.Uint16(p.Payload[rankOffset : rankOffset+2])
 	d.mu.Lock()
 	d.QueueRank = rank
 	if d.State != DownloadDownloading && d.State != DownloadComplete {
@@ -127,9 +140,9 @@ func (e *Engine) sendReask(d *Download, peer string, udpPort uint16, udpVer uint
 	payload := buildReaskPayload(h, parts, udpVer)
 	e.mu.Lock()
 	if len(e.pendingReasks) > 4096 {
-		e.pendingReasks = make(map[string]hash.Hash)
+		e.pendingReasks = make(map[string]pendingReask)
 	}
-	e.pendingReasks[dst.String()] = h
+	e.pendingReasks[dst.String()] = pendingReask{hash: h, udpVer: udpVer}
 	e.mu.Unlock()
 	if err := e.sendUDP(dst, wire.ProtocolEMule, ed2k.OpReaskFilePing, payload); err != nil {
 		e.log.Debug("reask send failed", "peer", dst.String(), "err", err)

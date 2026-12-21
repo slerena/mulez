@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -164,6 +165,43 @@ func New(cfg Config) *Manager {
 	}
 }
 
+// hasGlobalIPv6 reports whether this host has a non-ULA global IPv6 address
+// on an active interface, i.e. whether IPv6 trackers/DHT can actually work.
+func hasGlobalIPv6() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipnet.IP.To16()
+			if ip == nil || ip.To4() != nil {
+				continue
+			}
+			if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || !ip.IsGlobalUnicast() {
+				continue
+			}
+			// Unique local addresses (fc00::/7) are not globally routable.
+			if len(ip) >= 16 && ip[0]&0xfe == 0xfc {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // Enabled reports whether torrent support was enabled by configuration.
 func (m *Manager) Enabled() bool { return m != nil && m.cfg.Enabled }
 
@@ -193,6 +231,12 @@ func (m *Manager) Start(ctx context.Context) error {
 	cfg := bt.NewDefaultClientConfig()
 	cfg.DataDir = filepath.Join(m.cfg.DataDir, "client")
 	cfg.ListenPort = m.cfg.ListenPort
+	if !hasGlobalIPv6() {
+		// Avoid announcing to udp6:// trackers and IPv6 DHT bootstrap nodes
+		// on hosts without an IPv6 default route (they only log "network is
+		// unreachable" and delay peer discovery).
+		cfg.DisableIPv6 = true
+	}
 	cfg.NoDHT = !m.cfg.DHT
 	cfg.DisablePEX = !m.cfg.PEX
 	cfg.DisableUTP = !m.cfg.UTP

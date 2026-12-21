@@ -113,6 +113,11 @@ type callbackEntry struct {
 	requestedAt time.Time
 }
 
+type pendingReask struct {
+	hash   hash.Hash
+	udpVer uint8
+}
+
 type Engine struct {
 	cfg Config
 	log *slog.Logger
@@ -150,7 +155,7 @@ type Engine struct {
 	downloads             map[hash.Hash]*Download
 	downloadOrder         []hash.Hash
 	callbacks             map[uint32]callbackEntry
-	pendingReasks         map[string]hash.Hash
+	pendingReasks         map[string]pendingReask
 	sourceScore           map[string]int
 	sourceDown            map[string]time.Time
 	lastSourceRequest     map[hash.Hash]time.Time
@@ -264,7 +269,7 @@ func New(cfg Config) *Engine {
 		suiSessions:           make(map[net.Conn]*suiSession),
 		searchSessions:        make(map[string]*searchSession),
 		callbacks:             make(map[uint32]callbackEntry),
-		pendingReasks:         make(map[string]hash.Hash),
+		pendingReasks:         make(map[string]pendingReask),
 		pingInflight:          make(map[string]bool),
 		sourceScore:           make(map[string]int),
 		sourceDown:            make(map[string]time.Time),

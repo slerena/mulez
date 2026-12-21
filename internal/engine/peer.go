@@ -250,8 +250,8 @@ func (e *Engine) sendEmuleInfo(c net.Conn) error {
 	tags := []wire.Tag{
 		wire.NewTagUint32(0x20, 0),                     // compression: not implemented
 		wire.NewTagUint32(0x21, uint32(e.cfg.UDPPort)), // UDP port
-		wire.NewTagUint32(0x22, 0),                     // UDP reask version: not advertised yet
-		wire.NewTagUint32(0x23, 3),                     // source exchange v3
+		wire.NewTagUint32(0x22, 4),                     // UDP reask version
+		wire.NewTagUint32(0x23, 3),                     // source exchange v3 (SX2)
 		wire.NewTagUint32(0x24, 0),                     // comments
 		wire.NewTagUint32(0x25, 0),                     // extended requests: keep the file request bare
 		wire.NewTagUint32(0x26, uint32(ed2k.SoftwareAMule)),

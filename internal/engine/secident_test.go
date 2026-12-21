@@ -192,6 +192,17 @@ func TestSecureIdentVersionFromClassicCompactTag(t *testing.T) {
 	}
 }
 
+func TestHelloAdvertisesUDPReaskV4(t *testing.T) {
+	e := testServerEngine(t)
+	tags := e.helloTags()
+	if got := peerUDPVersion(tags); got != 4 {
+		t.Fatalf("hello UDP reask version = %d, want 4", got)
+	}
+	if got := peerUDPPort(tags); got != e.cfg.UDPPort {
+		t.Fatalf("hello UDP port = %d, want %d", got, e.cfg.UDPPort)
+	}
+}
+
 func TestSendHelloAdvertisesSUIAndUDPPort(t *testing.T) {
 	e := testServerEngine(t)
 	e.cfg.UDPPort = 12003

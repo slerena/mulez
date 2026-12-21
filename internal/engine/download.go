@@ -1604,7 +1604,14 @@ func readPacketTimeout(conn net.Conn, d time.Duration) (*wire.Packet, error) {
 }
 
 func requestPeerSources(conn net.Conn, h hash.Hash) {
+	// SX1 is deprecated but still answered by old clients; SX2 (version 4
+	// request, aMule/eMule layout: version + reserved uint16 + hash) is
+	// answered by modern clients and carries user hashes in the reply.
 	_ = sendPeer(conn, wire.ProtocolEMule, ed2k.OpRequestSources, hashBytes(h))
+	sx2 := make([]byte, 0, 19)
+	sx2 = append(sx2, 4, 0, 0)
+	sx2 = append(sx2, hashBytes(h)...)
+	_ = sendPeer(conn, wire.ProtocolEMule, ed2k.OpRequestSources2, sx2)
 }
 
 func sendPeer(conn net.Conn, protocol, opcode byte, payload []byte) error {
