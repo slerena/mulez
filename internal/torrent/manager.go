@@ -810,7 +810,15 @@ func (m *Manager) newStorageLocked(dir string, h metainfo.Hash) (storage.ClientI
 	if err != nil {
 		completion = storage.NewMapPieceCompletion()
 	}
-	impl := storage.NewFileWithCompletion(dir, completion)
+	// Use the classic pread/pwrite storage instead of mmap. The mmap backend
+	// maps every torrent file into the process address space, so seeding a few
+	// large files (multi-GB MKVs) makes RSS/htop show several GB of file-backed
+	// pages even though they are only reclaimable page cache.
+	impl := storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir:   dir,
+		PieceCompletion: completion,
+		DisableMmap:     true,
+	})
 	closeFn := func() {
 		_ = impl.Close()
 		_ = completion.Close()
