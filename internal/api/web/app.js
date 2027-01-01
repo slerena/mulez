@@ -431,16 +431,17 @@ function updateDownloadRow(tr, d, speed) {
 function networkTotals() {
   let down = 0;
   for (const d of state.downloads || []) down += downloadSpeed(d);
-  let up = (state.sharing && state.sharing.upload_speed) || 0;
+  const sharedUp = (state.sharing && state.sharing.upload_speed) || 0;
+  let up = sharedUp;
   for (const d of state.downloads || []) {
     if (d.network === "Torrent") up += d.upload_speed || 0;
   }
-  return { down, up };
+  return { down, up, sharedUp };
 }
 
 function sampleNetwork() {
   const now = networkTotals();
-  state.netHistory.push({ t: Date.now(), down: now.down, up: now.up });
+  state.netHistory.push({ t: Date.now(), down: now.down, up: now.up, sharedUp: now.sharedUp });
   if (state.netHistory.length > 120) state.netHistory.splice(0, state.netHistory.length - 120);
   renderNetworkChart();
   renderDownloadSpeedChart();
@@ -786,7 +787,7 @@ function renderUploadSpeedChart() {
   const canvas = $("up-chart");
   if (!canvas) return;
   const points = state.netHistory || [];
-  const values = points.map((p) => Number(p.up) || 0);
+  const values = points.map((p) => Number(p.sharedUp) || 0);
   if (values.length < 2) {
     drawAreaChart(canvas, []);
     const overlay = $("up-chart-overlay");
