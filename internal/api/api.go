@@ -206,10 +206,12 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		restart = append(restart, "torrent_listen_port")
 	}
 	if next.TorrentDownloadDir != old.TorrentDownloadDir || next.TorrentMaxPeers != old.TorrentMaxPeers ||
-		next.TorrentDownloadKBps != old.TorrentDownloadKBps || next.TorrentUploadKBps != old.TorrentUploadKBps ||
 		next.TorrentDHT != old.TorrentDHT || next.TorrentPEX != old.TorrentPEX || next.TorrentUTP != old.TorrentUTP ||
 		next.TorrentSeed != old.TorrentSeed || next.TorrentIPFilterPath != old.TorrentIPFilterPath {
 		restart = append(restart, "torrent")
+	}
+	if a.torrents != nil {
+		a.torrents.SetRateLimits(next.DownloadLimitKBps, next.UploadLimitKBps)
 	}
 	if next.DLNAEnabled != old.DLNAEnabled || next.DLNAPort != old.DLNAPort || next.DLNAFriendlyName != old.DLNAFriendlyName {
 		restart = append(restart, "dlna")

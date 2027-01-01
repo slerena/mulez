@@ -5,20 +5,37 @@ import (
 	"golang.org/x/time/rate"
 )
 
-func applyRateLimits(cfg *bt.ClientConfig, downKBps, upKBps int) *bt.ClientConfig {
-	if downKBps > 0 {
-		burst := downKBps * 1024
-		if burst < 256<<10 {
-			burst = 256 << 10
-		}
-		cfg.DownloadRateLimiter = rate.NewLimiter(rate.Limit(downKBps*1024), burst)
+func limiterBurst(kbps int) int {
+	burst := kbps * 1024
+	if burst < 256<<10 {
+		burst = 256 << 10
 	}
-	if upKBps > 0 {
-		burst := upKBps * 1024
-		if burst < 256<<10 {
-			burst = 256 << 10
-		}
-		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(upKBps*1024), burst)
+	return burst
+}
+
+func newRateLimiter(kbps int) *rate.Limiter {
+	if kbps <= 0 {
+		return rate.NewLimiter(rate.Inf, 256<<10)
 	}
-	return cfg
+	return rate.NewLimiter(rate.Limit(kbps*1024), limiterBurst(kbps))
+}
+
+func updateRateLimiter(l *rate.Limiter, kbps int) {
+	if l == nil {
+		return
+	}
+	if kbps <= 0 {
+		l.SetLimit(rate.Inf)
+		return
+	}
+	l.SetLimit(rate.Limit(kbps * 1024))
+	l.SetBurst(limiterBurst(kbps))
+}
+
+func applyRateLimits(cfg *bt.ClientConfig, downKBps, upKBps int) (*rate.Limiter, *rate.Limiter) {
+	down := newRateLimiter(downKBps)
+	up := newRateLimiter(upKBps)
+	cfg.DownloadRateLimiter = down
+	cfg.UploadRateLimiter = up
+	return down, up
 }

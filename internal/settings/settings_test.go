@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -108,6 +109,34 @@ func TestTempDirDefaultsAndValidation(t *testing.T) {
 	st.TempDir = st.DownloadDir
 	if err := Validate(st); err == nil {
 		t.Fatal("expected temp/download conflict")
+	}
+}
+
+func TestV5MigrationUnifiesLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	def := Defaults()
+	// v5 file with a general download limit but only an old torrent upload limit.
+	data := `{"version":5,"client_name":"MuleZ","listen_addr":"0.0.0.0:12000","udp_port":12003,"api_addr":"0.0.0.0:8080","download_dir":"./downloads","temp_dir":"./temporal","max_peers_per_file":4,"max_incoming_connections":128,"max_incoming_per_ip":8,"max_upload_slots":8,"max_uploads_per_ip":2,"reask_interval_seconds":60,"download_limit_kbps":1000,"upload_limit_kbps":0,"share_completed":true,"theme":"dark","language":"es","torrent_enabled":true,"torrent_download_dir":"./downloads/torrents","torrent_listen_port":51413,"torrent_dht":true,"torrent_pex":true,"torrent_utp":true,"torrent_max_peers":50,"torrent_download_kbps":500,"torrent_upload_kbps":120}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Get()
+	if got.Version != CurrentVersion {
+		t.Fatalf("version = %d", got.Version)
+	}
+	if got.DownloadLimitKBps != 1000 || got.UploadLimitKBps != 120 {
+		t.Fatalf("unified limits = down %d up %d", got.DownloadLimitKBps, got.UploadLimitKBps)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "torrent_download_kbps") || strings.Contains(string(raw), "torrent_upload_kbps") {
+		t.Fatalf("legacy torrent limits were not removed: %s", raw)
 	}
 }
 

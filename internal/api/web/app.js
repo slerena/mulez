@@ -2829,8 +2829,6 @@ function renderSettings() {
   if ($("set-torrent-dir")) $("set-torrent-dir").value = s.torrent_download_dir || "";
   if ($("set-torrent-port")) $("set-torrent-port").value = s.torrent_listen_port || 51413;
   if ($("set-torrent-peers")) $("set-torrent-peers").value = s.torrent_max_peers || 50;
-  if ($("set-torrent-dl")) $("set-torrent-dl").value = s.torrent_download_kbps || 0;
-  if ($("set-torrent-ul")) $("set-torrent-ul").value = s.torrent_upload_kbps || 0;
   if ($("set-torrent-ipfilter")) $("set-torrent-ipfilter").value = s.torrent_ip_filter_path || "";
   if ($("set-torrent-dht")) $("set-torrent-dht").classList.toggle("on", s.torrent_dht !== false);
   if ($("set-torrent-pex")) $("set-torrent-pex").classList.toggle("on", s.torrent_pex !== false);
@@ -2883,8 +2881,6 @@ function readSettingsForm() {
     torrent_download_dir: $("set-torrent-dir") ? $("set-torrent-dir").value.trim() : (base.torrent_download_dir || ""),
     torrent_listen_port: $("set-torrent-port") ? Number($("set-torrent-port").value) || 51413 : (base.torrent_listen_port || 51413),
     torrent_max_peers: $("set-torrent-peers") ? Number($("set-torrent-peers").value) || 50 : (base.torrent_max_peers || 50),
-    torrent_download_kbps: $("set-torrent-dl") ? Number($("set-torrent-dl").value) || 0 : (base.torrent_download_kbps || 0),
-    torrent_upload_kbps: $("set-torrent-ul") ? Number($("set-torrent-ul").value) || 0 : (base.torrent_upload_kbps || 0),
     torrent_ip_filter_path: $("set-torrent-ipfilter") ? $("set-torrent-ipfilter").value.trim() : (base.torrent_ip_filter_path || ""),
     torrent_dht: $("set-torrent-dht") ? $("set-torrent-dht").classList.contains("on") : (base.torrent_dht !== false),
     torrent_pex: $("set-torrent-pex") ? $("set-torrent-pex").classList.contains("on") : (base.torrent_pex !== false),

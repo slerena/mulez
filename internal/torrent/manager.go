@@ -26,6 +26,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"github.com/anacrolix/torrent/tracker"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -80,6 +81,8 @@ type Manager struct {
 	peerCache map[string]time.Time
 
 	inboundSeen atomic.Bool
+	downLimiter *rate.Limiter
+	upLimiter   *rate.Limiter
 }
 
 type trackerState struct {
@@ -204,6 +207,21 @@ func hasGlobalIPv6() bool {
 	return false
 }
 
+// SetRateLimits updates the shared download/upload limits while running.
+// A zero or negative value means unlimited.
+func (m *Manager) SetRateLimits(downKBps, upKBps int) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.cfg.DownloadKBps = downKBps
+	m.cfg.UploadKBps = upKBps
+	down, up := m.downLimiter, m.upLimiter
+	m.mu.Unlock()
+	updateRateLimiter(down, downKBps)
+	updateRateLimiter(up, upKBps)
+}
+
 // Enabled reports whether torrent support was enabled by configuration.
 func (m *Manager) Enabled() bool { return m != nil && m.cfg.Enabled }
 
@@ -259,15 +277,15 @@ func (m *Manager) Start(ctx context.Context) error {
 			cfg.IPBlocklist = list
 		}
 	}
-	if m.cfg.DownloadKBps > 0 || m.cfg.UploadKBps > 0 {
-		cfg = applyRateLimits(cfg, m.cfg.DownloadKBps, m.cfg.UploadKBps)
-	}
+	downLimiter, upLimiter := applyRateLimits(cfg, m.cfg.DownloadKBps, m.cfg.UploadKBps)
 	cl, err := bt.NewClient(cfg)
 	if err != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("torrent: start client: %w", err)
 	}
 	m.client = cl
+	m.downLimiter = downLimiter
+	m.upLimiter = upLimiter
 	m.started = true
 	m.loadStateLocked()
 	runCtx, cancel := context.WithCancel(ctx)

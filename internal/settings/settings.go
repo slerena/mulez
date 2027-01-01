@@ -17,7 +17,7 @@ import (
 	"sync"
 )
 
-const CurrentVersion = 5
+const CurrentVersion = 6
 
 type Settings struct {
 	Version              int    `json:"version"`
@@ -54,8 +54,6 @@ type Settings struct {
 	TorrentUTP          bool   `json:"torrent_utp"`
 	TorrentSeed         bool   `json:"torrent_seed"`
 	TorrentMaxPeers     int    `json:"torrent_max_peers"`
-	TorrentDownloadKBps int    `json:"torrent_download_kbps"`
-	TorrentUploadKBps   int    `json:"torrent_upload_kbps"`
 	TorrentIPFilterPath string `json:"torrent_ip_filter_path,omitempty"`
 
 	DLNAEnabled      bool   `json:"dlna_enabled"`
@@ -123,6 +121,13 @@ func Open(path string, defaults Settings) (*Store, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil, fmt.Errorf("settings file %s: %w", path, err)
 	}
+	// v6 unified download/upload limits across eD2k, Kad and BitTorrent.
+	// Read the old per-torrent limits for migration when no general limit was set.
+	var legacyLimits struct {
+		TorrentDownloadKBps int `json:"torrent_download_kbps"`
+		TorrentUploadKBps   int `json:"torrent_upload_kbps"`
+	}
+	_ = json.Unmarshal(data, &legacyLimits)
 	originalVersion := st.Version
 	if st.Version == 0 {
 		st.Version = 1
@@ -153,6 +158,15 @@ func Open(path string, defaults Settings) (*Store, error) {
 		// v5 introduced PowerShare and strict SUI-only credits.
 		st.PowerShare = true
 		st.Version = 5
+	}
+	if st.Version < 6 {
+		if st.DownloadLimitKBps == 0 && legacyLimits.TorrentDownloadKBps > 0 {
+			st.DownloadLimitKBps = legacyLimits.TorrentDownloadKBps
+		}
+		if st.UploadLimitKBps == 0 && legacyLimits.TorrentUploadKBps > 0 {
+			st.UploadLimitKBps = legacyLimits.TorrentUploadKBps
+		}
+		st.Version = 6
 	}
 	mergeDefaults(&st, defaults)
 	if err := Validate(st); err != nil {
@@ -330,9 +344,6 @@ func Validate(st Settings) error {
 	}
 	if st.TorrentMaxPeers < 1 || st.TorrentMaxPeers > 500 {
 		return errors.New("settings: torrent max peers must be 1..500")
-	}
-	if st.TorrentDownloadKBps < 0 || st.TorrentUploadKBps < 0 {
-		return errors.New("settings: torrent rate limits cannot be negative")
 	}
 	if st.TorrentEnabled {
 		if strings.TrimSpace(st.TorrentDownloadDir) == "" {
