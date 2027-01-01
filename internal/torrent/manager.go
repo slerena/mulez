@@ -1047,7 +1047,7 @@ func (m *Manager) refreshLocked() {
 				m.dirty = true
 			}
 		}
-		done, _ := selectedProgress(rec)
+		_, done := selectedProgress(rec)
 		written := rec.t.Stats().BytesWrittenData
 		up := written.Int64()
 		if !rec.lastSample.IsZero() {
