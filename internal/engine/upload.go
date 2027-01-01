@@ -53,9 +53,9 @@ type uploadSession struct {
 	name      string
 	started   time.Time
 	bytes     uint64
-	lastBytes uint64
-	lastAt    time.Time
 	speed     uint64
+	snapBytes uint64
+	snapAt    time.Time
 }
 
 func (e *Engine) ensureUpload(c net.Conn) *uploadSession {
@@ -66,7 +66,7 @@ func (e *Engine) ensureUpload(c net.Conn) *uploadSession {
 	}
 	u := e.uploads[c]
 	if u == nil {
-		u = &uploadSession{conn: c, peer: c.RemoteAddr().String(), started: time.Now(), lastAt: time.Now()}
+		u = &uploadSession{conn: c, peer: c.RemoteAddr().String(), started: time.Now()}
 		e.uploads[c] = u
 	}
 	return u
@@ -84,19 +84,8 @@ func (e *Engine) setUploadFile(c net.Conn, h hash.Hash, name string) {
 func (e *Engine) addUploadBytes(c net.Conn, n int) {
 	e.uploadMu.Lock()
 	defer e.uploadMu.Unlock()
-	u := e.uploads[c]
-	if u == nil {
-		return
-	}
-	now := time.Now()
-	u.bytes += uint64(n)
-	if u.lastAt.IsZero() {
-		u.lastAt = now
-	}
-	if elapsed := now.Sub(u.lastAt); elapsed >= 100*time.Millisecond {
-		u.speed = uint64(float64(u.bytes-u.lastBytes) / elapsed.Seconds())
-		u.lastBytes = u.bytes
-		u.lastAt = now
+	if u := e.uploads[c]; u != nil {
+		u.bytes += uint64(n)
 	}
 }
 
@@ -191,9 +180,22 @@ func (e *Engine) Sharing() SharingSnapshot {
 	speeds := make(map[hash.Hash]uint64)
 	peers := make(map[hash.Hash]int)
 	peerAddrs := make(map[hash.Hash][]string)
+	now := time.Now()
 	for _, u := range e.uploads {
 		if u.hash.IsZero() {
 			continue
+		}
+		if u.snapAt.IsZero() {
+			u.snapAt = now
+			u.snapBytes = u.bytes
+		} else if elapsed := now.Sub(u.snapAt).Seconds(); elapsed >= 0.25 {
+			var speed uint64
+			if u.bytes >= u.snapBytes {
+				speed = uint64(float64(u.bytes-u.snapBytes) / elapsed)
+			}
+			u.speed = speed
+			u.snapBytes = u.bytes
+			u.snapAt = now
 		}
 		uploads = append(uploads, UploadSnapshot{
 			Peer: u.peer, Hash: u.hash.String(), Name: u.name, Network: "eD2k",

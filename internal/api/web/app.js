@@ -4345,8 +4345,7 @@ if (!state.torrentStatusTimer) {
 }
 if (!state.sharingTimer) {
   state.sharingTimer = setInterval(() => {
-    const shared = document.querySelector('[data-screen="shared"]');
-    if (shared && shared.classList.contains("active")) refreshShared().catch(() => {});
+    refreshShared().catch(() => {});
   }, 1000);
 }
 if (!state.overviewHistoryTimer) {

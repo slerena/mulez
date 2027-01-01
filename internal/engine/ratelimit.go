@@ -5,13 +5,14 @@ import (
 	"time"
 )
 
-// rateLimiter is a small token bucket shared by all transfers in one
-// direction. A zero rate means unlimited.
+// rateLimiter is a shared pacing scheduler for all transfers in one
+// direction. A zero rate means unlimited. Requests reserve time slots in a
+// single timeline so concurrent connections cannot each consume the full
+// configured rate.
 type rateLimiter struct {
-	mu     sync.Mutex
-	rate   float64
-	tokens float64
-	last   time.Time
+	mu   sync.Mutex
+	rate float64
+	next time.Time
 }
 
 func newRateLimiter(kbps int) *rateLimiter {
@@ -24,16 +25,11 @@ func (r *rateLimiter) setKBps(kbps int) {
 	if kbps < 0 {
 		kbps = 0
 	}
-	rate := float64(kbps) * 1024
+	now := time.Now()
 	r.mu.Lock()
-	r.rate = rate
-	r.last = time.Now()
-	if rate <= 0 {
-		r.tokens = 0
-	} else {
-		// Allow a one-second burst after a change, but never accumulate a
-		// much larger burst while running.
-		r.tokens = rate
+	r.rate = float64(kbps) * 1024
+	if r.next.Before(now) {
+		r.next = now
 	}
 	r.mu.Unlock()
 }
@@ -42,35 +38,20 @@ func (r *rateLimiter) wait(n int) {
 	if r == nil || n <= 0 {
 		return
 	}
-	for {
-		r.mu.Lock()
-		rate := r.rate
-		if rate <= 0 {
-			r.mu.Unlock()
-			return
-		}
-		now := time.Now()
-		if elapsed := now.Sub(r.last).Seconds(); elapsed > 0 {
-			r.tokens += elapsed * rate
-			if r.tokens > rate {
-				r.tokens = rate
-			}
-			r.last = now
-		}
-		if r.tokens >= float64(n) {
-			r.tokens -= float64(n)
-			r.mu.Unlock()
-			return
-		}
-		need := float64(n) - r.tokens
-		sleep := time.Duration(need / rate * float64(time.Second))
-		if sleep < 5*time.Millisecond {
-			sleep = 5 * time.Millisecond
-		}
-		if sleep > 100*time.Millisecond {
-			sleep = 100 * time.Millisecond
-		}
+	r.mu.Lock()
+	rate := r.rate
+	if rate <= 0 {
 		r.mu.Unlock()
-		time.Sleep(sleep)
+		return
+	}
+	now := time.Now()
+	if r.next.Before(now) {
+		r.next = now
+	}
+	r.next = r.next.Add(time.Duration(float64(n) / rate * float64(time.Second)))
+	sendAt := r.next
+	r.mu.Unlock()
+	if wait := time.Until(sendAt); wait > 0 {
+		time.Sleep(wait)
 	}
 }
