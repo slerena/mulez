@@ -383,6 +383,11 @@ function networkTag(network) {
   return `<span class="net-tag ${cls}">${escapeHTML(label)}</span>`;
 }
 
+function networkTags(networks) {
+  const list = Array.isArray(networks) ? networks : (networks ? [networks] : []);
+  return list.map((n) => networkTag(n)).join("");
+}
+
 function overviewDownloadRowHTML(d, speed) {
   const pct = progressPct(d);
   const sub = d.network === "Torrent"
@@ -2029,12 +2034,12 @@ function renderShared() {
 
   const uploadBox = $("shared-uploads");
   uploadBox.innerHTML = uploads.length
-    ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${networkTag(u.network || "eD2k")}<span>${escapeHTML(u.name || u.hash)}</span></div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
+    ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${networkTags(u.networks)}<span>${escapeHTML(u.name || u.hash)}</span></div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
     : `<div class="empty">No hay subidas activas.</div>`;
 
   const body = $("shared-body");
   body.innerHTML = files.length
-    ? files.map((f) => `<tr class="${f.paused ? "shared-paused" : ""}"><td><div class="shared-name">${escapeHTML(f.name)}</div><div class="shared-sub mono">${f.source === "disco" ? "disco" : "eD2k"} · ${escapeHTML(shortHash(f.hash))}</div></td><td>${networkTag(f.network)}</td><td class="num">${formatBytes(f.size)}</td><td><span class="status ${f.paused ? "paused" : ""}"><span class="dot"></span>${f.paused ? "Pausado" : "Compartido"}</span></td><td class="num" style="color:${f.upload_speed ? "var(--green)" : "var(--faint)"};font-weight:700">${f.upload_speed ? formatSpeed(f.upload_speed) : "—"}</td><td>${(f.peers && f.peers.length) ? `<div class="peer-list">${f.peers.slice(0, 3).map((p) => `<span class="peer">${escapeHTML(p.split(":")[0])}</span>`).join("")}${f.peers.length > 3 ? `<span class="peer">+${f.peers.length - 3}</span>` : ""}</div>` : `<span class="hint">—</span>`}</td><td class="num">${formatBytes(f.uploaded || 0)}</td><td class="actions"><button class="btn small icon-only" data-share-toggle="${escapeHTML(f.hash)}" data-share-paused="${f.paused ? "1" : "0"}" title="${f.paused ? "Reanudar" : "Pausar"}" data-tip="${f.paused ? "Reanudar" : "Pausar"}"><svg class="icon"><use href="#${f.paused ? "i-play" : "i-pause"}"/></svg></button></td></tr>`).join("")
+    ? files.map((f) => `<tr class="${f.paused ? "shared-paused" : ""}"><td><div class="shared-name">${escapeHTML(f.name)}</div><div class="shared-sub mono">${f.source === "disco" ? "disco" : "eD2k"} · ${escapeHTML(shortHash(f.hash))}</div></td><td class="dl-network">${networkTags(f.networks) || '<span class="hint">—</span>'}</td><td class="num">${formatBytes(f.size)}</td><td><span class="status ${f.paused ? "paused" : ""}"><span class="dot"></span>${f.paused ? "Pausado" : "Compartido"}</span></td><td class="num" style="color:${f.upload_speed ? "var(--green)" : "var(--faint)"};font-weight:700">${f.upload_speed ? formatSpeed(f.upload_speed) : "—"}</td><td>${(f.peers && f.peers.length) ? `<div class="peer-list">${f.peers.slice(0, 3).map((p) => `<span class="peer">${escapeHTML(p.split(":")[0])}</span>`).join("")}${f.peers.length > 3 ? `<span class="peer">+${f.peers.length - 3}</span>` : ""}</div>` : `<span class="hint">—</span>`}</td><td class="num">${formatBytes(f.uploaded || 0)}</td><td class="actions"><button class="btn small icon-only" data-share-toggle="${escapeHTML(f.hash)}" data-share-paused="${f.paused ? "1" : "0"}" title="${f.paused ? "Reanudar" : "Pausar"}" data-tip="${f.paused ? "Reanudar" : "Pausar"}"><svg class="icon"><use href="#${f.paused ? "i-play" : "i-pause"}"/></svg></button></td></tr>`).join("")
     : `<tr class="empty"><td colspan="8">No hay archivos completos para compartir.</td></tr>`;
 }
 

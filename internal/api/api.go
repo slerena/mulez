@@ -1103,8 +1103,36 @@ func (a *API) kadReload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]bool{"reloading": true})
 }
 
+func (a *API) sharedSnapshot() engine.SharingSnapshot {
+	snap := a.e.Sharing()
+	seeded := map[string]bool{}
+	if a.torrents != nil {
+		for _, p := range a.torrents.SeededPaths() {
+			seeded[filepath.Clean(p)] = true
+		}
+	}
+	byHash := make(map[string][]string, len(snap.Files))
+	for i := range snap.Files {
+		f := &snap.Files[i]
+		if f.Paused || len(f.Networks) == 0 {
+			byHash[strings.ToLower(f.Hash)] = append([]string(nil), f.Networks...)
+			continue
+		}
+		if seeded[filepath.Clean(f.Path)] {
+			f.Networks = append(f.Networks, "Torrent")
+		}
+		byHash[strings.ToLower(f.Hash)] = append([]string(nil), f.Networks...)
+	}
+	for i := range snap.Uploads {
+		if networks, ok := byHash[strings.ToLower(snap.Uploads[i].Hash)]; ok {
+			snap.Uploads[i].Networks = networks
+		}
+	}
+	return snap
+}
+
 func (a *API) shared(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.e.Sharing())
+	writeJSON(w, http.StatusOK, a.sharedSnapshot())
 }
 
 type sharingRequest struct {
@@ -1126,7 +1154,7 @@ func (a *API) setSharing(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, a.e.Sharing())
+	writeJSON(w, http.StatusOK, a.sharedSnapshot())
 }
 
 func (a *API) refreshShared(w http.ResponseWriter, r *http.Request) {
@@ -1151,7 +1179,7 @@ func (a *API) setSharedFile(w http.ResponseWriter, r *http.Request, enabled bool
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, a.e.Sharing())
+	writeJSON(w, http.StatusOK, a.sharedSnapshot())
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {

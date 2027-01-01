@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"net"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +15,7 @@ type UploadSnapshot struct {
 	Peer      string    `json:"peer"`
 	Hash      string    `json:"hash"`
 	Name      string    `json:"name"`
-	Network   string    `json:"network,omitempty"`
+	Networks  []string  `json:"networks,omitempty"`
 	Bytes     uint64    `json:"bytes"`
 	Speed     uint64    `json:"speed"`
 	StartedAt time.Time `json:"started_at"`
@@ -27,7 +26,7 @@ type SharedFile struct {
 	Hash        string   `json:"hash"`
 	Name        string   `json:"name"`
 	Source      string   `json:"source,omitempty"`
-	Network     string   `json:"network,omitempty"`
+	Networks    []string `json:"networks,omitempty"`
 	Size        uint64   `json:"size"`
 	Path        string   `json:"path,omitempty"`
 	Paused      bool     `json:"paused"`
@@ -178,7 +177,7 @@ var errNotDownload = errors.New("download not found")
 func (e *Engine) Sharing() SharingSnapshot {
 	e.mu.RLock()
 	disabled := e.cfg.DisableSharing
-	torrentDir := e.cfg.TorrentDir
+	kadRunning := e.kad != nil
 	order := append([]hash.Hash(nil), e.downloadOrder...)
 	ds := make([]*Download, 0, len(order))
 	for _, h := range order {
@@ -225,12 +224,15 @@ func (e *Engine) Sharing() SharingSnapshot {
 			d.mu.RUnlock()
 			return
 		}
-		network := normalizeNetwork(d.Network)
-		if source != "ed2k" {
-			network = sharedDiskNetwork(d.Path, torrentDir)
+		networks := make([]string, 0, 2)
+		if !disabled && !d.SharePaused {
+			networks = append(networks, "eD2k")
+			if kadRunning {
+				networks = append(networks, "Kad")
+			}
 		}
 		sf := SharedFile{
-			Hash: d.Hash.String(), Name: d.Name, Source: source, Network: network, Size: d.Size, Path: d.Path,
+			Hash: d.Hash.String(), Name: d.Name, Source: source, Networks: networks, Size: d.Size, Path: d.Path,
 			Paused: d.SharePaused || disabled, Uploaded: d.Uploaded,
 			UploadSpeed: speeds[d.Hash], UploadPeers: peers[d.Hash], Peers: peerAddrs[d.Hash],
 		}
@@ -254,29 +256,21 @@ func (e *Engine) Sharing() SharingSnapshot {
 		add(d, "disco")
 	}
 	// Annotate active uploads with the same network shown for their shared file.
-	byHash := make(map[string]string, len(out.Files))
+	byHash := make(map[string][]string, len(out.Files))
 	for _, sf := range out.Files {
-		byHash[strings.ToLower(sf.Hash)] = sf.Network
+		byHash[strings.ToLower(sf.Hash)] = append([]string(nil), sf.Networks...)
 	}
 	for i := range out.Uploads {
-		if network := byHash[strings.ToLower(out.Uploads[i].Hash)]; network != "" {
-			out.Uploads[i].Network = network
-		} else {
-			out.Uploads[i].Network = "eD2k"
+		if networks := byHash[strings.ToLower(out.Uploads[i].Hash)]; len(networks) > 0 {
+			out.Uploads[i].Networks = networks
+		} else if !disabled {
+			out.Uploads[i].Networks = []string{"eD2k"}
+			if kadRunning {
+				out.Uploads[i].Networks = append(out.Uploads[i].Networks, "Kad")
+			}
 		}
 	}
 	return out
-}
-
-func sharedDiskNetwork(path, torrentDir string) string {
-	if strings.TrimSpace(torrentDir) == "" || strings.TrimSpace(path) == "" {
-		return "eD2k"
-	}
-	rel, err := filepath.Rel(filepath.Clean(torrentDir), filepath.Clean(path))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "eD2k"
-	}
-	return "Torrent"
 }
 
 // findSharedFile resolves a hash to a completed eD2k download or to a file

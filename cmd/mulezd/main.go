@@ -161,7 +161,6 @@ func main() {
 		DownloadDir:       cfg.DownloadDir,
 		TempDir:           cfg.TempDir,
 		ShareDirs:         []string{cfg.TorrentDownloadDir},
-		TorrentDir:        cfg.TorrentDownloadDir,
 		ShareCachePath:    filepath.Join(*dataDir, "shares.json"),
 		StatePath:         filepath.Join(*dataDir, "state.json"),
 		KadNodesPath:      filepath.Join(*dataDir, "nodes.dat"),

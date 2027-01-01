@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -388,6 +389,29 @@ func peerInfo(addr string) (bt.PeerInfo, bool) {
 		return bt.PeerInfo{}, false
 	}
 	return bt.PeerInfo{Addr: &net.TCPAddr{IP: ip, Port: port}}, true
+}
+
+// SeededPaths returns the absolute paths of complete files belonging to
+// torrents that are currently seeding (enabled and not paused).
+func (m *Manager) SeededPaths() []string {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for _, rec := range m.records {
+		if !rec.seed || rec.paused || rec.t == nil || infoReady(rec.t) == nil {
+			continue
+		}
+		for _, f := range rec.t.Files() {
+			if f.Length() <= 0 || f.BytesCompleted() < f.Length() {
+				continue
+			}
+			out = append(out, filepath.Join(rec.dir, filepath.FromSlash(f.Path())))
+		}
+	}
+	return out
 }
 
 // IncompletePaths returns the files of torrents that are still downloading.
