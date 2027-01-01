@@ -81,6 +81,101 @@ func (m *Manager) List(rel string) (string, []Entry, error) {
 	return clean, out, nil
 }
 
+// Search walks the whole root and returns files and directories whose name
+// contains query (case- and accent-insensitive). Results are capped at limit
+// and sorted directories first, then by path.
+func (m *Manager) Search(query string, limit int) ([]Entry, bool, error) {
+	q := foldSearchText(query)
+	if q == "" {
+		return []Entry{}, false, nil
+	}
+	if limit <= 0 {
+		limit = 1000
+	}
+	out := make([]Entry, 0)
+	truncated := false
+	err := filepath.WalkDir(m.Root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if path == m.Root {
+				return walkErr
+			}
+			return nil
+		}
+		if path == m.Root {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.Contains(foldSearchText(d.Name()), q) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(m.Root, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		out = append(out, Entry{
+			Name: d.Name(), Path: rel, IsDir: d.IsDir(),
+			Size: info.Size(), ModTime: info.ModTime(),
+			Part: strings.HasSuffix(strings.ToLower(d.Name()), ".part"),
+		})
+		if len(out) >= limit {
+			truncated = true
+			return stopWalk{}
+		}
+		return nil
+	})
+	if err != nil {
+		if _, ok := err.(stopWalk); !ok {
+			return nil, false, err
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsDir != out[j].IsDir {
+			return out[i].IsDir
+		}
+		return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path)
+	})
+	return out, truncated, nil
+}
+
+type stopWalk struct{}
+
+func (stopWalk) Error() string { return "search limit reached" }
+
+func foldSearchText(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	var b strings.Builder
+	for _, r := range value {
+		switch r {
+		case 'á', 'à', 'ä', 'â', 'ã':
+			r = 'a'
+		case 'é', 'è', 'ë', 'ê':
+			r = 'e'
+		case 'í', 'ì', 'ï', 'î':
+			r = 'i'
+		case 'ó', 'ò', 'ö', 'ô', 'õ':
+			r = 'o'
+		case 'ú', 'ù', 'ü', 'û':
+			r = 'u'
+		case 'ñ':
+			r = 'n'
+		case 'ç':
+			r = 'c'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // Mkdir creates a directory (parents are allowed) inside the root.
 func (m *Manager) Mkdir(rel string) error {
 	full, clean, err := m.resolveForCreate(rel)

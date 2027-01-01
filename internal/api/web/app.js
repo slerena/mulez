@@ -52,6 +52,10 @@ const state = {
   dlna: null,
   filesPath: "",
   filesEntries: [],
+  filesSearch: "",
+  filesSearchResults: null,
+  filesSearchSeq: 0,
+  filesSearchTimer: null,
   filesOverview: null,
   filesSelected: {},
   filesExpanded: new Set([""]),
@@ -3550,9 +3554,17 @@ function fileSelectedPaths() {
   return Object.keys(state.filesSelected || {}).filter((p) => state.filesSelected[p]);
 }
 
+function filesSearchActive() {
+  return String(state.filesSearch || "").trim().length > 0;
+}
+
+function displayedFileEntries() {
+  return filesSearchActive() ? (state.filesSearchResults || []) : (state.filesEntries || []);
+}
+
 function fileSelectedSize() {
   const selected = new Set(fileSelectedPaths());
-  return (state.filesEntries || []).filter((e) => selected.has(e.path)).reduce((n, e) => n + (e.size || 0), 0);
+  return displayedFileEntries().filter((e) => selected.has(e.path)).reduce((n, e) => n + (e.size || 0), 0);
 }
 
 function updateFilesBulkBar() {
@@ -3563,10 +3575,64 @@ function updateFilesBulkBar() {
   if ($("files-bulk-size")) $("files-bulk-size").textContent = selected.length ? `· ${formatBytes(fileSelectedSize())}` : "";
   const all = $("files-select-all");
   if (all) {
-    const total = (state.filesEntries || []).length;
+    const total = displayedFileEntries().length;
     all.checked = total > 0 && selected.length === total;
     all.indeterminate = selected.length > 0 && selected.length < total;
   }
+}
+
+function clearFilesSearch() {
+  if (state.filesSearchTimer) {
+    clearTimeout(state.filesSearchTimer);
+    state.filesSearchTimer = null;
+  }
+  state.filesSearchSeq = (state.filesSearchSeq || 0) + 1;
+  state.filesSearch = "";
+  state.filesSearchResults = null;
+  const input = $("files-tree-filter");
+  if (input && input.value) input.value = "";
+}
+
+async function runFilesSearch(query) {
+  const q = String(query || "").trim();
+  if (!q || q !== String(state.filesSearch || "").trim()) return;
+  const seq = (state.filesSearchSeq || 0) + 1;
+  state.filesSearchSeq = seq;
+  try {
+    const data = await api(`/api/files/search?q=${encodeURIComponent(q)}`);
+    if (seq !== state.filesSearchSeq || !filesSearchActive()) return;
+    state.filesSearchResults = data.entries || [];
+  } catch (err) {
+    if (seq !== state.filesSearchSeq) return;
+    state.filesSearchResults = [];
+    toast(err.message);
+  }
+  renderFileTree();
+  renderFiles();
+}
+
+function onFilesSearchInput() {
+  const input = $("files-tree-filter");
+  const q = input ? input.value : "";
+  if (state.filesSearchTimer) {
+    clearTimeout(state.filesSearchTimer);
+    state.filesSearchTimer = null;
+  }
+  state.filesSearch = q;
+  state.filesSearchResults = null;
+  state.filesSelected = {};
+  state.filesSearchSeq = (state.filesSearchSeq || 0) + 1;
+  if (!String(q || "").trim()) {
+    renderFileTree();
+    renderFiles();
+    return;
+  }
+  renderFileTree();
+  renderFiles();
+  state.filesSearchTimer = setTimeout(() => {
+    state.filesSearchTimer = null;
+    runFilesSearch(q);
+  }, 180);
 }
 
 function expandFileAncestors(path) {
@@ -3625,46 +3691,74 @@ function renderFileHero() {
   }
 }
 
-function treeMatches(node, filter) {
-  if (!filter) return true;
-  if (String(node.name || "").toLowerCase().includes(filter)) return true;
-  return (node.children || []).some((c) => treeMatches(c, filter));
-}
-
 function renderFileTree() {
   const box = $("files-tree");
   if (!box) return;
   const tree = state.filesOverview && state.filesOverview.tree ? state.filesOverview.tree : [];
-  const filter = ($("files-tree-filter") && $("files-tree-filter").value || "").trim().toLowerCase();
+  const searching = filesSearchActive();
+  const filter = searching ? String(state.filesSearch || "").trim().toLowerCase() : "";
   const selected = state.filesPath;
+  const visiblePaths = new Set([""]);
+  if (searching) {
+    for (const e of state.filesSearchResults || []) {
+      const parts = String(e.path || "").split("/").filter(Boolean);
+      const limit = e.is_dir ? parts.length : parts.length - 1;
+      let acc = "";
+      for (let i = 0; i < limit; i++) {
+        acc = acc ? `${acc}/${parts[i]}` : parts[i];
+        visiblePaths.add(acc);
+      }
+    }
+  }
+  const nodeVisible = (node) => {
+    if (!searching) return true;
+    if (visiblePaths.has(node.path)) return true;
+    if (String(node.name || "").toLowerCase().includes(filter)) return true;
+    return (node.children || []).some(nodeVisible);
+  };
   const rootActive = selected === "" ? " active" : "";
-  const rootChev = state.filesExpanded.has("") ? "▾" : "▸";
+  const rootExpanded = searching ? tree.some(nodeVisible) : state.filesExpanded.has("");
+  const rootChev = rootExpanded ? "▾" : "▸";
   const rootCount = state.filesOverview ? state.filesOverview.files : 0;
   const parts = [`<div class="file-tree-node${rootActive}" data-tree-path=""><button class="chev" data-tree-toggle="">${rootChev}</button><svg class="icon folder"><use href="#i-folder"/></svg><span class="tree-name">downloads</span><span class="count">${formatInt(rootCount)}</span></div>`];
   const walk = (nodes, depth) => {
     for (const node of nodes) {
-      if (!treeMatches(node, filter)) continue;
-      const expanded = state.filesExpanded.has(node.path);
-      const hasChildren = node.children && node.children.length;
+      if (!nodeVisible(node)) continue;
+      const hasChildren = searching ? (node.children || []).some(nodeVisible) : (node.children && node.children.length > 0);
+      const expanded = searching ? hasChildren : state.filesExpanded.has(node.path);
       const active = selected === node.path ? " active" : "";
       const pad = 7 + (depth + 1) * 15;
       parts.push(`<div class="file-tree-node${active}" data-tree-path="${escapeHTML(node.path)}" style="padding-left:${pad}px"><button class="chev" data-tree-toggle="${escapeHTML(node.path)}">${hasChildren ? (expanded ? "▾" : "▸") : "·"}</button><svg class="icon folder"><use href="#i-folder"/></svg><span class="tree-name" title="${escapeHTML(node.path)}">${escapeHTML(node.name)}</span><span class="count">${formatInt(node.files || 0)}</span></div>`);
-      if (expanded && hasChildren && !filter) walk(node.children, depth + 1);
-      else if (expanded && hasChildren && filter) walk(node.children, depth + 1);
+      if (expanded && hasChildren) walk(node.children, depth + 1);
     }
   };
-  if (state.filesExpanded.has("")) walk(tree, 0);
+  if (rootExpanded) walk(tree, 0);
   box.innerHTML = parts.join("");
 }
 
 function renderFiles() {
-  const entries = state.filesEntries || [];
+  const searching = filesSearchActive();
+  const loading = searching && state.filesSearchResults === null;
+  const entries = searching ? (state.filesSearchResults || []) : (state.filesEntries || []);
   const dirs = entries.filter((e) => e.is_dir).length;
   const files = entries.length - dirs;
-  if ($("files-breadcrumb")) $("files-breadcrumb").innerHTML = fileBreadcrumb(state.filesPath);
-  if ($("files-count")) $("files-count").textContent = `${entries.length} elementos · ${dirs} carpetas · ${files} archivos`;
+  if ($("files-breadcrumb")) {
+    $("files-breadcrumb").innerHTML = searching
+      ? `${fileBreadcrumb("")}<span class="sep">/</span><span class="current">Buscando “${escapeHTML(String(state.filesSearch || "").trim())}”</span>`
+      : fileBreadcrumb(state.filesPath);
+  }
+  if ($("files-count")) {
+    $("files-count").textContent = searching
+      ? (loading ? "Buscando…" : `${entries.length} coincidencia${entries.length === 1 ? "" : "s"} · ${dirs} carpeta${dirs === 1 ? "" : "s"} · ${files} archivo${files === 1 ? "" : "s"}`)
+      : `${entries.length} elementos · ${dirs} carpetas · ${files} archivos`;
+  }
   const body = $("files-body");
   if (!body) return;
+  if (loading) {
+    body.innerHTML = `<tr class="empty"><td colspan="6">Buscando…</td></tr>`;
+    updateFilesBulkBar();
+    return;
+  }
   const selected = state.filesSelected || {};
   body.innerHTML = entries.length
     ? entries.map((e) => {
@@ -3672,9 +3766,10 @@ function renderFiles() {
         const kind = e.is_dir ? "Carpeta" : (e.part ? "Parcial" : "Archivo");
         const size = e.is_dir ? "—" : formatBytes(e.size);
         const date = e.mod_time ? new Date(e.mod_time).toLocaleString(mzLocale()) : "—";
+        const parent = searching && e.path.includes("/") ? e.path.slice(0, e.path.lastIndexOf("/")) : "";
         return `<tr class="${selected[e.path] ? "selected" : ""}" data-file-path="${path}" data-file-dir="${e.is_dir ? "1" : "0"}" draggable="true">
           <td><input class="file-select" type="checkbox" data-file-check="${path}" ${selected[e.path] ? "checked" : ""}></td>
-          <td class="name-cell"><button class="file-link ${e.is_dir ? "dir" : ""}" data-file-open="${path}"><svg class="icon"><use href="#${e.is_dir ? "i-folder" : "i-download"}"/></svg><span>${escapeHTML(e.name)}</span>${e.part ? '<span class="file-part-badge">.part</span>' : ""}</button></td>
+          <td class="name-cell"><button class="file-link ${e.is_dir ? "dir" : ""}" data-file-open="${path}"><svg class="icon"><use href="#${e.is_dir ? "i-folder" : "i-download"}"/></svg><span>${escapeHTML(e.name)}</span>${e.part ? '<span class="file-part-badge">.part</span>' : ""}</button>${parent ? `<div class="file-sub" title="${escapeHTML(e.path)}">${escapeHTML(parent)}</div>` : ""}</td>
           <td class="file-kind">${kind}</td>
           <td class="num">${size}</td>
           <td>${escapeHTML(date)}</td>
@@ -3686,7 +3781,7 @@ function renderFiles() {
           </td>
         </tr>`;
       }).join("")
-    : `<tr class="empty"><td colspan="6">Esta carpeta está vacía.</td></tr>`;
+    : `<tr class="empty"><td colspan="6">${searching ? `Sin resultados para “${escapeHTML(String(state.filesSearch || "").trim())}”.` : "Esta carpeta está vacía."}</td></tr>`;
   updateFilesBulkBar();
 }
 
@@ -3703,12 +3798,23 @@ async function refreshFiles(path = state.filesPath) {
   state.filesOverview = overview || {};
   expandFileAncestors(resolved);
   renderFileHero();
+  if (filesSearchActive()) {
+    state.filesSearchResults = null;
+    renderFileTree();
+    renderFiles();
+    await runFilesSearch(state.filesSearch);
+    return;
+  }
   renderFileTree();
   renderFiles();
 }
 
 function openFileEntry(path, isDir) {
-  if (isDir) { refreshFiles(path).catch((err) => toast(err.message)); return; }
+  if (isDir) {
+    clearFilesSearch();
+    refreshFiles(path).catch((err) => toast(err.message));
+    return;
+  }
   downloadFile(path);
 }
 
@@ -3846,10 +3952,13 @@ document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click"
 $("files-refresh").addEventListener("click", () => refreshFiles().catch((err) => toast(err.message)));
 $("files-new-folder").addEventListener("click", () => openFileModal("mkdir", null));
 $("files-tree-new").addEventListener("click", () => openFileModal("mkdir", null));
-$("files-tree-filter").addEventListener("input", renderFileTree);
+$("files-tree-filter").addEventListener("input", onFilesSearchInput);
 $("files-breadcrumb").addEventListener("click", (e) => {
   const crumb = e.target.closest("[data-file-crumb]");
-  if (crumb) refreshFiles(crumb.dataset.fileCrumb).catch((err) => toast(err.message));
+  if (crumb) {
+    clearFilesSearch();
+    refreshFiles(crumb.dataset.fileCrumb).catch((err) => toast(err.message));
+  }
 });
 $("files-body").addEventListener("click", (e) => {
   const action = e.target.closest("[data-file-move],[data-file-delete],[data-file-download],[data-file-play]");
@@ -3877,7 +3986,7 @@ $("files-body").addEventListener("change", (e) => {
 });
 $("files-select-all").addEventListener("change", (e) => {
   state.filesSelected = {};
-  if (e.target.checked) for (const entry of state.filesEntries || []) state.filesSelected[entry.path] = true;
+  if (e.target.checked) for (const entry of displayedFileEntries()) state.filesSelected[entry.path] = true;
   renderFiles();
 });
 $("files-bulk-move").addEventListener("click", () => {
@@ -3912,7 +4021,10 @@ $("files-tree").addEventListener("click", (e) => {
     return;
   }
   const node = e.target.closest("[data-tree-path]");
-  if (node) refreshFiles(node.dataset.treePath).catch((err) => toast(err.message));
+  if (node) {
+    clearFilesSearch();
+    refreshFiles(node.dataset.treePath).catch((err) => toast(err.message));
+  }
 });
 $("files-tree").addEventListener("dragover", (e) => {
   const node = e.target.closest("[data-tree-path]");

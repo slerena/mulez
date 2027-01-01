@@ -86,6 +86,45 @@ func TestMoveIntoExistingDirectoryAndRename(t *testing.T) {
 	}
 }
 
+func TestSearchFindsFoldersAndFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "Peliculas", "Acción"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Peliculas", "Accion total.mkv"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "otra-cosa.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, truncated, err := m.Search("accion", 100)
+	if err != nil || truncated {
+		t.Fatalf("search err=%v truncated=%v", err, truncated)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if !entries[0].IsDir || entries[0].Path != "Peliculas/Acción" {
+		t.Fatalf("first = %+v", entries[0])
+	}
+	if entries[1].IsDir || entries[1].Path != "Peliculas/Accion total.mkv" {
+		t.Fatalf("second = %+v", entries[1])
+	}
+	if all, _, err := m.Search("pelic", 100); err != nil || len(all) != 1 || all[0].Path != "Peliculas" {
+		t.Fatalf("folder search = %+v err=%v", all, err)
+	}
+	if none, _, err := m.Search("zzz", 100); err != nil || len(none) != 0 {
+		t.Fatalf("empty search = %+v err=%v", none, err)
+	}
+}
+
 func TestOverviewIncludesDiskUsage(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file.bin"), []byte("data"), 0o644); err != nil {

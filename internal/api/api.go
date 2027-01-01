@@ -104,6 +104,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("GET /api/results", a.results)
 	protected.HandleFunc("GET /api/downloads", a.downloads)
 	protected.HandleFunc("GET /api/files", a.listFiles)
+	protected.HandleFunc("GET /api/files/search", a.searchFiles)
 	protected.HandleFunc("GET /api/files/overview", a.filesOverview)
 	protected.HandleFunc("POST /api/files/mkdir", a.adminOnly(a.mkdirFile))
 	protected.HandleFunc("POST /api/files/move", a.adminOnly(a.moveFile))
@@ -492,6 +493,21 @@ func (a *API) listFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"path": clean, "entries": entries})
+}
+
+func (a *API) searchFiles(w http.ResponseWriter, r *http.Request) {
+	m, err := a.fileManager()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	entries, truncated, err := m.Search(query, 1000)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"query": query, "entries": entries, "truncated": truncated})
 }
 
 func (a *API) mkdirFile(w http.ResponseWriter, r *http.Request) {
