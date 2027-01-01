@@ -9,6 +9,7 @@ const state = {
   activity: [],
   speeds: new Map(),
   lastBytes: new Map(),
+  downloadSamples: new Map(),
   netHistory: [],
   netTimer: null,
   hostMetrics: null,
@@ -312,21 +313,49 @@ function renderDownloads() {
 }
 
 function downloadSpeed(d) {
+  if (!d) return 0;
   if (d.network === "Torrent" && Number.isFinite(Number(d.speed))) return Number(d.speed);
-  const now = Date.now();
-  const prev = state.lastBytes.get(d.hash);
-  if (d.state !== "downloading") {
-    state.speeds.set(d.hash, 0);
-    state.lastBytes.set(d.hash, { bytes: d.done, t: now });
-    return 0;
+  const v = state.currentSpeeds ? state.currentSpeeds.get(d.hash) : 0;
+  return Number.isFinite(v) ? v : 0;
+}
+
+// Sample eD2k/Kad download speeds once per second with a 10 s rolling window.
+// The engine only updates done bytes when a 9.5 MB part completes, so a
+// one-second delta would report 0 or a huge spike; a slightly wider window
+// gives a smooth figure that matches the row and KPI readouts.
+function sampleDownloadSpeeds(now) {
+  const speeds = new Map();
+  const keepMs = 10000;
+  for (const d of state.downloads || []) {
+    if (d.network === "Torrent") {
+      const s = Number(d.speed);
+      speeds.set(d.hash, Number.isFinite(s) && s > 0 ? s : 0);
+      continue;
+    }
+    if (d.state !== "downloading") {
+      state.downloadSamples.delete(d.hash);
+      speeds.set(d.hash, 0);
+      continue;
+    }
+    let samples = state.downloadSamples.get(d.hash);
+    if (!samples) {
+      samples = [];
+      state.downloadSamples.set(d.hash, samples);
+    }
+    samples.push({ t: now, bytes: Number(d.done) || 0 });
+    while (samples.length > 2 && now - samples[0].t > keepMs) samples.shift();
+    const first = samples[0], last = samples[samples.length - 1];
+    const dt = (last.t - first.t) / 1000;
+    const bps = dt > 0 && last.bytes >= first.bytes ? (last.bytes - first.bytes) / dt : 0;
+    speeds.set(d.hash, bps);
   }
-  let bps = state.speeds.get(d.hash) || 0;
-  if (prev && now > prev.t && d.done > prev.bytes) {
-    bps = Math.max(0, (d.done - prev.bytes) * 1000 / (now - prev.t));
+  if (state.downloadSamples.size > speeds.size) {
+    for (const key of Array.from(state.downloadSamples.keys())) {
+      if (!speeds.has(key)) state.downloadSamples.delete(key);
+    }
   }
-  state.speeds.set(d.hash, bps);
-  state.lastBytes.set(d.hash, { bytes: d.done, t: now });
-  return bps;
+  state.currentSpeeds = speeds;
+  return speeds;
 }
 
 function downloadActionsHTML(d) {
@@ -428,20 +457,22 @@ function updateDownloadRow(tr, d, speed) {
   tr.dataset.row = d.hash;
 }
 
-function networkTotals() {
+function networkTotals(speeds) {
   let down = 0;
-  for (const d of state.downloads || []) down += downloadSpeed(d);
+  for (const v of (speeds || state.currentSpeeds || new Map()).values()) down += Number(v) || 0;
   const sharedUp = (state.sharing && state.sharing.upload_speed) || 0;
   let up = sharedUp;
   for (const d of state.downloads || []) {
-    if (d.network === "Torrent") up += d.upload_speed || 0;
+    if (d.network === "Torrent") up += Number(d.upload_speed) || 0;
   }
   return { down, up, sharedUp };
 }
 
 function sampleNetwork() {
-  const now = networkTotals();
-  state.netHistory.push({ t: Date.now(), down: now.down, up: now.up, sharedUp: now.sharedUp });
+  const t = Date.now();
+  const speeds = sampleDownloadSpeeds(t);
+  const now = networkTotals(speeds);
+  state.netHistory.push({ t, down: now.down, up: now.up, sharedUp: now.sharedUp });
   if (state.netHistory.length > 120) state.netHistory.splice(0, state.netHistory.length - 120);
   renderNetworkChart();
   renderDownloadSpeedChart();
@@ -693,7 +724,7 @@ function renderHostMetrics() {
       { values: load15, color: pal.amber, primary: false },
     ],
     statsValues: load1,
-    yMin: 0, yMax: chartCeiling(load1, 4),
+    yMin: 0, yMax: chartCeiling([...load1, ...load5, ...load15], 4),
     value: (st) => fmtDec(st.last, 2),
     sub: `1m · 5m ${fmtDec(lastCur.load5, 2)} · 15m ${fmtDec(lastCur.load15, 2)}`,
     trend: (d) => fmtDec(d, 2),
@@ -870,7 +901,6 @@ function renderDownloadsNow() {
   const all = state.downloads || [];
   const speeds = new Map();
   for (const d of all) speeds.set(d.hash, downloadSpeed(d));
-  state.currentSpeeds = speeds;
 
   for (const d of all) {
     const prev = state._downloadStates && state._downloadStates.get(d.hash);
@@ -902,8 +932,9 @@ function renderDownloadsNow() {
   $("kpi-completed").textContent = completed.length;
   $("kpi-completed-note").textContent = `${formatBytes(completedBytes)} en total`;
   const down = [...speeds.values()].reduce((n, v) => n + v, 0);
-  if (down) {
-    const parts = speedParts(down);
+  const ed2kDown = all.reduce((n, d) => n + (d.network === "Torrent" ? 0 : (speeds.get(d.hash) || 0)), 0);
+  if (ed2kDown) {
+    const parts = speedParts(ed2kDown);
     $("speed-down").innerHTML = `${escapeHTML(parts.value)}<span class="unit">${escapeHTML(parts.unit)}</span>`;
   } else {
     $("speed-down").innerHTML = `—<span class="unit">MB/s</span>`;
