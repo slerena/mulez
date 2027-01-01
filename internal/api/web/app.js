@@ -18,6 +18,8 @@ const state = {
   creditsTimer: null,
   torrentStatus: null,
   torrentStatusTimer: null,
+  sharingTimer: null,
+  sharingLoading: false,
   overviewHistory: null,
   overviewHistoryTimer: null,
   lastTick: 0,
@@ -2026,12 +2028,6 @@ function renderShared() {
     const errors = scan.errors ? ` · ${scan.errors} errores` : "";
     $("shared-hint").textContent = `${files.length} archivo${files.length === 1 ? "" : "s"} · ${enabled ? "publicados" : "pausados"}${when ? ` · revisado ${when}` : ""}${errors}`;
   }
-  const refresh = $("shared-refresh");
-  if (refresh) {
-    refresh.disabled = !!scan.scanning;
-    refresh.innerHTML = `<svg class="icon"><use href="#i-refresh"/></svg>${scan.scanning ? "Analizando…" : "Refrescar"}`;
-  }
-
   const uploadBox = $("shared-uploads");
   uploadBox.innerHTML = uploads.length
     ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${networkTags(u.networks)}<span>${escapeHTML(u.name || u.hash)}</span></div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
@@ -2044,17 +2040,15 @@ function renderShared() {
 }
 
 async function refreshShared() {
-  state.sharing = await api("/api/shared");
+  if (state.sharingLoading) return;
+  state.sharingLoading = true;
+  try {
+    state.sharing = await api("/api/shared");
+  } finally {
+    state.sharingLoading = false;
+  }
   renderShared();
   renderUploadSpeedChart();
-}
-
-async function refreshShareScan() {
-  try {
-    const st = await api("/api/shared/refresh", { method: "POST" });
-    toast(st.scanning ? "Analizando archivos…" : "Revisión completada");
-    await refreshShared();
-  } catch (err) { toast(err.message); }
 }
 
 async function toggleSharing() {
@@ -3939,7 +3933,10 @@ function setView(view) {
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
   if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); renderOverviewCharts(); refreshOverviewHistory(); }
-  if (view === "shared") { renderUploadSpeedChart(); }
+  if (view === "shared") {
+    renderUploadSpeedChart();
+    refreshShared().catch(() => {});
+  }
   if (view === "credits") refreshCredits();
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
@@ -4249,7 +4246,6 @@ $("kad-test-search").addEventListener("click", testKadSearch);
 if ($("kad-source-search")) $("kad-source-search").addEventListener("click", testKadSources);
 $("kad-node-filter").addEventListener("input", renderKadNodes);
 $("sharing-toggle").addEventListener("click", toggleSharing);
-$("shared-refresh").addEventListener("click", refreshShareScan);
 $("shared-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-share-toggle]");
   if (btn) toggleSharedFile(btn.dataset.shareToggle, btn.dataset.sharePaused === "1");
@@ -4346,6 +4342,12 @@ if (!state.creditsTimer) {
 }
 if (!state.torrentStatusTimer) {
   state.torrentStatusTimer = setInterval(refreshTorrentStatus, 5000);
+}
+if (!state.sharingTimer) {
+  state.sharingTimer = setInterval(() => {
+    const shared = document.querySelector('[data-screen="shared"]');
+    if (shared && shared.classList.contains("active")) refreshShared().catch(() => {});
+  }, 1000);
 }
 if (!state.overviewHistoryTimer) {
   state.overviewHistoryTimer = setInterval(() => {
