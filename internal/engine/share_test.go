@@ -37,6 +37,7 @@ func TestShareScanIsRecursiveAndSkipsPartials(t *testing.T) {
 		DownloadDir:    root,
 		TempDir:        filepath.Join(root, "temporal"),
 		ShareDirs:      []string{filepath.Join(root, "torrents")},
+		TorrentDir:     filepath.Join(root, "torrents"),
 		ShareCachePath: filepath.Join(root, "shares.json"),
 		StatePath:      filepath.Join(root, "state.json"),
 		Logger:         testLogger(),
@@ -68,6 +69,12 @@ func TestShareScanIsRecursiveAndSkipsPartials(t *testing.T) {
 		}
 		if want.String() != f.Hash {
 			t.Fatalf("hash %s != %s", f.Hash, want)
+		}
+		if f.Name == "movie.mkv" && f.Network != "Torrent" {
+			t.Fatalf("torrent share network = %q", f.Network)
+		}
+		if f.Name == "complete.bin" && f.Network != "eD2k" {
+			t.Fatalf("disk share network = %q", f.Network)
 		}
 	}
 

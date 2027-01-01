@@ -46,6 +46,7 @@ type Config struct {
 	DownloadDir       string
 	TempDir           string
 	ShareDirs         []string
+	TorrentDir        string
 	ShareCachePath    string
 	StatePath         string
 	KadNodesPath      string
