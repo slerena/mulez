@@ -838,12 +838,12 @@ function renderDownloadSpeedChart() {
   const points = state.netHistory || [];
   const downValues = points.map((p) => Number(p.down) || 0);
   const upValues = points.map((p) => Number(p.sharedUp) || 0);
-  const legend = $("dl-chart-legend");
   if (downValues.length < 2) {
     drawAreaChart(canvas, []);
     const overlay = $("dl-chart-overlay");
     if (overlay) overlay.innerHTML = '—<span>KB/s</span>';
-    if (legend) legend.innerHTML = `<span><i class="down"></i>Bajada —</span><span><i class="up"></i>Subida —</span>`;
+    const upOverlay = $("dl-chart-up-overlay");
+    if (upOverlay) upOverlay.innerHTML = '—<span>KB/s</span>';
     if ($("dl-chart-stats")) $("dl-chart-stats").textContent = "min — · avg — · max —";
     return;
   }
@@ -868,8 +868,10 @@ function renderDownloadSpeedChart() {
     const parts = speedParts(lastDown);
     overlay.innerHTML = `${escapeHTML(parts.value)}<span>${escapeHTML(parts.unit)}</span>`;
   }
-  if (legend) {
-    legend.innerHTML = `<span><i class="down"></i>Bajada ${escapeHTML(formatSpeed(lastDown))}</span><span><i class="up"></i>Subida ${escapeHTML(formatSpeed(lastUp))}</span>`;
+  const upOverlay = $("dl-chart-up-overlay");
+  if (upOverlay) {
+    const parts = speedParts(lastUp);
+    upOverlay.innerHTML = `${escapeHTML(parts.value)}<span>${escapeHTML(parts.unit)}</span>`;
   }
   if ($("dl-chart-stats")) {
     const bits = [];

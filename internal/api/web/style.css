@@ -982,7 +982,16 @@ body:not(.is-admin) .admin-action { display:none !important; }
 .dl-chart-legend i { display: inline-block; width: 9px; height: 2px; border-radius: 2px; }
 .dl-chart-legend .down { background: var(--accent); }
 .dl-chart-legend .up { background: var(--green); }
+[data-theme="light"] .dl-chart-label { text-shadow: 0 1px 2px rgba(255, 255, 255, .95), 0 0 8px rgba(255, 255, 255, .85); }
 .dl-chart-wrap { position: relative; height: 122px; margin-top: 2px; }
+.dl-chart-readout { position: absolute; z-index: 2; top: 4px; display: flex; flex-direction: column; gap: 1px; pointer-events: none; }
+.dl-chart-readout.left { left: 2px; align-items: flex-start; }
+.dl-chart-readout.right { right: 2px; align-items: flex-end; }
+.dl-chart-label { display: inline-flex; align-items: center; gap: 4px; font-size: 8px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); text-shadow: 0 1px 2px #000, 0 0 10px #000; }
+.dl-chart-label i { display: inline-block; width: 8px; height: 2px; border-radius: 2px; }
+.dl-chart-label .down { background: var(--accent); }
+.dl-chart-label .up { background: var(--green); }
+.dl-chart-readout .dl-chart-value { position: static; left: auto; top: auto; font-size: 19px; }
 .dl-chart-value { position: absolute; z-index: 2; left: 2px; top: 6px; font-size: 22px; font-weight: 760; letter-spacing: -.045em; font-variant-numeric: tabular-nums; text-shadow: 0 2px 2px #000, 0 0 16px #000, 0 0 26px #000; }
 .dl-chart-value span { font-size: 10px; color: var(--muted); font-weight: 500; letter-spacing: 0; margin-left: 3px; }
 .dl-chart-wrap canvas { position: relative; z-index: 1; width: 100%; height: 100%; display: block; }
