@@ -643,7 +643,7 @@ function drawAreaChart(canvas, seriesList, opts = {}) {
     });
     ctx.strokeStyle = color;
     ctx.lineWidth = primary ? (opts.lineWidth || 1.9) : (opts.subLineWidth || 1.2);
-    ctx.globalAlpha = primary ? 1 : 0.55;
+    ctx.globalAlpha = primary ? 1 : (s.alpha != null ? s.alpha : 0.55);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     ctx.stroke();
@@ -836,33 +836,46 @@ function renderDownloadSpeedChart() {
   const canvas = $("dl-chart");
   if (!canvas) return;
   const points = state.netHistory || [];
-  const values = points.map((p) => Number(p.down) || 0);
-  if (values.length < 2) {
+  const downValues = points.map((p) => Number(p.down) || 0);
+  const upValues = points.map((p) => Number(p.sharedUp) || 0);
+  const legend = $("dl-chart-legend");
+  if (downValues.length < 2) {
     drawAreaChart(canvas, []);
     const overlay = $("dl-chart-overlay");
     if (overlay) overlay.innerHTML = '—<span>KB/s</span>';
+    if (legend) legend.innerHTML = `<span><i class="down"></i>Bajada —</span><span><i class="up"></i>Subida —</span>`;
     if ($("dl-chart-stats")) $("dl-chart-stats").textContent = "min — · avg — · max —";
     return;
   }
-  const last = values[values.length - 1];
-  const st = summaryOf(values);
+  const lastDown = downValues[downValues.length - 1];
+  const lastUp = upValues[upValues.length - 1];
+  const stDown = summaryOf(downValues);
+  const stUp = summaryOf(upValues);
   const pal = chartPalette();
-  drawAreaChart(canvas, [{ values, color: pal.blue, primary: true }], {
+  drawAreaChart(canvas, [
+    { values: downValues, color: pal.blue, primary: true },
+    { values: upValues, color: pal.green, primary: false, alpha: 0.9 },
+  ], {
     grid: 4,
     pad: { l: 4, r: 4, t: 10, b: 4 },
     lineWidth: 2.1,
+    subLineWidth: 1.7,
     yMin: 0,
-    yMax: Math.max(st.max * 1.2, 1024),
+    yMax: Math.max(Math.max(stDown.max, stUp.max) * 1.2, 1024),
   });
   const overlay = $("dl-chart-overlay");
   if (overlay) {
-    const parts = speedParts(last);
+    const parts = speedParts(lastDown);
     overlay.innerHTML = `${escapeHTML(parts.value)}<span>${escapeHTML(parts.unit)}</span>`;
   }
+  if (legend) {
+    legend.innerHTML = `<span><i class="down"></i>Bajada ${escapeHTML(formatSpeed(lastDown))}</span><span><i class="up"></i>Subida ${escapeHTML(formatSpeed(lastUp))}</span>`;
+  }
   if ($("dl-chart-stats")) {
-    $("dl-chart-stats").textContent = st.max < 1
-      ? "min — · avg — · max —"
-      : `min ${speedStat(st.min)} · avg ${speedStat(st.avg)} · max ${speedStat(st.max)}`;
+    const bits = [];
+    if (stDown.max >= 1) bits.push(`bajada min ${speedStat(stDown.min)} · avg ${speedStat(stDown.avg)} · max ${speedStat(stDown.max)}`);
+    if (stUp.max >= 1) bits.push(`subida min ${speedStat(stUp.min)} · avg ${speedStat(stUp.avg)} · max ${speedStat(stUp.max)}`);
+    $("dl-chart-stats").textContent = bits.length ? bits.join(" · ") : "min — · avg — · max —";
   }
 }
 
