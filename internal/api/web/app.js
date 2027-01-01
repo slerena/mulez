@@ -444,6 +444,7 @@ function sampleNetwork() {
   if (state.netHistory.length > 120) state.netHistory.splice(0, state.netHistory.length - 120);
   renderNetworkChart();
   renderDownloadSpeedChart();
+  renderUploadSpeedChart();
 }
 
 function renderNetworkChart() {
@@ -776,6 +777,40 @@ function renderDownloadSpeedChart() {
   }
   if ($("dl-chart-stats")) {
     $("dl-chart-stats").textContent = st.max < 1
+      ? "min — · avg — · max —"
+      : `min ${speedStat(st.min)} · avg ${speedStat(st.avg)} · max ${speedStat(st.max)}`;
+  }
+}
+
+function renderUploadSpeedChart() {
+  const canvas = $("up-chart");
+  if (!canvas) return;
+  const points = state.netHistory || [];
+  const values = points.map((p) => Number(p.up) || 0);
+  if (values.length < 2) {
+    drawAreaChart(canvas, []);
+    const overlay = $("up-chart-overlay");
+    if (overlay) overlay.innerHTML = '—<span>KB/s</span>';
+    if ($("up-chart-stats")) $("up-chart-stats").textContent = "min — · avg — · max —";
+    return;
+  }
+  const last = values[values.length - 1];
+  const st = summaryOf(values);
+  const pal = chartPalette();
+  drawAreaChart(canvas, [{ values, color: pal.green, primary: true }], {
+    grid: 4,
+    pad: { l: 4, r: 4, t: 10, b: 4 },
+    lineWidth: 2.1,
+    yMin: 0,
+    yMax: Math.max(st.max * 1.2, 1024),
+  });
+  const overlay = $("up-chart-overlay");
+  if (overlay) {
+    const parts = speedParts(last);
+    overlay.innerHTML = `${escapeHTML(parts.value)}<span>${escapeHTML(parts.unit)}</span>`;
+  }
+  if ($("up-chart-stats")) {
+    $("up-chart-stats").textContent = st.max < 1
       ? "min — · avg — · max —"
       : `min ${speedStat(st.min)} · avg ${speedStat(st.avg)} · max ${speedStat(st.max)}`;
   }
@@ -1970,6 +2005,7 @@ function renderShared() {
 async function refreshShared() {
   state.sharing = await api("/api/shared");
   renderShared();
+  renderUploadSpeedChart();
 }
 
 async function refreshShareScan() {
@@ -3764,6 +3800,7 @@ function setView(view) {
   $("page-title").textContent = title;
   $("page-sub").textContent = sub;
   if (view === "overview") { renderHostMetrics(); renderDownloadSpeedChart(); renderOverviewCharts(); refreshOverviewHistory(); }
+  if (view === "shared") { renderUploadSpeedChart(); }
   if (view === "credits") refreshCredits();
   if (view === "events") refreshEvents().catch((err) => toast(err.message));
   if (view === "files") refreshFiles().catch((err) => toast(err.message));
@@ -4171,7 +4208,7 @@ if (!state.overviewHistoryTimer) {
     if (overview && overview.classList.contains("active")) refreshOverviewHistory();
   }, 60000);
 }
-window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); renderOverviewCharts(); });
+window.addEventListener("resize", () => { renderHostMetrics(); renderDownloadSpeedChart(); renderUploadSpeedChart(); renderOverviewCharts(); });
 
 refreshAll().catch((err) => {
   toast(err.message);

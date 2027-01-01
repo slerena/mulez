@@ -451,7 +451,20 @@
 
         <div class="panel section-gap">
           <div class="panel-head"><h2>Subidas en curso</h2><span class="hint">datos en tiempo real</span></div>
-          <div class="upload-list" id="shared-uploads"><div class="empty">No hay subidas activas.</div></div>
+          <div class="panel-body" style="padding:0">
+            <div class="upload-list" id="shared-uploads"><div class="empty">No hay subidas activas.</div></div>
+            <div class="dl-chart-section">
+              <div class="dl-chart-head">
+                <span class="dl-chart-title">Velocidad de subida · últimos 2 min</span>
+                <span class="dl-chart-stats" id="up-chart-stats">min — · avg — · max —</span>
+              </div>
+              <div class="dl-chart-wrap">
+                <div class="dl-chart-value" id="up-chart-overlay">—<span>KB/s</span></div>
+                <canvas id="up-chart"></canvas>
+              </div>
+              <div class="dl-chart-axis"><span>hace 2 min</span><span>hace 1 min</span><span>ahora</span></div>
+            </div>
+          </div>
         </div>
 
         <div class="panel section-gap">
