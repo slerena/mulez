@@ -283,10 +283,16 @@ func main() {
 		log.Error("both TLS certificate and key are required")
 		os.Exit(2)
 	}
+	sessions := auth.NewManager(12 * time.Hour)
+	if persisted, err := auth.NewManagerWithStore(12*time.Hour, filepath.Join(*dataDir, "sessions.json")); err != nil {
+		log.Warn("cannot load saved web sessions; starting with an empty session store", "err", err)
+	} else {
+		sessions = persisted
+	}
 	srv := &http.Server{
 		Addr:              apiListen,
 		ErrorLog:          stdlog.New(eventLogWriter{e: e}, "", 0),
-		Handler:           api.New(e, log, authStore, auth.NewManager(12*time.Hour), true, st, tm, dlnaServer, subsService, playerManager, hostStats),
+		Handler:           api.New(e, log, authStore, sessions, true, st, tm, dlnaServer, subsService, playerManager, hostStats),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,

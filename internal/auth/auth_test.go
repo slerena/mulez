@@ -107,6 +107,53 @@ func TestSessionManager(t *testing.T) {
 	}
 }
 
+func TestPersistentSessionManager(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	m, err := NewManagerWithStore(time.Hour, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := m.Create("alice", RoleAdmin, "127.0.0.1")
+	// A new manager (daemon restart) must accept the persisted cookie token.
+	m2, err := NewManagerWithStore(time.Hour, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, ok := m2.Get(token)
+	if !ok || sess.Username != "alice" || sess.Role != RoleAdmin {
+		t.Fatalf("persisted session = %+v ok=%v", sess, ok)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("sessions permissions = %o", fi.Mode().Perm())
+	}
+	m2.Delete(token)
+	m3, err := NewManagerWithStore(time.Hour, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m3.Get(token); ok {
+		t.Fatal("deleted persisted session still valid")
+	}
+	// Expired sessions must not be restored.
+	short, err := NewManagerWithStore(time.Millisecond, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, _ := short.Create("bob", RoleNormal, "")
+	time.Sleep(3 * time.Millisecond)
+	m4, err := NewManagerWithStore(time.Hour, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m4.Get(expired); ok {
+		t.Fatal("expired persisted session restored")
+	}
+}
+
 func TestLimiter(t *testing.T) {
 	l := NewLimiter(2, time.Minute, time.Minute)
 	key := "ip|user"
