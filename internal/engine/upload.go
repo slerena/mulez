@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"sort"
-	"strings"
 	"time"
 
 	"mulez/internal/hash"
@@ -15,7 +14,7 @@ type UploadSnapshot struct {
 	Peer      string    `json:"peer"`
 	Hash      string    `json:"hash"`
 	Name      string    `json:"name"`
-	Networks  []string  `json:"networks,omitempty"`
+	Network   string    `json:"network,omitempty"`
 	Bytes     uint64    `json:"bytes"`
 	Speed     uint64    `json:"speed"`
 	StartedAt time.Time `json:"started_at"`
@@ -197,7 +196,7 @@ func (e *Engine) Sharing() SharingSnapshot {
 			continue
 		}
 		uploads = append(uploads, UploadSnapshot{
-			Peer: u.peer, Hash: u.hash.String(), Name: u.name,
+			Peer: u.peer, Hash: u.hash.String(), Name: u.name, Network: "eD2k",
 			Bytes: u.bytes, Speed: u.speed, StartedAt: u.started,
 		})
 		speeds[u.hash] += u.speed
@@ -254,21 +253,6 @@ func (e *Engine) Sharing() SharingSnapshot {
 		}
 		seen[d.Hash] = true
 		add(d, "disco")
-	}
-	// Annotate active uploads with the same network shown for their shared file.
-	byHash := make(map[string][]string, len(out.Files))
-	for _, sf := range out.Files {
-		byHash[strings.ToLower(sf.Hash)] = append([]string(nil), sf.Networks...)
-	}
-	for i := range out.Uploads {
-		if networks := byHash[strings.ToLower(out.Uploads[i].Hash)]; len(networks) > 0 {
-			out.Uploads[i].Networks = networks
-		} else if !disabled {
-			out.Uploads[i].Networks = []string{"eD2k"}
-			if kadRunning {
-				out.Uploads[i].Networks = append(out.Uploads[i].Networks, "Kad")
-			}
-		}
 	}
 	return out
 }

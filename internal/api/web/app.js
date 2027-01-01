@@ -2030,7 +2030,7 @@ function renderShared() {
   }
   const uploadBox = $("shared-uploads");
   uploadBox.innerHTML = uploads.length
-    ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${networkTags(u.networks)}<span>${escapeHTML(u.name || u.hash)}</span></div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
+    ? uploads.map((u) => `<div class="upload-row"><div><div class="upload-name">${networkTag(u.network || "eD2k")}<span>${escapeHTML(u.name || u.hash)}</span></div><div class="upload-sub">peer <span class="mono">${escapeHTML(u.peer)}</span></div></div><div class="peer-list"><span class="peer">${escapeHTML((u.peer || "").split(":")[0])}</span></div><div class="upload-speed">${u.speed ? formatSpeed(u.speed) : "—"}</div><div class="hint">${formatBytes(u.bytes)} enviados</div></div>`).join("")
     : `<div class="empty">No hay subidas activas.</div>`;
 
   const body = $("shared-body");

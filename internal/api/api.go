@@ -1111,21 +1111,10 @@ func (a *API) sharedSnapshot() engine.SharingSnapshot {
 			seeded[filepath.Clean(p)] = true
 		}
 	}
-	byHash := make(map[string][]string, len(snap.Files))
 	for i := range snap.Files {
 		f := &snap.Files[i]
-		if f.Paused || len(f.Networks) == 0 {
-			byHash[strings.ToLower(f.Hash)] = append([]string(nil), f.Networks...)
-			continue
-		}
-		if seeded[filepath.Clean(f.Path)] {
+		if !f.Paused && len(f.Networks) > 0 && seeded[filepath.Clean(f.Path)] {
 			f.Networks = append(f.Networks, "Torrent")
-		}
-		byHash[strings.ToLower(f.Hash)] = append([]string(nil), f.Networks...)
-	}
-	for i := range snap.Uploads {
-		if networks, ok := byHash[strings.ToLower(snap.Uploads[i].Hash)]; ok {
-			snap.Uploads[i].Networks = networks
 		}
 	}
 	return snap
