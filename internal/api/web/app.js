@@ -1836,6 +1836,17 @@ function sortedResults(list) {
   return copy;
 }
 
+function resultDownloadStarted(r) {
+  const h = String((r && r.hash) || "").toLowerCase();
+  if (!h) return false;
+  return (state.downloads || []).some((d) => {
+    if (!d) return false;
+    const dh = String(d.hash || "").toLowerCase();
+    const id = String(d.id || "").toLowerCase();
+    return dh === h || id === `torrent:${h}`;
+  });
+}
+
 function renderResults() {
   const tab = activeSearchTab();
   if (tab) { tab.page = state.searchPage; tab.filter = state.searchFilter; }
@@ -1883,6 +1894,8 @@ function renderResults() {
       const subBits = [shortHash(r.hash)];
       if (r.type) subBits.push(r.type);
       if (r.provider) subBits.push(r.provider);
+      const started = resultDownloadStarted(r);
+      const action = started ? "" : `<button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button>`;
       return `
       <tr>
         <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(subBits.join(" · "))}</div></td>
@@ -1891,7 +1904,7 @@ function renderResults() {
         <td>${escapeHTML(r.type || "Otro")}</td>
         <td>${networkTag(r.network)}</td>
         <td><span class="mono" title="${escapeHTML(r.hash)}">${escapeHTML(shortHash(r.hash))}</span></td>
-        <td class="actions"><button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#${isTorrent ? "i-plus" : "i-download"}"/></svg>${isTorrent ? "Añadir" : "Descargar"}</button></td>
+        <td class="actions">${action}</td>
       </tr>`;
     }).join("")
     : `<tr class="empty"><td colspan="7">${(state.results || []).length ? "No hay resultados con estos filtros." : "Busca un archivo para ver resultados."}</td></tr>`;
@@ -3042,8 +3055,19 @@ async function search(event) {
 async function addResultDownload(hash) {
   const r = state.results.find((x) => x.hash === hash);
   if (!r) return;
+  const buttons = Array.from(document.querySelectorAll(`[data-download="${hash}"]`));
+  buttons.forEach((b) => { b.disabled = true; });
+  const finish = async () => {
+    await refreshDownloads().catch(() => {});
+    // The result button disappears as soon as the download exists.
+    renderResults();
+  };
   if (r.network === "Torrent" || r.magnet) {
-    if (!r.magnet) { toast("Resultado sin magnet"); return; }
+    if (!r.magnet) {
+      buttons.forEach((b) => { b.disabled = false; });
+      toast("Resultado sin magnet");
+      return;
+    }
     try {
       await api("/api/torrents", {
         method: "POST",
@@ -3053,8 +3077,11 @@ async function addResultDownload(hash) {
         }),
       });
       toast("Torrent añadido");
-      refreshDownloads();
-    } catch (err) { toast(err.message); }
+      await finish();
+    } catch (err) {
+      buttons.forEach((b) => { b.disabled = false; });
+      toast(err.message);
+    }
     return;
   }
   try {
@@ -3067,8 +3094,11 @@ async function addResultDownload(hash) {
       }),
     });
     toast("Añadido a descargas");
-    refreshDownloads();
-  } catch (err) { toast(err.message); }
+    await finish();
+  } catch (err) {
+    buttons.forEach((b) => { b.disabled = false; });
+    toast(err.message);
+  }
 }
 
 async function addLinkFromModal() {
