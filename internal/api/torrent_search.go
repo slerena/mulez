@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"mulez/internal/safety"
 	"mulez/internal/torrent"
 )
 
@@ -25,6 +26,9 @@ func (a *API) searchTorrents(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	for i := range resp.Results {
+		resp.Results[i].Safety = safety.AnalyzeName(resp.Results[i].Name, resp.Results[i].Size)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

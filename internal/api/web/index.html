@@ -783,6 +783,7 @@
       </div>
       <button class="icon-btn" id="detail-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
+    <div id="detail-safety" class="safety-banner" hidden></div>
     <nav class="detail-tabs" id="detail-tabs" aria-label="Detalle de descarga">
       <button class="detail-tab active" data-detail-tab="summary">Resumen</button>
       <button class="detail-tab" data-detail-tab="chunks">Chunks</button>
@@ -861,6 +862,15 @@
       <div class="detail-actions" id="detail-actions"></div>
       <button class="btn ghost" id="detail-close-2">Cerrar</button>
     </div>
+  </div>
+</div>
+
+<!-- Aviso de confianza / posible fake -->
+<div class="modal" id="safety-modal">
+  <div class="modal-card">
+    <div class="drawer-head"><h2 id="safety-modal-title">Posible fake detectado</h2><button class="icon-btn" id="safety-close" aria-label="Cerrar" data-tip="Cerrar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="modal-body" id="safety-modal-body"></div>
+    <div class="modal-foot"><button class="btn ghost" id="safety-cancel">Cancelar</button><button class="btn danger" id="safety-continue"><svg class="icon"><use href="#i-download"/></svg>Descargar igualmente</button></div>
   </div>
 </div>
 

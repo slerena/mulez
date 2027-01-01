@@ -40,6 +40,7 @@ const (
 	OpCompressedPart64  byte = 0xA1
 	OpQueueRank         byte = 0x5C
 	OpQueueRanking      byte = 0x60 // protocol 0xC5
+	OpFileDesc          byte = 0x61 // protocol 0xC5 (eMule rating/comment)
 	OpReaskFilePing     byte = 0x90
 	OpReaskAck          byte = 0x91
 	OpFileNotFound      byte = 0x92

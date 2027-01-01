@@ -1,6 +1,10 @@
 package torrent
 
-import "time"
+import (
+	"time"
+
+	"mulez/internal/safety"
+)
 
 // Network is the normalized network name used by the common transfer model.
 const Network = "Torrent"
@@ -19,31 +23,32 @@ const (
 // Snapshot is the public view of a torrent. It intentionally mirrors the
 // common transfer fields used by the web API.
 type Snapshot struct {
-	ID           string       `json:"id"`
-	Hash         string       `json:"hash"`
-	Network      string       `json:"network"`
-	Name         string       `json:"name"`
-	Size         uint64       `json:"size"`
-	Done         uint64       `json:"done"`
-	State        string       `json:"state"`
-	Error        string       `json:"error,omitempty"`
-	Speed        uint64       `json:"speed"`
-	UploadSpeed  uint64       `json:"upload_speed,omitempty"`
-	Uploaded     uint64       `json:"uploaded"`
-	Ratio        float64      `json:"ratio"`
-	Peers        int          `json:"peers"`
-	Seeds        int          `json:"seeds"`
-	Files        int          `json:"files"`
-	Sources      int          `json:"sources"`
-	Parts        int          `json:"parts"`
-	PartsDone    int          `json:"parts_done"`
-	PartsMap     []int        `json:"parts_map,omitempty"`
-	AddedAt      time.Time    `json:"added_at,omitempty"`
-	Path         string       `json:"path,omitempty"`
-	Dir          string       `json:"dir,omitempty"`
-	Paused       bool         `json:"paused,omitempty"`
-	Seeding      bool         `json:"seeding,omitempty"`
-	SpeedHistory []SpeedPoint `json:"speed_history,omitempty"`
+	ID           string         `json:"id"`
+	Hash         string         `json:"hash"`
+	Network      string         `json:"network"`
+	Name         string         `json:"name"`
+	Size         uint64         `json:"size"`
+	Done         uint64         `json:"done"`
+	State        string         `json:"state"`
+	Error        string         `json:"error,omitempty"`
+	Speed        uint64         `json:"speed"`
+	UploadSpeed  uint64         `json:"upload_speed,omitempty"`
+	Uploaded     uint64         `json:"uploaded"`
+	Ratio        float64        `json:"ratio"`
+	Peers        int            `json:"peers"`
+	Seeds        int            `json:"seeds"`
+	Files        int            `json:"files"`
+	Sources      int            `json:"sources"`
+	Parts        int            `json:"parts"`
+	PartsDone    int            `json:"parts_done"`
+	PartsMap     []int          `json:"parts_map,omitempty"`
+	AddedAt      time.Time      `json:"added_at,omitempty"`
+	Path         string         `json:"path,omitempty"`
+	Dir          string         `json:"dir,omitempty"`
+	Paused       bool           `json:"paused,omitempty"`
+	Seeding      bool           `json:"seeding,omitempty"`
+	SpeedHistory []SpeedPoint   `json:"speed_history,omitempty"`
+	Safety       *safety.Report `json:"safety,omitempty"`
 }
 
 // SpeedPoint is one sample of transfer speed.

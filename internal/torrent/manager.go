@@ -27,6 +27,8 @@ import (
 	"github.com/anacrolix/torrent/storage"
 	"github.com/anacrolix/torrent/tracker"
 	"golang.org/x/time/rate"
+
+	"mulez/internal/safety"
 )
 
 const (
@@ -83,6 +85,8 @@ type Manager struct {
 	inboundSeen atomic.Bool
 	downLimiter *rate.Limiter
 	upLimiter   *rate.Limiter
+
+	safety *safety.Service
 }
 
 type trackerState struct {
@@ -111,15 +115,20 @@ type record struct {
 	selected      map[string]bool
 	extraTrackers []string
 
-	t            *bt.Torrent
-	storageImpl  storage.ClientImplCloser
-	completion   storage.PieceCompletion
-	lastDone     uint64
-	lastUploaded int64
-	lastSample   time.Time
-	speed        uint64
-	uploadSpeed  uint64
-	history      []SpeedPoint
+	t             *bt.Torrent
+	storageImpl   storage.ClientImplCloser
+	completion    storage.PieceCompletion
+	lastDone      uint64
+	lastUploaded  int64
+	lastSample    time.Time
+	speed         uint64
+	uploadSpeed   uint64
+	history       []SpeedPoint
+	safetyChecked bool
+	safetyPending bool
+	safetyLocal   *safety.Report
+	safetyRemote  *safety.Report
+	safety        *safety.Report
 }
 
 type persistedState struct {
@@ -226,6 +235,17 @@ func (m *Manager) SetRateLimits(downKBps, upKBps int) {
 func (m *Manager) Enabled() bool { return m != nil && m.cfg.Enabled }
 
 // Start initializes the BitTorrent client and restores persisted torrents.
+// SetSafety attaches the shared trust-check service used to enrich torrent
+// metadata with public registry lookups.
+func (m *Manager) SetSafety(svc *safety.Service) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.safety = svc
+	m.mu.Unlock()
+}
+
 func (m *Manager) Start(ctx context.Context) error {
 	if m == nil || !m.cfg.Enabled {
 		return nil
@@ -899,7 +919,7 @@ func (m *Manager) snapshotLocked(rec *record) Snapshot {
 		ID: rec.id, Hash: rec.ih.HexString(), Network: Network, Name: rec.displayName,
 		State: StateQueued, Dir: rec.dir, AddedAt: rec.addedAt, Paused: rec.paused,
 		Seeding: rec.seed, Error: rec.err, Speed: rec.speed, UploadSpeed: rec.uploadSpeed, Ratio: 0,
-		SpeedHistory: append([]SpeedPoint(nil), rec.history...),
+		SpeedHistory: append([]SpeedPoint(nil), rec.history...), Safety: rec.safety,
 	}
 	if s.Name == "" {
 		s.Name = rec.ih.HexString()
@@ -1021,6 +1041,26 @@ func (m *Manager) loop(ctx context.Context) {
 	}
 }
 
+func (m *Manager) requestSafetyLocked(rec *record) {
+	if m.safety == nil || rec.safetyPending || rec.ih.IsZero() {
+		return
+	}
+	rec.safetyPending = true
+	id, hash := rec.id, rec.ih.HexString()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		rep := m.safety.LookupTorrent(ctx, hash)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if cur := m.records[id]; cur != nil {
+			cur.safetyPending = false
+			cur.safetyRemote = rep
+			cur.safety = safety.Merge(cur.safetyLocal, rep)
+		}
+	}()
+}
+
 func (m *Manager) refreshLocked() {
 	now := time.Now()
 	for _, rec := range m.records {
@@ -1046,6 +1086,19 @@ func (m *Manager) refreshLocked() {
 				rec.torrentFile = m.saveMetaLocked(rec.id, &mi)
 				m.dirty = true
 			}
+		}
+		if infoReady(rec.t) != nil && !rec.safetyChecked {
+			rec.safetyChecked = true
+			files := rec.t.Files()
+			list := make([]safety.TorrentFile, 0, len(files))
+			for _, f := range files {
+				list = append(list, safety.TorrentFile{Path: f.DisplayPath(), Size: f.Length()})
+			}
+			rec.safetyLocal = safety.AnalyzeTorrent(rec.t.Name(), list)
+			rec.safety = safety.Merge(rec.safetyLocal, rec.safetyRemote)
+		}
+		if infoReady(rec.t) != nil && rec.safetyRemote == nil && !rec.safetyPending && m.safety != nil {
+			m.requestSafetyLocked(rec)
 		}
 		_, done := selectedProgress(rec)
 		written := rec.t.Stats().BytesWrittenData

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mulez/internal/safety"
 )
 
 const (
@@ -37,16 +39,17 @@ var defaultMagnetTrackers = []string{
 // SearchResult is one torrent found in a public index. It uses the same
 // fields as eD2k/Kad results so the web search table can display both.
 type SearchResult struct {
-	Name     string `json:"name"`
-	Hash     string `json:"hash"`
-	Size     int64  `json:"size"`
-	Type     string `json:"type"`
-	Network  string `json:"network"`
-	Sources  int    `json:"sources"`
-	Seeders  int    `json:"seeders"`
-	Leechers int    `json:"leechers"`
-	Provider string `json:"provider"`
-	Magnet   string `json:"magnet"`
+	Name     string         `json:"name"`
+	Hash     string         `json:"hash"`
+	Size     int64          `json:"size"`
+	Type     string         `json:"type"`
+	Network  string         `json:"network"`
+	Sources  int            `json:"sources"`
+	Seeders  int            `json:"seeders"`
+	Leechers int            `json:"leechers"`
+	Provider string         `json:"provider"`
+	Magnet   string         `json:"magnet"`
+	Safety   *safety.Report `json:"safety,omitempty"`
 }
 
 // SearchProviderStatus reports what each index returned for a query.

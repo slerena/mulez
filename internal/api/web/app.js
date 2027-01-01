@@ -106,6 +106,44 @@ function escapeHTML(value) {
   }[c]));
 }
 
+const SAFETY_LABELS = { genuine: "Genuino", caution: "Dudoso", suspect: "Sospechoso", fake: "Fake" };
+function safetyBadge(s) {
+  if (!s || !s.verdict || s.verdict === "unknown") return "";
+  const label = SAFETY_LABELS[s.verdict];
+  if (!label) return "";
+  const reasons = Array.isArray(s.reasons) ? s.reasons : [];
+  const title = [...reasons.map((r) => `${r.points > 0 ? "+" : ""}${r.points} ${r.text}`), s.score ? `Confianza ${s.score}/100` : ""].filter(Boolean).join(" · ");
+  const score = s.verdict === "genuine" ? "" : (s.score ? ` ${s.score}` : "");
+  return `<span class="safety-badge ${escapeHTML(s.verdict)}" title="${escapeHTML(title || label)}">${escapeHTML(label)}${escapeHTML(score)}</span>`;
+}
+function safetyPanelHTML(s, opts = {}) {
+  if (!s) return `<div class="hint">Sin datos de confianza todavía.</div>`;
+  const verdict = s.verdict || "unknown";
+  const label = SAFETY_LABELS[verdict] || "Sin datos suficientes";
+  const reasons = Array.isArray(s.reasons) ? s.reasons : [];
+  const comments = Array.isArray(s.comments) ? s.comments : [];
+  const checks = Array.isArray(s.checks) ? s.checks : [];
+  const names = Array.isArray(s.names) ? s.names : [];
+  const reasonItems = reasons.map((r) => `<li>${r.points ? `${r.points > 0 ? "+" : ""}${escapeHTML(String(r.points))} ` : ""}${escapeHTML(r.text)}${r.source ? ` <span class="hint">(${escapeHTML(r.source)})</span>` : ""}</li>`).join("");
+  const commentItems = comments.slice(0, 8).map((c) => `<li>${c.label ? `<strong>${escapeHTML(c.label)}</strong>` : ""}${c.text ? `${c.label ? ": " : ""}${escapeHTML(c.text)}` : ""}</li>`).join("");
+  const checkItems = checks.filter((c) => c.status && !["clear", "unknown", "not-found"].includes(c.status)).map((c) => `<div>${escapeHTML(c.name || "")}: ${escapeHTML(c.status || "")}${c.detail ? " — " + escapeHTML(c.detail) : ""}</div>`).join("");
+  let links = "";
+  if (opts.hash) {
+    const h = encodeURIComponent(opts.hash);
+    if ((opts.network || "") === "Torrent") {
+      links = `<div class="safety-links"><a href="https://veriplus.org/hash/${h}" target="_blank" rel="noopener">VeriPLUS</a><a href="https://torsentinel.com/torrent-safety-check/result.php?hash=${h}" target="_blank" rel="noopener">TorSentinel</a><a href="https://torrentclaw.com/torrent-check" target="_blank" rel="noopener">TorrentClaw</a></div>`;
+    } else {
+      links = `<div class="safety-links"><a href="https://contentdb.emule-project.net/search.php?search_option=simple&req=${h}" target="_blank" rel="noopener">eMule ContentDB</a></div>`;
+    }
+  }
+  return `<div class="safety-head"><strong>${escapeHTML(label)}</strong>${verdict !== "unknown" ? `<span class="safety-badge ${escapeHTML(verdict)}">${escapeHTML(label)}${s.score ? ` ${escapeHTML(String(s.score))}` : ""}</span>` : ""}<span class="hint">${s.score ? `confianza ${escapeHTML(String(s.score))}/100` : ""}</span></div>
+    ${reasonItems ? `<ul class="safety-reasons">${reasonItems}</ul>` : `<div class="hint">Sin indicios negativos por ahora.</div>`}
+    ${commentItems ? `<div class="safety-meta">Comentarios de usuarios (eMule)</div><ul class="safety-comments">${commentItems}</ul>` : ""}
+    ${names.length > 1 ? `<div class="safety-meta">Nombres vistos: ${names.slice(0, 6).map((n) => escapeHTML(n)).join(" · ")}</div>` : ""}
+    ${checkItems ? `<div class="safety-meta">${checkItems}</div>` : ""}
+    ${links}`;
+}
+
 function formatBytes(n) {
   n = Number(n || 0);
   if (!n) return "0 B";
@@ -397,7 +435,7 @@ function overviewDownloadRowHTML(d, speed) {
     : `${formatBytes(d.size)} · ${d.sources || 0} fuentes`;
   return `
     <div class="dl-row">
-      <div><div class="dl-name" title="${escapeHTML(d.name || d.hash)}">${escapeHTML(d.name || d.hash)}</div><div class="dl-sub">${escapeHTML(sub)}</div></div>
+      <div><div class="dl-name" title="${escapeHTML(d.name || d.hash)}">${escapeHTML(d.name || d.hash)} ${safetyBadge(d.safety)}</div><div class="dl-sub">${escapeHTML(sub)}</div></div>
       <div><div class="bar"><span style="width:${pct}%"></span></div><div class="dl-sub" style="margin-top:4px">${formatBytes(d.done)} · ${pct}%</div></div>
       <div class="speed-current">${speed ? escapeHTML(formatSpeed(speed)) : "—"}</div>
     </div>`;
@@ -414,7 +452,7 @@ function downloadRow(d, compact, speed) {
   if (compact) {
     return `
       <tr>
-        <td class="name-cell"><div class="file-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub">${escapeHTML(sub)}</div></td>
+        <td class="name-cell"><div class="file-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)} ${safetyBadge(d.safety)}</div><div class="file-sub">${escapeHTML(sub)}</div></td>
         <td class="num"><div class="progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
         <td class="num">${speed ? formatSpeed(speed) : "—"}</td>
         <td>${status}</td>
@@ -431,7 +469,7 @@ function downloadRowHTML(d, speed) {
     ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds · ${d.files || 0} archivos${d.error ? " · " + d.error : ""}`
     : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
   return `
-      <td class="name-cell"><div class="file-name dl-name" title="${escapeHTML(d.name)}">${escapeHTML(d.name || d.hash)}</div><div class="file-sub dl-sub">${escapeHTML(sub)}</div></td>
+      <td class="name-cell"><div class="file-name dl-name" title="${escapeHTML(d.name)}"><span class="dl-name-text">${escapeHTML(d.name || d.hash)}</span> <span class="safety-slot">${safetyBadge(d.safety)}</span></div><div class="file-sub dl-sub">${escapeHTML(sub)}</div></td>
       <td class="dl-network">${networkTag(d.network)}</td>
       <td class="num"><div class="progress dl-progress ${progressClass(d)}"><span style="width:${pct}%"></span></div><div class="progress-meta dl-meta"><span>${formatBytes(d.done)}</span><span>${pct}%</span></div></td>
       <td class="num dl-speed">${speed ? formatSpeed(speed) : "—"}</td>
@@ -444,13 +482,16 @@ function updateDownloadRow(tr, d, speed) {
   const info = statusInfo(d);
   const pct = progressPct(d);
   const parts = d.parts ? `${d.parts_done || 0}/${d.parts}` : "—";
-  const name = tr.querySelector(".dl-name");
+  const name = tr.querySelector(".dl-name-text") || tr.querySelector(".dl-name");
+  const safetySlot = tr.querySelector(".safety-slot");
   const sub = tr.querySelector(".dl-sub");
   const progress = tr.querySelector(".dl-progress");
   const meta = tr.querySelector(".dl-meta");
   const status = tr.querySelector(".dl-status");
   const actions = tr.querySelector(".dl-actions");
-  if (name) { name.textContent = d.name || d.hash; name.title = d.name || d.hash; }
+  if (name) { name.textContent = d.name || d.hash; }
+  const nameWrap = tr.querySelector(".dl-name"); if (nameWrap) nameWrap.title = d.name || d.hash;
+  if (safetySlot) safetySlot.innerHTML = safetyBadge(d.safety);
   if (sub) sub.textContent = d.network === "Torrent"
     ? `${formatBytes(d.size)} · ${d.peers || 0} peers · ${d.seeds || 0} seeds · ${d.files || 0} archivos${d.error ? " · " + d.error : ""}`
     : `${formatBytes(d.size)} · ${d.sources || 0} fuentes · ${parts} partes${d.error ? " · " + d.error : ""}`;
@@ -913,6 +954,24 @@ function renderDownloadsNow() {
   const speeds = new Map();
   for (const d of all) speeds.set(d.hash, downloadSpeed(d));
 
+  if (!state._safetySeen) state._safetySeen = new Map();
+  for (const d of all) {
+    const verdict = (d.safety && d.safety.verdict) || "unknown";
+    const prev = state._safetySeen.get(d.hash);
+    if (prev === undefined) { state._safetySeen.set(d.hash, verdict); continue; }
+    if (verdict !== prev) {
+      state._safetySeen.set(d.hash, verdict);
+      if (verdict === "suspect" || verdict === "fake") {
+        const label = SAFETY_LABELS[verdict] || verdict;
+        const reason = (d.safety && d.safety.reasons && d.safety.reasons.find((r) => r.points > 0) || {}).text || "";
+        toast(`${label}: ${d.name || d.hash}${reason ? " — " + reason : ""}`);
+        const list = state.downloadEvents[d.hash] || [];
+        list.unshift({ time: clock(), text: `Confianza: ${label}${reason ? " — " + reason : ""}` });
+        state.downloadEvents[d.hash] = list.slice(0, 30);
+      }
+    }
+  }
+
   for (const d of all) {
     const prev = state._downloadStates && state._downloadStates.get(d.hash);
     if (prev !== d.state && (d.state === "complete" || d.state === "error" || d.state === "paused")) {
@@ -1328,6 +1387,19 @@ function renderDownloadDetail() {
 
   $("detail-title").textContent = d.name || d.hash;
   $("detail-sub").textContent = `${formatBytes(d.size)} · ${d.network || "eD2k"} · ${shortHash(d.hash)}`;
+  const safetyEl = $("detail-safety");
+  if (safetyEl) {
+    const s = d.safety;
+    const hasInfo = s && (s.verdict !== "unknown" || (s.reasons && s.reasons.length) || (s.checks && s.checks.length));
+    if (hasInfo) {
+      safetyEl.hidden = false;
+      safetyEl.className = `safety-banner ${s.verdict || ""}`;
+      safetyEl.innerHTML = safetyPanelHTML(s, { hash: d.hash, network: d.network });
+    } else {
+      safetyEl.hidden = true;
+      safetyEl.innerHTML = "";
+    }
+  }
   $("detail-done").innerHTML = `${formatBytes(d.done)}<small>de ${formatBytes(d.size)}</small>`;
   $("detail-pct").textContent = `${pct}%`;
   $("detail-progress-bar").style.width = `${pct}%`;
@@ -1976,7 +2048,7 @@ function renderResults() {
       const action = started ? "" : `<button class="btn small primary" data-download="${escapeHTML(r.hash)}"><svg class="icon"><use href="#i-download"/></svg>Descargar</button>`;
       return `
       <tr>
-        <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")}</div><div class="file-sub">${escapeHTML(subBits.join(" · "))}</div></td>
+        <td class="name-cell"><div class="file-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name || "(sin nombre)")} ${safetyBadge(r.safety)}</div><div class="file-sub">${escapeHTML(subBits.join(" · "))}</div></td>
         <td class="num">${formatBytes(r.size)}</td>
         <td class="num" ${srcTitle}>${src}</td>
         <td>${escapeHTML(r.type || "Otro")}</td>
@@ -3119,11 +3191,44 @@ async function search(event) {
   }
 }
 
+let safetyModalResolve = null;
+function confirmSafetyReport(report, item) {
+  return new Promise((resolve) => {
+    safetyModalResolve = resolve;
+    $("safety-modal-title").textContent = report.verdict === "fake" ? "Posible fake detectado" : "Resultado sospechoso";
+    $("safety-modal-body").innerHTML = `<p class="hint" style="margin:0 0 8px">${escapeHTML(item.name || item.hash)}</p>` + safetyPanelHTML(report, { hash: item.hash, network: item.network || "eD2k" });
+    $("safety-modal").classList.add("open");
+  });
+}
+function closeSafetyModal(proceed) {
+  $("safety-modal").classList.remove("open");
+  const r = safetyModalResolve;
+  safetyModalResolve = null;
+  if (r) r(!!proceed);
+}
+async function precheckResultSafety(r) {
+  try {
+    const report = await api("/api/safety/check", {
+      method: "POST",
+      body: JSON.stringify({ hash: r.hash, network: r.network || "eD2k", name: r.name || "", size: r.size || 0 }),
+    });
+    if (report && (report.verdict === "suspect" || report.verdict === "fake")) {
+      return await confirmSafetyReport(report, r);
+    }
+  } catch (_) {}
+  return true;
+}
+
 async function addResultDownload(hash) {
   const r = state.results.find((x) => x.hash === hash);
   if (!r) return;
   const buttons = Array.from(document.querySelectorAll(`[data-download="${hash}"]`));
   buttons.forEach((b) => { b.disabled = true; });
+  const safe = await precheckResultSafety(r);
+  if (!safe) {
+    buttons.forEach((b) => { b.disabled = false; });
+    return;
+  }
   const finish = async () => {
     await refreshDownloads().catch(() => {});
     // The result button disappears as soon as the download exists.
@@ -4326,6 +4431,11 @@ $("subtitle-candidates-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-sub-download]");
   if (btn) downloadSubtitleCandidate(btn.dataset.subDownload, btn.dataset.subLang, false);
 });
+
+if ($("safety-cancel")) $("safety-cancel").addEventListener("click", () => closeSafetyModal(false));
+if ($("safety-close")) $("safety-close").addEventListener("click", () => closeSafetyModal(false));
+if ($("safety-continue")) $("safety-continue").addEventListener("click", () => closeSafetyModal(true));
+if ($("safety-modal")) $("safety-modal").addEventListener("click", (e) => { if (e.target === $("safety-modal")) closeSafetyModal(false); });
 
 if (!state.netTimer) state.netTimer = setInterval(sampleNetwork, 1000);
 if (!state.hostMetricsTimer) {

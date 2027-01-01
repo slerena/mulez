@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"mulez/internal/ed2k"
 	"mulez/internal/hash"
 	"mulez/internal/link"
+	"mulez/internal/safety"
 	"mulez/internal/wire"
 )
 
@@ -44,34 +46,35 @@ type SpeedPoint struct {
 }
 
 type DownloadSnapshot struct {
-	ID           string       `json:"id,omitempty"`
-	Hash         string       `json:"hash"`
-	Network      string       `json:"network"`
-	Name         string       `json:"name"`
-	Size         uint64       `json:"size"`
-	Done         uint64       `json:"done"`
-	State        string       `json:"state"`
-	Error        string       `json:"error,omitempty"`
-	Parts        int          `json:"parts"`
-	PartsDone    int          `json:"parts_done"`
-	Sources      int          `json:"sources"`
-	Active       int          `json:"active"`
-	Path         string       `json:"path,omitempty"`
-	Dir          string       `json:"dir,omitempty"`
-	AddedAt      time.Time    `json:"added_at,omitempty"`
-	PartMap      []int        `json:"parts_map,omitempty"`
-	SourceAddrs  []string     `json:"source_addrs,omitempty"`
-	SharePaused  bool         `json:"share_paused,omitempty"`
-	Uploaded     uint64       `json:"uploaded,omitempty"`
-	Speed        uint64       `json:"speed,omitempty"`
-	UploadSpeed  uint64       `json:"upload_speed,omitempty"`
-	Seeding      bool         `json:"seeding,omitempty"`
-	SpeedHistory []SpeedPoint `json:"speed_history,omitempty"`
-	Ratio        float64      `json:"ratio,omitempty"`
-	Peers        int          `json:"peers,omitempty"`
-	Seeds        int          `json:"seeds,omitempty"`
-	Files        int          `json:"files,omitempty"`
-	Priority     string       `json:"priority,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	Hash         string         `json:"hash"`
+	Network      string         `json:"network"`
+	Name         string         `json:"name"`
+	Size         uint64         `json:"size"`
+	Done         uint64         `json:"done"`
+	State        string         `json:"state"`
+	Error        string         `json:"error,omitempty"`
+	Parts        int            `json:"parts"`
+	PartsDone    int            `json:"parts_done"`
+	Sources      int            `json:"sources"`
+	Active       int            `json:"active"`
+	Path         string         `json:"path,omitempty"`
+	Dir          string         `json:"dir,omitempty"`
+	AddedAt      time.Time      `json:"added_at,omitempty"`
+	PartMap      []int          `json:"parts_map,omitempty"`
+	SourceAddrs  []string       `json:"source_addrs,omitempty"`
+	SharePaused  bool           `json:"share_paused,omitempty"`
+	Uploaded     uint64         `json:"uploaded,omitempty"`
+	Speed        uint64         `json:"speed,omitempty"`
+	UploadSpeed  uint64         `json:"upload_speed,omitempty"`
+	Seeding      bool           `json:"seeding,omitempty"`
+	SpeedHistory []SpeedPoint   `json:"speed_history,omitempty"`
+	Ratio        float64        `json:"ratio,omitempty"`
+	Peers        int            `json:"peers,omitempty"`
+	Seeds        int            `json:"seeds,omitempty"`
+	Files        int            `json:"files,omitempty"`
+	Priority     string         `json:"priority,omitempty"`
+	Safety       *safety.Report `json:"safety,omitempty"`
 }
 
 // Download is one file being downloaded.
@@ -104,6 +107,10 @@ type Download struct {
 	Priority       string
 
 	claims            []bool
+	peerNames         map[string]bool
+	ratings           map[int]int
+	comments          []safety.Comment
+	header            []byte
 	activeWorkers     int
 	finalizing        bool
 	cancelled         bool
@@ -217,7 +224,123 @@ func (d *Download) snapshotLocked() DownloadSnapshot {
 		SharePaused: d.SharePaused,
 		Uploaded:    d.Uploaded,
 		Priority:    normalizePriority(d.Priority),
+		Safety:      d.safetyLocked(),
 	}
+}
+
+// safetyLocked builds the trust report from the evidence collected so far.
+// The caller must hold d.mu (read or write).
+func (d *Download) safetyLocked() *safety.Report {
+	names := make([]string, 0, len(d.peerNames))
+	for name := range d.peerNames {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	ratings := make(map[int]int, len(d.ratings))
+	for rating, count := range d.ratings {
+		ratings[rating] = count
+	}
+	comments := append([]safety.Comment(nil), d.comments...)
+	header := append([]byte(nil), d.header...)
+	return safety.AnalyzeED2K(safety.ED2KObservations{
+		Name:     d.Name,
+		Size:     d.Size,
+		Names:    names,
+		Ratings:  ratings,
+		Comments: comments,
+		Header:   header,
+	})
+}
+
+// notePeerFilename records a filename announced by another copy of the file.
+func (e *Engine) notePeerFilename(d *Download, name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.peerNames == nil {
+		d.peerNames = make(map[string]bool)
+	}
+	if len(d.peerNames) < 32 {
+		d.peerNames[name] = true
+	}
+	d.mu.Unlock()
+}
+
+// noteFileComment records an eMule rating/comment received from a peer.
+func (e *Engine) noteFileComment(d *Download, rating int, comment string) {
+	comment = strings.TrimSpace(comment)
+	if (rating < 1 || rating > 5) && comment == "" {
+		return
+	}
+	d.mu.Lock()
+	if rating >= 1 && rating <= 5 {
+		if d.ratings == nil {
+			d.ratings = make(map[int]int)
+		}
+		d.ratings[rating]++
+	}
+	if comment != "" && len(d.comments) < 40 {
+		d.comments = append(d.comments, safety.Comment{
+			Rating: rating,
+			Label:  safety.RatingLabel(rating),
+			Text:   comment,
+		})
+	}
+	d.mu.Unlock()
+}
+
+// handlePeerFileDesc consumes OP_FILEDESC control packets seen while a
+// download is running. It reports whether the packet was handled.
+func (e *Engine) handlePeerFileDesc(d *Download, p *wire.Packet) bool {
+	if p == nil || p.Protocol != wire.ProtocolEMule || p.Opcode != ed2k.OpFileDesc {
+		return false
+	}
+	if fd, err := ed2k.ParseFileDesc(p.Payload); err == nil {
+		e.noteFileComment(d, int(fd.Rating), fd.Comment)
+	}
+	return true
+}
+
+// inspectPartHeader reads the beginning of the verified first part and stores
+// it so the safety report can compare the real format with the filename.
+func (e *Engine) inspectPartHeader(d *Download) {
+	if d == nil {
+		return
+	}
+	d.mu.RLock()
+	if len(d.header) > 0 || len(d.Parts) == 0 || !d.Parts[0] {
+		d.mu.RUnlock()
+		return
+	}
+	partPath := d.partPath()
+	finalPath := d.Path
+	d.mu.RUnlock()
+	openPath := partPath
+	if finalPath != "" {
+		if _, err := os.Stat(finalPath); err == nil {
+			openPath = finalPath
+		}
+	}
+	f, err := os.Open(openPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	buf := make([]byte, 64)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return
+	}
+	if n == 0 {
+		return
+	}
+	d.mu.Lock()
+	if len(d.header) == 0 {
+		d.header = append([]byte(nil), buf[:n]...)
+	}
+	d.mu.Unlock()
 }
 
 func (d *Download) setState(state string, err error) {
@@ -1069,6 +1192,9 @@ func (e *Engine) completePart(d *Download, i int) {
 	d.Done = d.completedBytesLocked()
 	d.State = DownloadDownloading
 	d.mu.Unlock()
+	if i == 0 {
+		e.inspectPartHeader(d)
+	}
 	e.emitDownloads()
 	e.persist()
 }
@@ -1188,19 +1314,21 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpRequestFilename, hashBytes(d.Hash)); err != nil {
 		return err
 	}
-	p, err := e.readUntilPeer(conn, ed2k.OpReqFilenameAnswer)
+	p, err := e.readUntilPeer(conn, d, ed2k.OpReqFilenameAnswer)
 	if err != nil {
 		return fmt.Errorf("file answer: %w", err)
 	}
-	if _, err := ed2k.ParseFileAnswer(p.Payload); err != nil {
+	fa, err := ed2k.ParseFileAnswer(p.Payload)
+	if err != nil {
 		return fmt.Errorf("parse file answer (%d bytes): %w", len(p.Payload), err)
 	}
+	e.notePeerFilename(d, fa.Name)
 
 	// Part status.
 	if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpSetReqFileID, hashBytes(d.Hash)); err != nil {
 		return err
 	}
-	p, err = e.readUntilPeer(conn, ed2k.OpFileStatus)
+	p, err = e.readUntilPeer(conn, d, ed2k.OpFileStatus)
 	if err != nil {
 		return fmt.Errorf("file status: %w", err)
 	}
@@ -1219,7 +1347,7 @@ func (e *Engine) downloadFile(conn net.Conn, d *Download, f *os.File, peerAddr s
 		if err := sendPeer(conn, wire.ProtocolED2K, ed2k.OpHashSetRequest, hashBytes(d.Hash)); err != nil {
 			return err
 		}
-		p, err = e.readUntilPeer(conn, ed2k.OpHashSetAnswer)
+		p, err = e.readUntilPeer(conn, d, ed2k.OpHashSetAnswer)
 		if err != nil {
 			return fmt.Errorf("hashset: %w", err)
 		}
@@ -1290,7 +1418,7 @@ func (e *Engine) downloadPart(conn net.Conn, d *Download, f *os.File, partIndex 
 		emptyChunks := 0
 		pendingCompressed := make(map[uint32]*compressedBuffer)
 		for remaining > 0 {
-			sp, err := e.readPartChunk(conn, d.Hash, pendingCompressed)
+			sp, err := e.readPartChunk(conn, d, pendingCompressed)
 			if err != nil {
 				return fmt.Errorf("part %d: %w", partIndex, err)
 			}
@@ -1366,6 +1494,9 @@ func waitForUploadSlot(conn net.Conn, d *Download, e *Engine, peerAddr string, p
 		if e.handleSUIPacket(conn, p) {
 			continue
 		}
+		if e.handlePeerFileDesc(d, p) {
+			continue
+		}
 		switch p.Opcode {
 		case ed2k.OpAcceptUploadReq:
 			return nil
@@ -1415,13 +1546,17 @@ type compressedBuffer struct {
 // readPartChunk reads the next complete data chunk for a download, accepting
 // plain OP_SENDINGPART and reassembling eMule OP_COMPRESSEDPART streams that
 // may be split across several packets with the same start and packed size.
-func (e *Engine) readPartChunk(conn net.Conn, expected hash.Hash, pending map[uint32]*compressedBuffer) (*ed2k.SendingPart, error) {
+func (e *Engine) readPartChunk(conn net.Conn, d *Download, pending map[uint32]*compressedBuffer) (*ed2k.SendingPart, error) {
+	expected := d.Hash
 	for {
 		p, err := readPacket(conn)
 		if err != nil {
 			return nil, err
 		}
 		if e.handleSUIPacket(conn, p) {
+			continue
+		}
+		if e.handlePeerFileDesc(d, p) {
 			continue
 		}
 		switch p.Opcode {
@@ -1542,13 +1677,16 @@ func inflatePart(got, expected hash.Hash, start uint32, compressed []byte) ([]by
 	return raw, nil
 }
 
-func (e *Engine) readUntilPeer(conn net.Conn, opcode byte) (*wire.Packet, error) {
+func (e *Engine) readUntilPeer(conn net.Conn, d *Download, opcode byte) (*wire.Packet, error) {
 	for {
 		p, err := readPacket(conn)
 		if err != nil {
 			return nil, err
 		}
 		if e.handleSUIPacket(conn, p) {
+			continue
+		}
+		if e.handlePeerFileDesc(d, p) {
 			continue
 		}
 		if p.Opcode == opcode {

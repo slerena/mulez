@@ -45,7 +45,7 @@ func TestReadPartChunkHandlesCompressedPart(t *testing.T) {
 	}()
 
 	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
-	sp, err := e.readPartChunk(client, h, make(map[uint32]*compressedBuffer))
+	sp, err := e.readPartChunk(client, &Download{Hash: h}, make(map[uint32]*compressedBuffer))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestReadPartChunkReassemblesSplitCompressedPart(t *testing.T) {
 		}
 	}()
 	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
-	sp, err := e.readPartChunk(client, h, make(map[uint32]*compressedBuffer))
+	sp, err := e.readPartChunk(client, &Download{Hash: h}, make(map[uint32]*compressedBuffer))
 	if err != nil {
 		t.Fatal(err)
 	}

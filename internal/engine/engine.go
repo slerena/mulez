@@ -20,6 +20,7 @@ import (
 	"mulez/internal/geo"
 	"mulez/internal/hash"
 	"mulez/internal/identity"
+	"mulez/internal/safety"
 	"mulez/internal/store"
 	"mulez/internal/version"
 )
@@ -76,14 +77,15 @@ type Status struct {
 
 // SearchResult is one file returned by a server search.
 type SearchResult struct {
-	Hash     string `json:"hash"`
-	Name     string `json:"name"`
-	Size     uint64 `json:"size"`
-	Type     string `json:"type,omitempty"`
-	Network  string `json:"network,omitempty"`
-	Sources  int    `json:"sources"`
-	ClientID uint32 `json:"client_id"`
-	Port     uint16 `json:"port"`
+	Hash     string         `json:"hash"`
+	Name     string         `json:"name"`
+	Size     uint64         `json:"size"`
+	Type     string         `json:"type,omitempty"`
+	Network  string         `json:"network,omitempty"`
+	Sources  int            `json:"sources"`
+	ClientID uint32         `json:"client_id"`
+	Port     uint16         `json:"port"`
+	Safety   *safety.Report `json:"safety,omitempty"`
 }
 
 type searchSession struct {
@@ -510,6 +512,9 @@ func (e *Engine) restoreState(st store.State) {
 		}
 		e.downloads[h] = d
 		e.downloadOrder = append(e.downloadOrder, h)
+		if len(d.Parts) > 0 && d.Parts[0] {
+			e.inspectPartHeader(d)
+		}
 	}
 	if len(st.Credits) > 0 {
 		credits := make([]identity.Credit, 0, len(st.Credits))

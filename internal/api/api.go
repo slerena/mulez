@@ -24,6 +24,7 @@ import (
 	"mulez/internal/hash"
 	"mulez/internal/hostmetrics"
 	"mulez/internal/player"
+	"mulez/internal/safety"
 	"mulez/internal/settings"
 	"mulez/internal/subtitles"
 	"mulez/internal/torrent"
@@ -41,6 +42,7 @@ type API struct {
 	secure    bool
 	settings  *settings.Store
 	torrents  *torrent.Manager
+	safety    *safety.Service
 	dlna      *dlna.Server
 	subtitles *subtitles.Service
 	player    *player.Manager
@@ -58,6 +60,10 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	if authStore == nil || sessions == nil {
 		panic("api: auth store and session manager are required")
 	}
+	safetySvc := safety.NewService()
+	if torrents != nil {
+		torrents.SetSafety(safetySvc)
+	}
 	a := &API{
 		e:         e,
 		log:       log,
@@ -67,6 +73,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 		secure:    secure,
 		settings:  settingsStore,
 		torrents:  torrents,
+		safety:    safetySvc,
 		dlna:      dlnaServer,
 		subtitles: subtitlesService,
 		player:    playerManager,
@@ -135,6 +142,7 @@ func New(e *engine.Engine, log *slog.Logger, authStore *auth.Store, sessions *au
 	protected.HandleFunc("POST /api/downloads/{hash}/alternatives", a.checkAlternatives)
 	protected.HandleFunc("GET /api/downloads/{hash}/peers", a.peerProbes)
 	protected.HandleFunc("POST /api/downloads", a.addDownload)
+	protected.HandleFunc("POST /api/safety/check", a.checkSafety)
 	protected.HandleFunc("GET /api/events", a.events)
 	protected.HandleFunc("GET /api/events/history", a.eventHistory)
 	protected.HandleFunc("GET /api/shared", a.shared)
@@ -360,6 +368,7 @@ func (a *API) downloadSnapshots() []engine.DownloadSnapshot {
 				Sources: t.Sources, Active: t.Peers, Path: t.Path, Dir: t.Dir, AddedAt: t.AddedAt,
 				PartMap: t.PartsMap, Uploaded: t.Uploaded, Speed: t.Speed, UploadSpeed: t.UploadSpeed, Ratio: t.Ratio,
 				Peers: t.Peers, Seeds: t.Seeds, Files: t.Files, Seeding: t.Seeding, SpeedHistory: history,
+				Safety: t.Safety,
 			})
 		}
 	}
@@ -1172,7 +1181,7 @@ func (a *API) setSharedFile(w http.ResponseWriter, r *http.Request, enabled bool
 }
 
 func (a *API) results(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.e.ResultsFor(r.URL.Query().Get("search_id")))
+	writeJSON(w, http.StatusOK, a.decorateResults(a.e.ResultsFor(r.URL.Query().Get("search_id"))))
 }
 
 func (a *API) events(w http.ResponseWriter, r *http.Request) {
@@ -1204,7 +1213,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	if !send(engine.Event{Type: "status", Status: ptr(a.e.Status())}) {
 		return
 	}
-	if !send(engine.Event{Type: "results", Results: a.e.Results()}) {
+	if !send(engine.Event{Type: "results", Results: a.decorateResults(a.e.Results())}) {
 		return
 	}
 	if !send(engine.Event{Type: "downloads", Downloads: a.downloadSnapshots()}) {
@@ -1225,6 +1234,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			}
 			if ev.Type == "downloads" {
 				ev.Downloads = a.downloadSnapshots()
+			}
+			if ev.Type == "results" {
+				ev.Results = a.decorateResults(ev.Results)
 			}
 			if !send(ev) {
 				return
